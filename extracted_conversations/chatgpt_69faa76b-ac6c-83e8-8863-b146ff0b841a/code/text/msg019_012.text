@@ -1,0 +1,9 @@
+subdo
+  ↓
+(identity + environment)
+  ↓
+run-agent   ← (you’ll add this)
+  ↓
+agent behavior
+  ↓
+LLM + tools

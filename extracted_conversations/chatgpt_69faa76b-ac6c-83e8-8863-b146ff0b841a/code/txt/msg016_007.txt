@@ -1,0 +1,9 @@
+
+---
+
+# 💡 Now the interesting part (for your agent system)
+
+You can use this to:
+
+## 1. Define agent identity in shell config
+

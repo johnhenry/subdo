@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# summarize-window FILE [N]  — last N lines (default 200) of a log file.
+exec tail -n "${2:-200}" "$1"

@@ -1,0 +1,10 @@
+export AGENT_NAME="bob"
+export AGENT_ROLE="summarizer"
+export AGENT_STYLE="terse, bullet-point"
+export AGENT_MODEL="${AGENT_MODEL:-gpt-5.5}"
+export AGENT_PROVIDER="${AGENT_PROVIDER:-openai}"
+[ -f "$HOME/.pu_prompt" ] && export AGENT_SYSTEM="$(cat "$HOME/.pu_prompt")"
+export AGENT_LOG="$HOME/.pu-events.jsonl"
+export AGENT_HISTORY="$HOME/.pu-history.json"
+export PATH="$HOME/bin:$PATH"
+date -Iseconds > "$HOME/.agent_last_run" 2>/dev/null || true

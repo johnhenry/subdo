@@ -1,0 +1,7 @@
+/home/agents/
+  alice/
+    system_prompt.txt
+    tools.json
+    memory.db
+    policies.yaml
+    model_config.json

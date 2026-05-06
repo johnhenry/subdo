@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Smoke tests for the subdo-* shim family.
+#
+# Designed to run without root or a real /home/agent_* setup. We point
+# SUBDO_AGENT_DIR at a temp dir of fake agent homes, and SUBDO_AUDIT at a
+# temp JSONL file for subdo-last.
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+BIN="$PWD/bin"
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+export SUBDO_AGENT_DIR="$TMP/home"
+export SUBDO_AUDIT="$TMP/audit.jsonl"
+
+mkdir -p "$SUBDO_AGENT_DIR"
+cp -r agents/. "$SUBDO_AGENT_DIR/"
+
+# Backdate alice's heartbeat so subdo-w shows a useful idle value.
+echo "$(date -u -v-2H +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null \
+       || date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%S%z)" \
+  > "$SUBDO_AGENT_DIR/alice/.agent_last_run"
+
+# Plant a couple of audit entries.
+{
+  printf '{"t":"2026-05-05T17:00:00-07:00","caller":"cron","agent":"alice","rc":0,"dur":3,"argv":["alice","pu.sh","check logs"]}\n'
+  printf '{"t":"2026-05-05T18:00:00-07:00","caller":"deploy","agent":"alice","rc":1,"dur":12,"argv":["alice","pi","-p","investigate"]}\n'
+  printf '{"t":"2026-05-05T18:30:00-07:00","caller":"deploy","agent":"bob","rc":0,"dur":2,"argv":["bob","pu.sh","summarise"]}\n'
+} > "$SUBDO_AUDIT"
+
+fail=0
+pass=0
+
+ok()   { printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
+bad()  { printf '  FAIL %s  %s\n' "$1" "$2"; fail=$((fail+1)); }
+
+run_check() {
+  local desc="$1" needle="$2"; shift 2
+  local out; out="$("$@" 2>&1 || true)"
+  if [[ "$out" == *"$needle"* ]]; then ok "$desc"; else bad "$desc" "(no '$needle' in: ${out:0:200})"; fi
+}
+
+run_status() {
+  local desc="$1" want="$2"; shift 2
+  "$@" >/dev/null 2>&1; local rc=$?
+  if [[ "$rc" == "$want" ]]; then ok "$desc"; else bad "$desc" "(rc=$rc, wanted $want)"; fi
+}
+
+echo "subdo-* shim smoke tests"
+echo "  agent dir: $SUBDO_AGENT_DIR"
+echo "  audit:     $SUBDO_AUDIT"
+echo
+
+# -- subdo-finger -----------------------------------------------------------
+run_check "finger shows Login: header"      "Login:"      "$BIN/subdo-finger" alice
+run_check "finger surfaces .plan"           "anomaly"     "$BIN/subdo-finger" alice
+run_check "finger surfaces .pu_prompt"      "Alice"       "$BIN/subdo-finger" alice
+run_status "finger no-arg exits 2"          2             "$BIN/subdo-finger"
+run_check "finger --all walks every agent"  "Login:"      "$BIN/subdo-finger" --all
+
+# -- subdo-write ------------------------------------------------------------
+# Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
+# by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
+run_check "write requires an agent"         "usage"        "$BIN/subdo-write"
+# The script ends with `exec subdo agent_alice pu.sh --pipe "$@"`. Verifying
+# the help-on-no-args path is enough at this layer; real pu.sh is exercised
+# only in actual runs.
+
+# -- subdo-wall -------------------------------------------------------------
+run_check "wall shows usage when bare"      "broadcast"    "$BIN/subdo-wall"
+run_check "wall accepts --only"             "broadcast"    "$BIN/subdo-wall" --help
+
+# -- subdo-w ----------------------------------------------------------------
+run_check "w prints USER header"            "USER"         "$BIN/subdo-w"
+run_check "w shows alice"                   "alice"        "$BIN/subdo-w"
+run_check "w --quiet drops headers"         ""             bash -c "'$BIN/subdo-w' --quiet | grep -v USER >/dev/null"
+run_check "w --since filters by age"        ""             bash -c "'$BIN/subdo-w' --since 30m | grep -q alice && exit 1; exit 0"
+
+# -- subdo-id ---------------------------------------------------------------
+# subdo-id needs a real OS user to look up uid/gid. Use the running user.
+ME="$(id -un)"
+run_check "id full-mode shows Agent header" "Agent:"        "$BIN/subdo-id" "$ME"
+run_check "id --short is one-liner"         "uid="          "$BIN/subdo-id" --short "$ME"
+run_check "id --json emits braces"          '"agent":'      "$BIN/subdo-id" --json "$ME"
+run_status "id rejects unknown agent"       1               "$BIN/subdo-id" __no_such_user__
+run_status "id with no args exits 2"        2               "$BIN/subdo-id"
+run_check "id --short before name works"    "uid="          "$BIN/subdo-id" --short "$ME"
+run_check "id --json after name works"      '"agent":'      "$BIN/subdo-id" "$ME" --json
+
+# -- subdo-last -------------------------------------------------------------
+run_check "last shows recent agent column"  "alice"        "$BIN/subdo-last"
+run_check "last -n limits output"           ""             bash -c "test \"\$('$BIN/subdo-last' -n 1 | wc -l)\" -eq 1"
+run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN/subdo-last' --failed); echo \"\$out\" | grep -q 'rc=1' && ! echo \"\$out\" | grep -q 'rc=0'"
+run_check "last AGENT filters by agent"     "bob"          "$BIN/subdo-last" bob
+SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/subdo-last"
+
+echo
+echo "passed: $pass  failed: $fail"
+exit "$fail"

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# subdo-write — agent-aware `write(1)` replacement.
+#
+# In old Unix, `write user` opened a TTY-to-TTY chat: type a message, the
+# other user sees it on their terminal. The early "agents-as-users" sketch
+# wanted exactly this UX for talking to an agent. With pu.sh the natural
+# realisation is:
+#
+#   echo "summarise yesterday's syslog" | subdo-write agent_alice
+#   subdo-write agent_alice <<< "explain this stack trace"
+#   cat task.txt | subdo-write agent_alice
+#
+# All of which become:
+#
+#   subdo agent_alice pu.sh --pipe "<stdin contents>"
+#
+# subdo-write exists so that *the metaphor* survives — `write` for one-shot
+# notifications, `subdo-finger` for introspection, both of them feeling like
+# native Unix utilities the agent system extends, not replaces.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+if [[ $# -lt 1 ]]; then
+  echo "usage: $PROG <agent_user> [pu.sh-args...]" >&2
+  echo "       reads the message from stdin (^D to end on a TTY)" >&2
+  exit 2
+fi
+
+AGENT="$1"; shift
+
+# If stdin is a TTY, mimic write(1)'s behaviour: print a tiny prompt to stderr.
+if [[ -t 0 ]]; then
+  printf '%s: type message, end with ^D\n' "$PROG" >&2
+fi
+
+# We pass --pipe so pu.sh consumes stdin cleanly (no decoration on stderr).
+# Any extra args become extra positional args to pu.sh (e.g. a hint).
+exec subdo "$AGENT" pu.sh --pipe "$@"

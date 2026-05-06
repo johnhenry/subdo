@@ -1,0 +1,7 @@
+subdo
+  ↓
+agent (user)
+  ↓
+CLI layer:
+   - pu.sh  → simple tasks
+   - pi     → complex agent tasks

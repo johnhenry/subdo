@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# subdo-last — last(1) for agents.
+#
+# Reads the audit JSONL produced by examples/22_audit_wrap.sh and prints
+# recent invocation history, newest-first. Pairs with `subdo-w` (which
+# answers "what is each agent doing now?") to answer "what did each agent
+# do recently?".
+#
+# Usage:
+#   subdo-last                        # last 20 invocations across all agents
+#   subdo-last -n 100                 # last 100
+#   subdo-last agent_alice            # only alice's history
+#   subdo-last --since 1h             # last hour
+#   subdo-last --failed               # only non-zero exits
+
+set -euo pipefail
+PROG="${0##*/}"
+AUDIT="${SUBDO_AUDIT:-/var/log/agents/audit.jsonl}"
+N=20
+AGENT=""
+SINCE=""
+FAILED=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n)        N="$2"; shift 2 ;;
+    --since)   SINCE="$2"; shift 2 ;;
+    --failed)  FAILED=1; shift ;;
+    -h|--help) echo "usage: $PROG [-n N] [--since DUR] [--failed] [agent_user]"; exit 0 ;;
+    -*)        echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    *)         AGENT="$1"; shift ;;
+  esac
+done
+
+if [[ ! -r "$AUDIT" ]]; then
+  cat <<EOF >&2
+$PROG: no audit log at $AUDIT
+       enable centralized auditing by installing examples/22_audit_wrap.sh
+       as /usr/local/bin/subdo (see docs/GUIDE.md § 9 — Central audit trail)
+EOF
+  exit 1
+fi
+
+# Compute since-cutoff in epoch seconds.
+cutoff=0
+if [[ -n "$SINCE" ]]; then
+  num="${SINCE%[smhd]}"; unit="${SINCE: -1}"
+  case "$unit" in
+    s) sec=$num ;;
+    m) sec=$((num*60)) ;;
+    h) sec=$((num*3600)) ;;
+    d) sec=$((num*86400)) ;;
+    *) echo "$PROG: bad --since '$SINCE' (use Ns/Nm/Nh/Nd)" >&2; exit 2 ;;
+  esac
+  cutoff=$(( $(date +%s) - sec ))
+fi
+
+# Filter, format, tail. Use awk to avoid jq dependency; tolerate missing fields.
+awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
+  function field(line, key,    re,arr) {
+    re = "\"" key "\":\"?[^,\"}]*"
+    if (match(line, re)) {
+      v = substr(line, RSTART, RLENGTH)
+      sub(/^"[^"]*":"?/, "", v)
+      sub(/"$/, "", v)
+      return v
+    }
+    return ""
+  }
+  function epoch(iso,    cmd, secs) {
+    cmd = "date -d \"" iso "\" +%s 2>/dev/null || date -j -f \"%Y-%m-%dT%H:%M:%S%z\" \"" iso "\" +%s 2>/dev/null"
+    cmd | getline secs
+    close(cmd)
+    return secs+0
+  }
+  {
+    a = field($0, "agent")
+    if (agent != "" && a != agent) next
+    rc = field($0, "rc")
+    if (failed && rc == "0") next
+    if (cutoff > 0) {
+      t = field($0, "t")
+      if (epoch(t) < cutoff) next
+    }
+    print
+  }
+' "$AUDIT" \
+  | tail -n "$N" \
+  | awk '
+      function field(line, key,    re,v) {
+        re = "\"" key "\":\"?[^,\"}]*"
+        if (match(line, re)) {
+          v = substr(line, RSTART, RLENGTH)
+          sub(/^"[^"]*":"?/, "", v)
+          sub(/"$/, "", v)
+          return v
+        }
+        return ""
+      }
+      {
+        t      = field($0, "t")
+        agent  = field($0, "agent")
+        caller = field($0, "caller")
+        rc     = field($0, "rc")
+        dur    = field($0, "dur")
+        # extract first 60 chars of argv array
+        argv = $0
+        sub(/.*"argv":\[/, "", argv); sub(/\].*/, "", argv); gsub(/","/, " ", argv); gsub(/"/, "", argv)
+        if (length(argv) > 60) argv = substr(argv,1,57) "..."
+        printf "%-25s %-14s %-12s rc=%-3s %3ss  %s\n", t, agent, caller, rc, dur, argv
+      }'

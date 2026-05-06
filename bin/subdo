@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# subdo — run a command as another user with that user's full shell environment loaded.
+#
+# Sits in the gap between sudo (secure, sanitized env) and su - (rich env, awkward).
+# Designed for the "agents-as-Unix-users" pattern: each agent is a real Unix user
+# whose home directory and dotfiles encode its identity, while subdo provides the
+# clean invocation primitive.
+#
+#   subdo <user> <command...>          run command as <user> with its login env
+#   subdo <user> --env K=V <command>   inject extra env vars (repeatable)
+#   subdo <user> --debug <command>     print resolved invocation, then exec
+#   subdo <user> --dry-run <command>   print resolved invocation, do not exec
+#   subdo --list                       list all agent users (uid >= 1000, home dir present)
+#   subdo --help                       show help
+#
+# By default uses `sudo -iu <user>` (sudoers-gated, login env). If already root,
+# uses `su - <user> -c ...` directly. Override with SUBDO_BACKEND=sudo|su.
+
+set -euo pipefail
+
+VERSION="0.1.0"
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG $VERSION — run a command as another user with that user's login shell environment.
+
+USAGE
+  $PROG <user> [--env KEY=VAL ...] [--debug] [--dry-run] -- <command...>
+  $PROG <user> [options] <command...>           # -- is optional if no ambiguity
+  $PROG --list
+  $PROG --help | --version
+
+OPTIONS
+  --env KEY=VAL    Inject an env var into the target user's shell (repeatable).
+                   Use this for per-invocation task context (e.g. TASK="...").
+  --debug          Print the resolved invocation to stderr, then run it.
+  --dry-run        Print the resolved invocation to stderr; do not run.
+  --shell SHELL    Override the login shell (default: bash).
+  --              Explicit end-of-options marker.
+
+ENVIRONMENT
+  SUBDO_BACKEND    sudo (default for non-root) | su (default for root)
+  SUBDO_AGENT_DIR  Directory listed by --list (default: scan /home and /Users)
+
+EXAMPLES
+  # Run pu.sh with alice's identity (her ~/.profile is loaded)
+  $PROG agent_alice pu.sh "summarize logs"
+
+  # Inject task context per-invocation
+  $PROG agent_alice --env TASK="analyze /var/log/syslog" pu.sh "\$TASK"
+
+  # Pipe data into an agent (pu.sh requires --pipe when consuming stdin)
+  cat logs.txt | $PROG agent_alice pu.sh --pipe "extract anomalies"
+
+  # Inspect what an agent's shell looks like
+  $PROG agent_alice env
+  $PROG agent_alice --debug pwd
+
+  # Multi-agent pipeline (each step is its own login env)
+  cat raw.txt \\
+    | $PROG agent_alice pu.sh --pipe "extract data" \\
+    | $PROG agent_bob   pu.sh --pipe "summarize"    \\
+    | $PROG agent_judge pi    -p    "format report"
+
+SEE ALSO
+  Companion shims (mirror the classic Unix tools they're named after):
+    subdo-finger <agent>          who is this agent? (.plan / .project)
+    subdo-write  <agent>          send a one-shot message (write(1))
+    subdo-wall   "<prompt>"       broadcast to every agent (wall(1))
+    subdo-w                       live status: last run + plan per agent
+    subdo-id     <agent>          agent's view of itself (uid/env/tools)
+    subdo-last                    invocation history (needs audit wrapper)
+
+  Bootstrap:
+    scripts/new-agent.sh <agent>  useradd + template + sudoers + verify
+
+  Read first:  docs/GUIDE.md
+  Patterns:    examples/  (25 numbered orchestration patterns)
+EOF
+}
+
+list_agents() {
+  local roots=()
+  if [[ -n "${SUBDO_AGENT_DIR:-}" ]]; then
+    roots+=("$SUBDO_AGENT_DIR")
+  else
+    [[ -d /home ]]  && roots+=("/home")
+    [[ -d /Users ]] && roots+=("/Users")
+  fi
+  for root in "${roots[@]}"; do
+    for d in "$root"/*; do
+      [[ -d "$d" ]] || continue
+      local u; u="$(basename "$d")"
+      # show users that have at least one agent-ish marker
+      if [[ -f "$d/.profile" || -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]]; then
+        printf "%s\t%s\n" "$u" "$d"
+      fi
+    done
+  done
+}
+
+# --- arg parsing ----------------------------------------------------------
+if [[ $# -eq 0 ]]; then usage; exit 2; fi
+
+case "$1" in
+  -h|--help)    usage; exit 0 ;;
+  -V|--version) echo "$PROG $VERSION"; exit 0 ;;
+  --list)       list_agents; exit 0 ;;
+esac
+
+USER_NAME="$1"; shift
+
+ENV_PAIRS=()
+DEBUG=0
+DRY_RUN=0
+SHELL_BIN="bash"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --env)
+      [[ $# -ge 2 ]] || { echo "$PROG: --env requires KEY=VAL" >&2; exit 2; }
+      [[ "$2" == *=* ]] || { echo "$PROG: --env value must be KEY=VAL (got '$2')" >&2; exit 2; }
+      ENV_PAIRS+=("$2"); shift 2 ;;
+    --debug)    DEBUG=1; shift ;;
+    --dry-run)  DRY_RUN=1; shift ;;
+    --shell)
+      [[ $# -ge 2 ]] || { echo "$PROG: --shell requires a path/name" >&2; exit 2; }
+      SHELL_BIN="$2"; shift 2 ;;
+    --)         shift; break ;;
+    -*)         echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    *)          break ;;
+  esac
+done
+
+if [[ $# -eq 0 ]]; then
+  echo "$PROG: missing command (try '$PROG --help')" >&2
+  exit 2
+fi
+
+# --- build the inner command --------------------------------------------
+# Quote each user-supplied arg for safe re-execution inside `bash -lc '...'`.
+# printf '%q' is bash's shell-quoter and round-trips through eval.
+inner=""
+for arg in "$@"; do
+  inner+=" $(printf '%q' "$arg")"
+done
+inner="${inner# }"   # trim leading space
+
+# Prepend env assignments. Use shell's own KEY=VAL form so they're set in the
+# target shell after .profile has run (any later code in the command sees them).
+if (( ${#ENV_PAIRS[@]} > 0 )); then
+  env_prefix=""
+  for kv in "${ENV_PAIRS[@]}"; do
+    env_prefix+="$(printf '%q' "${kv%%=*}")=$(printf '%q' "${kv#*=}") "
+  done
+  inner="$env_prefix$inner"
+fi
+
+# --- choose backend ------------------------------------------------------
+backend="${SUBDO_BACKEND:-}"
+if [[ -z "$backend" ]]; then
+  if [[ "$(id -u)" -eq 0 ]]; then backend="su"; else backend="sudo"; fi
+fi
+
+case "$backend" in
+  sudo)
+    # -i = simulate initial login (loads target's env), -u = target user.
+    # bash -lc forces login + interactive-ish startup file sourcing.
+    cmd=(sudo -iu "$USER_NAME" -- "$SHELL_BIN" -lc "$inner")
+    ;;
+  su)
+    cmd=(su - "$USER_NAME" -s "/usr/bin/env" -- "$SHELL_BIN" -lc "$inner")
+    # Some `su` impls don't accept -s with env; fall back if needed.
+    if ! command -v su >/dev/null 2>&1; then
+      echo "$PROG: 'su' not found" >&2; exit 127
+    fi
+    cmd=(su - "$USER_NAME" -c "$SHELL_BIN -lc $(printf '%q' "$inner")")
+    ;;
+  *)
+    echo "$PROG: unknown SUBDO_BACKEND '$backend' (use sudo|su)" >&2; exit 2 ;;
+esac
+
+if (( DEBUG || DRY_RUN )); then
+  printf '%s: backend=%s user=%s\n' "$PROG" "$backend" "$USER_NAME" >&2
+  printf '%s: exec:' "$PROG" >&2
+  for a in "${cmd[@]}"; do printf ' %q' "$a" >&2; done
+  printf '\n' >&2
+fi
+
+(( DRY_RUN )) && exit 0
+
+exec "${cmd[@]}"

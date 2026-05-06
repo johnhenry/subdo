@@ -1,0 +1,2 @@
+Watching /var/log/syslog for anomaly patterns.
+Currently focused on: timeout spikes, OOM kills, repeated auth failures.

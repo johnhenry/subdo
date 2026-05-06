@@ -1,0 +1,50 @@
+# /etc/sudoers.d/agents — operator-ready sudoers drop-in for subdo.
+#
+# Copy this file (DO NOT just `cp` — see install instructions below).
+# Edit the User_Alias and Runas_Alias to match your hosts.
+#
+# Install:
+#     sudo install -m 0440 -o root -g root \
+#       examples/sudoers.d-agents /etc/sudoers.d/agents
+#     sudo visudo -c                 # validate
+#
+# Permissions MUST be 0440 and ownership root:root or sudoers will refuse to
+# load this file.
+
+# --- WHO can subdo into agents ---------------------------------------------
+# Add every human or service account that should be allowed to invoke `subdo
+# agent_*`. Don't add the agents themselves — they don't need to subdo.
+User_Alias  AGENT_OPERATORS = operator, deploy
+
+# --- WHICH agents are runnable ---------------------------------------------
+# Maintain this list in lockstep with `getent passwd | grep ^agent_`.
+# Tip: if you create agents with scripts/new-agent.sh it writes a per-agent
+# drop-in for you (under /etc/sudoers.d/agent-<name>) so you don't have to
+# touch this file for routine adds.
+Runas_Alias AGENTS = agent_alice, agent_bob, agent_judge
+
+# --- The actual permission --------------------------------------------------
+# NOPASSWD because the calling identity (operator/deploy) is already
+# authenticated in its own session; a password prompt mid-pipeline kills
+# any cron / xargs / queue worker.
+AGENT_OPERATORS  ALL=(AGENTS) NOPASSWD: ALL
+
+# --- Hardening --------------------------------------------------------------
+# subdo passes --env explicitly when you want a variable through; we never
+# want the caller's env leaking into the agent's shell. env_reset is
+# sudo's default but we re-state it here for the subdo binary specifically.
+Defaults!/usr/local/bin/subdo  env_reset
+
+# Audit input + output of every subdo invocation. Cheap insurance.
+# Logs land under /var/log/sudo-io/<user>/<seq>/ — see sudoreplay(8).
+Defaults!/usr/local/bin/subdo  log_input, log_output
+
+# Tighten the secure_path so agents can't accidentally pick up a hostile
+# /usr/local/games/ binary. (Their own $PATH still adds ~/bin first.)
+Defaults!/usr/local/bin/subdo  secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# --- What this file is NOT --------------------------------------------------
+# This grants permission for *operators* to assume agent identities. It does
+# NOT grant agents any sudo of their own. Agents never call sudo. If they
+# need to do something privileged, they call a wrapper in their ~/bin that
+# does it; the wrapper is what's auditable.

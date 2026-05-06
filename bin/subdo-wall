@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# subdo-wall — broadcast(1) for agents.
+#
+# `wall` writes a message to every logged-in user's terminal. The agent
+# analogue: send the same prompt to every agent and collect the answers.
+# This is the cheapest way to ask "what do you all think?" without writing a
+# fan-out script.
+#
+# Usage:
+#   subdo-wall "What's the most likely cause of the 3am latency spike?"
+#   subdo-wall --only alice,bob "ping"
+#   subdo-wall --jobs 8 "scan recent logs for anything suspicious"
+#   echo "explain this stack trace" | subdo-wall --pipe
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — broadcast a prompt to every agent
+
+USAGE
+  $PROG [--only LIST] [--jobs N] [--pipe] [--quiet] -- <prompt...>
+  echo "task" | $PROG --pipe [options]
+
+OPTIONS
+  --only LIST   comma-separated bare names (alice,bob); default: all agents
+  --jobs N      max concurrent invocations (default: 4)
+  --pipe        read prompt from stdin instead of args
+  --quiet       suppress the per-agent "=== <name> ===" headers
+  -h, --help
+EOF
+}
+
+ONLY=""
+JOBS=4
+PIPE=0
+QUIET=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --only)  ONLY="$2"; shift 2 ;;
+    --jobs)  JOBS="$2"; shift 2 ;;
+    --pipe)  PIPE=1; shift ;;
+    --quiet) QUIET=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+
+if (( PIPE )); then
+  PROMPT="$(cat)"
+else
+  [[ $# -gt 0 ]] || { usage >&2; exit 2; }
+  PROMPT="$*"
+fi
+
+# Resolve target list.
+DIR="$(dirname "$0")"
+agents=()
+if [[ -n "$ONLY" ]]; then
+  IFS=',' read -r -a bares <<<"$ONLY"
+  for b in "${bares[@]}"; do
+    case "$b" in agent_*) agents+=("$b") ;; *) agents+=("agent_$b") ;; esac
+  done
+else
+  while IFS=$'\t' read -r u _; do agents+=("$u"); done < <("$DIR/subdo" --list)
+fi
+
+[[ ${#agents[@]} -gt 0 ]] || { echo "$PROG: no agents found" >&2; exit 1; }
+
+# Run each agent. Use xargs for concurrency control + ordered output via
+# tagged temp files (so we don't interleave two agents' answers).
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+printf '%s\n' "${agents[@]}" \
+  | xargs -P "$JOBS" -I{} -- bash -c '
+      "'"$DIR"'/subdo" "$1" pu.sh "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
+    ' _ {} "$PROMPT"
+
+for a in "${agents[@]}"; do
+  (( QUIET )) || printf '\n=== %s ===\n' "$a"
+  cat "$TMP/$a.out"
+done

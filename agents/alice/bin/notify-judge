@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# notify-judge — pipe stdin into agent_judge's mailbox (FIFO if present, else mail).
+set -euo pipefail
+fifo="/tmp/agent_judge_in"
+if [[ -p "$fifo" ]]; then
+  cat >"$fifo"
+else
+  cat | mail -s "alice -> judge: finding" agent_judge 2>/dev/null \
+    || cat >> /tmp/agent_judge_inbox.log
+fi

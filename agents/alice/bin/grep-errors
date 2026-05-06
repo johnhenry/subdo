@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# grep-errors — alice's preset filter. Reads stdin or a file.
+exec grep -E -i 'error|fatal|warn|timeout|oom|segfault' "${@:-/dev/stdin}"

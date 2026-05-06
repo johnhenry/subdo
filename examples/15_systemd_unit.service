@@ -1,0 +1,31 @@
+# Pattern 16 — systemd-template unit for a long-running agent worker.
+#
+# Save as:  /etc/systemd/system/agent@.service
+# Enable:   systemctl enable --now agent@alice
+#
+# The %i becomes whatever follows the @, so one unit file serves N agents.
+
+[Unit]
+Description=subdo+pu.sh agent worker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Run the FIFO-inbox loop as the agent's own UID — subdo handles env, but
+# systemd sets the *process* identity. Belt-and-braces.
+User=agent_%i
+ExecStartPre=/usr/bin/install -m 0600 -d /var/log/agents
+ExecStart=/usr/local/bin/subdo agent_%i bash -lc 'examples/06_fifo_messaging.sh agent_%i'
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/log/agents/%i.log
+StandardError=append:/var/log/agents/%i.err
+
+# Resource ceilings — each agent's runaway can't take down the host.
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

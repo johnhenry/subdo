@@ -1,0 +1,9 @@
+/home/agents/
+  alice/
+    prompt.txt
+    plan.txt
+    tools.json
+    memory.json
+    meta.json
+  bob/
+    ...

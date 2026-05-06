@@ -1,0 +1,14 @@
+            ┌─────────────────────┐
+            │     Agent OS        │
+            │ (runtime daemon)    │
+            └────────┬────────────┘
+                     │
+        ┌────────────┼────────────┐
+        │            │            │
+   Agent A      Agent B      Agent C
+ (user-like)   (user-like)   (user-like)
+        │            │            │
+   home dir     home dir     home dir
+   permissions  permissions  permissions
+        │            │            │
+        └──── tools / APIs / services ────┘

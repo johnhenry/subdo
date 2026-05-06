@@ -1,0 +1,9 @@
+
+---
+
+# 🧠 Alternative approach (more “modern”)
+
+Instead of relying on shell startup files, you could:
+
+- store agent env in:
+  

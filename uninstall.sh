@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# uninstall.sh — remove subdo binaries from PREFIX/bin (default /usr/local).
+#
+# Does NOT touch:
+#   - /etc/sudoers.d/agent-* (the per-agent drop-ins from new-agent.sh)
+#   - /home/agent_* (agent home dirs and their accumulated state)
+#   - /var/log/agents/ (audit + per-agent logs)
+#   - any systemd units you enabled
+#
+# Use --purge to also offer to remove the audit log and the agents sudoers
+# drop-in. We never silently delete state.
+
+set -euo pipefail
+PREFIX="${PREFIX:-/usr/local}"
+PURGE=0
+[[ "${1:-}" == "--purge" ]] && PURGE=1
+
+removed=0
+for shim in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last; do
+  f="$PREFIX/bin/$shim"
+  if [[ -e "$f" || -L "$f" ]]; then
+    rm -f "$f" && echo "removed: $f" && removed=$((removed+1))
+  fi
+done
+
+echo "$removed binaries removed from $PREFIX/bin"
+
+if (( PURGE )); then
+  cat <<'EOF'
+
+--purge: the following are NOT auto-removed because they hold state.
+Review and delete manually if you want a clean slate:
+
+  - /etc/sudoers.d/agent-*    (per-agent sudoers drop-ins)
+  - /etc/sudoers.d/agents     (the umbrella drop-in, if installed)
+  - /var/log/agents/          (audit log + per-agent logs)
+  - /home/agent_*/            (agent home dirs)
+  - /etc/systemd/system/agent@.service  (template unit, if installed)
+
+To remove agent users (destructive):
+    for u in $(getent passwd | awk -F: '$1 ~ /^agent_/ {print $1}'); do
+        sudo userdel -r "$u"
+    done
+EOF
+fi

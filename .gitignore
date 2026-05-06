@@ -1,0 +1,30 @@
+# OS cruft
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Editor / IDE
+.vscode/
+.idea/
+
+# Local agent state — the templates in agents/<name>/ are tracked; runtime
+# state written by .profile and pu.sh should not be.
+agents/*/.agent_last_run
+agents/*/.pu-events.jsonl
+agents/*/.pu-history.json
+agents/*/.memory/
+
+# Test scratch
+/tmp-test/
+*.script
+*.timing
+parallel.joblog
+cot-*/
+debate-*/
+
+# Audit trail (only present after installing 22_audit_wrap.sh)
+/var/log/agents/
+
+# Cache
+.cache/

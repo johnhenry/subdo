@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# subdo-finger — agent-aware `finger` replacement.
+#
+# Reads ~user/.plan, ~user/.project, and a few agent-specific files
+# (.pu_prompt, AGENTS.md) to give a one-screen summary of an agent's
+# identity, current task, and runtime config.
+#
+# Usage:
+#   subdo-finger <user>
+#   subdo-finger --all          (every agent under /home or SUBDO_AGENT_DIR)
+
+set -euo pipefail
+
+show_one() {
+  local user="$1"
+  local home="" h r
+  # 1) explicit override (mirrors `subdo --list`)
+  if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$user" ]]; then
+    home="$SUBDO_AGENT_DIR/$user"
+  # 2) /etc/passwd
+  elif h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+    home="$h"
+  # 3) /home, /Users (no-getent macOS)
+  else
+    for r in /home /Users; do
+      if [[ -d "$r/$user" ]]; then home="$r/$user"; break; fi
+    done
+  fi
+  [[ -n "$home" && -d "$home" ]] || { echo "subdo-finger: no home dir for '$user'" >&2; return 1; }
+
+  local last_run="never"
+  if [[ -f "$home/.agent_last_run" ]]; then
+    last_run="$(cat "$home/.agent_last_run")"
+  fi
+
+  printf 'Login:   %s\n' "$user"
+  printf 'Home:    %s\n' "$home"
+  printf 'Last:    %s\n' "$last_run"
+
+  if [[ -f "$home/.plan" ]]; then
+    printf '\nPlan:\n'
+    sed 's/^/  /' "$home/.plan"
+  fi
+  if [[ -f "$home/.project" ]]; then
+    printf '\nProject:\n'
+    sed 's/^/  /' "$home/.project"
+  fi
+  if [[ -f "$home/.pu_prompt" ]]; then
+    printf '\nSystem prompt (~/.pu_prompt):\n'
+    sed 's/^/  /' "$home/.pu_prompt"
+  fi
+  if [[ -f "$home/AGENTS.md" ]]; then
+    printf '\nAGENTS.md (first 20 lines):\n'
+    head -n 20 "$home/AGENTS.md" | sed 's/^/  /'
+  fi
+  printf '\n'
+}
+
+if [[ $# -eq 0 ]]; then
+  echo "usage: subdo-finger <user> | --all" >&2; exit 2
+fi
+
+if [[ "$1" == "--all" ]]; then
+  while IFS=$'\t' read -r u _; do show_one "$u"; done < <("$(dirname "$0")/subdo" --list)
+  exit 0
+fi
+
+show_one "$1"

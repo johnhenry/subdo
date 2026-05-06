@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# subdo-id — id(1) for agents.
+#
+# Shows the agent's *own* view of its identity: uid/gid/groups (the system
+# Unix-level facts), AGENT_* env vars (the application-level facts), $PATH,
+# tools available in ~/bin, sudoers-granted callers (capabilities), and
+# (optionally) which model/provider it's currently configured to use.
+#
+# This is the answer to "why doesn't this agent see X?" Run it before opening
+# a debugger.
+#
+# Usage:
+#   subdo-id agent_alice
+#   subdo-id agent_alice --short    # one-liner for use in scripts
+#   subdo-id agent_alice --json     # machine-readable
+
+set -euo pipefail
+PROG="${0##*/}"
+DIR="$(dirname "$0")"
+
+usage() { echo "usage: $PROG <agent_user> [--short|--json]" >&2; exit 2; }
+
+MODE="full"
+AGENT=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --short) MODE="short"; shift ;;
+    --json)  MODE="json";  shift ;;
+    -h|--help) usage ;;
+    -*)      echo "$PROG: unknown option '$1'" >&2; usage ;;
+    *)       AGENT="$1"; shift ;;
+  esac
+done
+[[ -n "$AGENT" ]] || usage
+
+# Resolve identity facts. Avoid actually launching subdo (which would log/audit);
+# we want a read-only inspection, so use getent + filesystem reads.
+home=""
+if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$AGENT" ]]; then
+  home="$SUBDO_AGENT_DIR/$AGENT"
+elif h="$(getent passwd "$AGENT" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+  home="$h"
+else
+  for r in /home /Users; do
+    if [[ -d "$r/$AGENT" ]]; then home="$r/$AGENT"; break; fi
+  done
+fi
+[[ -n "$home" && -d "$home" ]] || { echo "$PROG: no such agent: $AGENT" >&2; exit 1; }
+
+uid="$(id -u "$AGENT" 2>/dev/null || echo '?')"
+gid="$(id -g "$AGENT" 2>/dev/null || echo '?')"
+groups="$(id -Gn "$AGENT" 2>/dev/null || echo '?')"
+
+# Pull AGENT_* assignments from .profile without sourcing it (no side effects).
+agent_env=()
+if [[ -f "$home/.profile" ]]; then
+  while IFS= read -r line; do
+    agent_env+=("$line")
+  done < <(grep -E '^[[:space:]]*(export[[:space:]]+)?AGENT_[A-Z_]+=' "$home/.profile" | sed 's/^[[:space:]]*export[[:space:]]\+//')
+fi
+
+# Tools in ~/bin.
+tools=()
+if [[ -d "$home/bin" ]]; then
+  while IFS= read -r t; do tools+=("$(basename "$t")"); done < <(find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
+fi
+
+# Who can subdo into this agent? Scan sudoers drop-ins.
+callers=()
+if [[ -r /etc/sudoers.d ]]; then
+  while IFS= read -r line; do
+    callers+=("$line")
+  done < <(grep -hE "\\(${AGENT}[,)]" /etc/sudoers.d/* 2>/dev/null | awk '{print $1}' | sort -u)
+fi
+
+case "$MODE" in
+  short)
+    printf '%s uid=%s home=%s tools=%d callers=%s\n' \
+      "$AGENT" "$uid" "$home" "${#tools[@]}" "${callers[*]:-none}"
+    ;;
+  json)
+    # Hand-rolled JSON to avoid jq dep.
+    printf '{'
+    printf '"agent":"%s",' "$AGENT"
+    printf '"uid":%s,' "$uid"
+    printf '"gid":%s,' "$gid"
+    printf '"home":"%s",' "$home"
+    printf '"groups":"%s",' "$groups"
+    printf '"tools":['
+    for i in "${!tools[@]}"; do
+      [[ $i -gt 0 ]] && printf ','
+      printf '"%s"' "${tools[$i]}"
+    done
+    printf '],'
+    printf '"callers":['
+    for i in "${!callers[@]}"; do
+      [[ $i -gt 0 ]] && printf ','
+      printf '"%s"' "${callers[$i]}"
+    done
+    printf ']}\n'
+    ;;
+  full)
+    printf 'Agent:   %s\n' "$AGENT"
+    printf 'Home:    %s\n' "$home"
+    printf 'UID/GID: %s/%s\n' "$uid" "$gid"
+    printf 'Groups:  %s\n' "$groups"
+
+    printf '\nIdentity (from %s/.profile):\n' "$home"
+    if [[ ${#agent_env[@]} -eq 0 ]]; then
+      printf '  (none — no AGENT_* exports found)\n'
+    else
+      printf '  %s\n' "${agent_env[@]}"
+    fi
+
+    printf '\nTools available (~/bin):\n'
+    if [[ ${#tools[@]} -eq 0 ]]; then
+      printf '  (empty — agent will fall back to system $PATH)\n'
+    else
+      printf '  %s\n' "${tools[@]}"
+    fi
+
+    printf '\nCallers permitted to `subdo %s` (from /etc/sudoers.d):\n' "$AGENT"
+    if [[ ${#callers[@]} -eq 0 ]]; then
+      printf '  (none found — only root can subdo into this agent)\n'
+    else
+      printf '  %s\n' "${callers[@]}"
+    fi
+    ;;
+esac

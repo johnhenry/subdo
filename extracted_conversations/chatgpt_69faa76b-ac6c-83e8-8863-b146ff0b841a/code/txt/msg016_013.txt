@@ -1,0 +1,25 @@
+
+Shows:
+- full environment
+- useful for verifying agent setup
+
+---
+
+# 🔐 Security considerations (important)
+
+This is where `subdo` differs from `sudo`:
+
+### ⚠️ `su` is less restrictive
+
+- no fine-grained policy like `/etc/sudoers`
+- easier to misuse
+
+---
+
+## Safer pattern
+
+If you want control:
+
+- keep `subdo` for *trusted internal use*
+- or wrap allowed commands:
+

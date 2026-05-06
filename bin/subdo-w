@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# subdo-w — w(1) for agents.
+#
+# `w` shows who is logged in and what they're doing. The agent analogue:
+# every agent on this box, with its current .plan line, last-run time, and
+# (if available) the most recent task from the audit log.
+#
+# Output is two-line-per-agent so it pipes cleanly through grep/awk and is
+# still scannable by humans.
+#
+# Usage:
+#   subdo-w                       # all agents
+#   subdo-w --only alice,bob      # subset
+#   subdo-w --since 1h            # filter to agents active in the last hour
+
+set -euo pipefail
+PROG="${0##*/}"
+DIR="$(dirname "$0")"
+AUDIT="${SUBDO_AUDIT:-/var/log/agents/audit.jsonl}"
+
+usage() {
+  cat <<EOF
+$PROG — w(1) for agents
+
+USAGE
+  $PROG [--only a,b] [--since DUR] [--quiet]
+
+OPTIONS
+  --only LIST     bare names (alice,bob); default: all agents
+  --since DUR     only show agents active within DUR (e.g. 30m, 2h, 1d)
+  --quiet         single-line tabular output (no .plan)
+  -h, --help
+EOF
+}
+
+ONLY=""
+SINCE=""
+QUIET=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --only)  ONLY="$2"; shift 2 ;;
+    --since) SINCE="$2"; shift 2 ;;
+    --quiet) QUIET=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) break ;;
+  esac
+done
+
+# Parse SINCE (30m / 2h / 1d) → seconds
+since_secs=0
+if [[ -n "$SINCE" ]]; then
+  num="${SINCE%[smhd]}"; unit="${SINCE: -1}"
+  case "$unit" in
+    s) since_secs=$num ;;
+    m) since_secs=$((num*60)) ;;
+    h) since_secs=$((num*3600)) ;;
+    d) since_secs=$((num*86400)) ;;
+    *) echo "$PROG: bad --since '$SINCE' (use Ns/Nm/Nh/Nd)" >&2; exit 2 ;;
+  esac
+fi
+NOW="$(date +%s)"
+
+# Resolve target list (mirrors subdo-wall).
+agents=()
+if [[ -n "$ONLY" ]]; then
+  IFS=',' read -r -a bares <<<"$ONLY"
+  for b in "${bares[@]}"; do
+    case "$b" in agent_*) agents+=("$b") ;; *) agents+=("agent_$b") ;; esac
+  done
+else
+  while IFS=$'\t' read -r u _; do agents+=("$u"); done < <("$DIR/subdo" --list)
+fi
+
+# Print header (only in non-quiet mode).
+(( QUIET )) || printf '%-18s %-20s %-8s %s\n' USER LAST IDLE PLAN
+
+home_of() {
+  local h r
+  if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$1" ]]; then
+    echo "$SUBDO_AGENT_DIR/$1"; return 0
+  fi
+  if h="$(getent passwd "$1" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+    echo "$h"; return 0
+  fi
+  for r in /home /Users; do
+    if [[ -d "$r/$1" ]]; then echo "$r/$1"; return 0; fi
+  done
+  return 1
+}
+
+parse_iso() {
+  date -d "$1" +%s 2>/dev/null \
+    || date -j -f "%Y-%m-%dT%H:%M:%S%z" "$1" +%s 2>/dev/null \
+    || echo 0
+}
+
+last_audit_for() {
+  [[ -r "$AUDIT" ]] || return 0
+  grep -F "\"agent\":\"$1\"" "$AUDIT" | tail -n1
+}
+
+for a in "${agents[@]}"; do
+  home="$(home_of "$a")"
+  [[ -z "$home" ]] && continue
+
+  last_iso="never"; idle="-"
+  if [[ -f "$home/.agent_last_run" ]]; then
+    last_iso="$(cat "$home/.agent_last_run")"
+    last_secs="$(parse_iso "$last_iso")"
+    if [[ "$last_secs" -gt 0 ]]; then
+      age=$((NOW - last_secs))
+      idle="${age}s"
+      (( age >= 60 ))    && idle="$((age/60))m"
+      (( age >= 3600 ))  && idle="$((age/3600))h"
+      (( age >= 86400 )) && idle="$((age/86400))d"
+      if (( since_secs > 0 && age > since_secs )); then continue; fi
+    fi
+  elif (( since_secs > 0 )); then
+    continue
+  fi
+
+  if (( QUIET )); then
+    printf '%s\t%s\t%s\n' "$a" "$last_iso" "$idle"
+  else
+    plan="(no .plan)"
+    [[ -f "$home/.plan" ]] && plan="$(head -n1 "$home/.plan")"
+    printf '%-18s %-20s %-8s %s\n' "$a" "$last_iso" "$idle" "$plan"
+
+    # Most recent audit line, if available.
+    if [[ -r "$AUDIT" ]] && audit_line="$(last_audit_for "$a")"; then
+      [[ -n "$audit_line" ]] && printf '  last task: %s\n' "$audit_line"
+    fi
+  fi
+done

@@ -1,0 +1,9 @@
+
+…but nicer, safer, and extensible.
+
+---
+
+# ⚙️ Minimal implementation (you can use today)
+
+## 🧩 Version 1: Thin wrapper around `su -c`
+
