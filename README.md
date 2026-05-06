@@ -24,6 +24,10 @@ In each line:
 
 That's it. No daemon. No framework. No vendor lock-in. Unix is the agent runtime.
 
+> **Platform:** runs on Linux (production) and macOS (evaluation only — see
+> [docs/INSTALL.md § macOS](docs/INSTALL.md#macos--evaluation-only)).
+> The shims work on both; the bootstrap (`useradd`, `/etc/sudoers.d`) is Linux.
+
 ---
 
 ## Why not just `sudo` or `su`?
@@ -39,60 +43,141 @@ That's it. No daemon. No framework. No vendor lock-in. Unix is the agent runtime
 `subdo` is a thin, intention-revealing wrapper. ~150 lines of bash. No new
 auth model — it delegates to `sudo -iu` (or to `su -` if you're already root).
 
-## Install
+---
+
+## Try it without installing
+
+Don't trust `sudo ./install.sh` from a stranger? Reasonable. From a fresh clone:
 
 ```bash
-git clone <this-repo> subdo && cd subdo
-sudo ./install.sh                       # → /usr/local/bin/subdo, subdo-finger
-# or:  PREFIX=$HOME/.local ./install.sh   (no sudo needed)
+git clone https://github.com/johnhenry/subdo.git && cd subdo
+
+# Read every shim's --help (they don't need to be installed):
+for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
+
+# Walk the included sample agents (no /home/agent_*, no sudo, nothing installed):
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-finger alice
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-w
+
+# Run the full smoke test (32 tests, 0 deps beyond bash):
+bash scripts/check.sh
+# → ✓ all checks passed (82 total)
 ```
 
-Permissions: for `subdo alice <cmd>` to work as a non-root user, your sudoers
-must permit `sudo -iu alice` for the calling user. Use the ready-made
-template:
+If those work, the rest of the install will too.
+
+---
+
+## Prerequisites
+
+- **bash 4+** (macOS ships 3.2 — `brew install bash`)
+- **`sudo`** (used by `subdo` for non-root callers)
+- **`pu.sh`** — the LLM CLI subdo dispatches to. **Not installed by `install.sh`.**
+  ```bash
+  sudo curl -sL https://pu.dev/pu.sh -o /usr/local/bin/pu.sh && sudo chmod +x /usr/local/bin/pu.sh
+  ```
+- **An LLM API key** — `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`.
+- **Linux** for production (`useradd`, `/etc/sudoers.d`); macOS works for
+  evaluation only — see [docs/INSTALL.md § macOS](docs/INSTALL.md#macos--evaluation-only).
+
+Optional: `pi` (heavier agent harness), `jq`, `redis`, `tmux`, GNU `parallel`
+— only needed by specific examples; each script tells you what's missing.
+
+---
+
+## Install (Linux, system-wide)
 
 ```bash
+# 1. Get the source
+git clone https://github.com/johnhenry/subdo.git && cd subdo
+
+# 2. Install the binaries (copies 7 scripts to /usr/local/bin, that's it)
+sudo ./install.sh
+# → "✓ install complete" with a 6-step "next steps" block
+
+# 3. Verify
+subdo --version
+bash scripts/check.sh           # → ✓ all checks passed (82 total)
+
+# 4. Install the sudoers drop-in (lets non-root operators subdo into agents)
 sudo install -m 0440 -o root -g root \
   examples/sudoers.d-agents /etc/sudoers.d/agents
 sudo visudo -c
+# Edit the file to set User_Alias AGENT_OPERATORS = your_username
+
+# 5. Install pu.sh (separate project — see Prerequisites)
+sudo curl -sL https://pu.dev/pu.sh -o /usr/local/bin/pu.sh && sudo chmod +x /usr/local/bin/pu.sh
+
+# 6. Create your first agent
+sudo scripts/new-agent.sh agent_alice
+# → "✓ agent ready: agent_alice"
+
+# 7. Set alice's API key (see "Where do API keys go?" below)
+sudo -u agent_alice tee /home/agent_alice/.pu.env <<EOF
+OPENAI_API_KEY=sk-your-key-here
+EOF
+sudo chmod 600 /home/agent_alice/.pu.env
+
+# 8. First call
+subdo agent_alice pu.sh "say hello in five words"
 ```
 
-The template includes `env_reset`, `log_input,log_output`, and a tightened
-`secure_path` for the `subdo` binary. See
-[examples/sudoers.d-agents](examples/sudoers.d-agents) for the full file
-and [docs/GUIDE.md § 10](docs/GUIDE.md#10-security--policy) for the why.
+Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` — note this
+won't include sudoers/agent-creation; for that flow use
+[`SUBDO_AGENT_DIR`](docs/INSTALL.md#per-user-no-root-install).
 
-## 60-second tour
+If anything fails, see **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** —
+organised by the literal error string you'll see.
+
+---
+
+## Where do API keys go?
+
+This is the **single most common first-run blocker.** The sudoers template
+ships with `env_reset`, which deliberately strips the operator's environment
+before launching the agent's shell — so `export OPENAI_API_KEY=…` in your
+own shell **will not reach the agent**.
+
+Four options, in order of recommendation:
+
+| Where | How | When to use |
+|---|---|---|
+| `~agent_*/.pu.env` | `OPENAI_API_KEY=sk-…` (one per line, mode 600) | **Default.** Read automatically by pu.sh; per-agent. |
+| `~agent_*/.profile` | `export OPENAI_API_KEY="sk-…"` | When you also use `pi` for the same agent (pi reads env, not `.pu.env`). |
+| `--env` per call | `subdo agent_alice --env OPENAI_API_KEY=… pu.sh "…"` | Testing without persisting the key. |
+| Secret manager | `export OPENAI_API_KEY="$(vault kv get -field=key …)"` in `.profile` | Production with rotation. |
+
+Full discussion in [docs/INSTALL.md § Where do API keys go?](docs/INSTALL.md#where-do-api-keys-go).
+
+---
+
+## 60-second tour (after install)
 
 ```bash
-# 1. Make an agent (one command — handles useradd, template, perms, sudoers)
-sudo scripts/new-agent.sh agent_alice
-# or do it manually:
-#   sudo useradd -m -s /usr/sbin/nologin agent_alice
-#   sudo cp -r agents/alice/. ~agent_alice/
-#   sudo chown -R agent_alice:agent_alice ~agent_alice/
+# Inspect alice (real Unix tools work because she's a real Unix user)
+finger agent_alice                 # system finger reads ~/.plan
+subdo-finger agent_alice           # adds .pu_prompt + AGENTS.md preview
+subdo-id agent_alice               # uid, env, tools, callers — debug view
+subdo-w                            # status board: every agent + last task
 
-# 2. Confirm her identity loads
-subdo agent_alice env | grep AGENT_
-# AGENT_NAME=alice
-# AGENT_ROLE=log-analyst
-# ...
-
-# 3. Inspect like she's a real user (because she is)
-subdo-finger agent_alice
-
-# 4. Run a one-shot filter task (note: --pipe whenever stdin is piped)
+# Run a one-shot filter (note: --pipe whenever stdin is piped)
 echo "explain this stack trace" | subdo agent_alice pu.sh --pipe
 
-# 5. Compose
+# Compose three agents into a pipeline
 cat /var/log/syslog \
   | subdo agent_alice pu.sh --pipe "extract anomalies" \
   | subdo agent_bob   pu.sh --pipe "summarize"          \
   | subdo agent_judge pu.sh --pipe "decide if this pages an SRE"
 
-# 6. Reach for pi when the task itself is agentic
-subdo agent_alice pi "refactor src/ to extract the duplicated retry logic"
+# Reach for pi when the task itself is agentic
+subdo agent_alice pi -p "refactor src/ to extract the duplicated retry logic"
+
+# Broadcast to every agent
+subdo-wall "what's the most likely cause of the 3am latency spike?"
 ```
+
+---
 
 ## What's in this repo
 
@@ -110,62 +195,62 @@ subdo/
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer
 │   └── judge/           # adjudicator (uses bigger model, temp=0)
-├── examples/            # 15 orchestration patterns from the conversation
-│   ├── 01_pipeline.sh           # multi-agent pipe
-│   ├── 02_fanout_vote.sh        # ensemble + judge
-│   ├── 03_parallel_xargs.sh     # batched parallelism
-│   ├── 04_watcher_inotify.sh    # event-driven (reactive) agents
-│   ├── 05_queue_redis.sh        # durable async queue
-│   ├── 06_fifo_messaging.sh     # zero-deps inbox via mkfifo
-│   ├── 07_rag_lite.sh           # RAG-without-a-vector-DB (grep is the retriever)
-│   ├── 08_chunked_map.sh        # split + map + reduce on large files
-│   ├── 09_chain_of_thought.sh   # externalised CoT (each step = a file)
-│   ├── 10_cache.sh              # content-addressed LLM cache
-│   ├── 11_rlwrap_repl.sh        # interactive readline shell per agent
-│   ├── 12_diff_agents.sh        # diff two agents' answers to the same prompt
-│   ├── 13_pi_heavy_task.sh      # pi for tasks that need multi-step reasoning
-│   ├── 14_rate_limit.sh         # sleep-throttled dispatch (cheap API budgeting)
-│   ├── 15_systemd_unit.service  # systemd template — one unit, N agents
-│   ├── 16_mail_inbox.sh         # mail(1) as durable async inbox
-│   ├── 17_tmux_panes.sh         # one tmux pane per agent (live observability)
-│   ├── 18_jq_structured.sh      # JSON I/O between agents via jq
-│   ├── 19_script_replay.sh      # capture session with script(1), replay later
-│   ├── 20_gnu_parallel.sh       # GNU parallel: --joblog, --resume, --delay
-│   ├── 21_allowlist_wrapper.sh  # the cheapest possible policy engine
-│   ├── 22_audit_wrap.sh         # subdo wrapper that logs every invocation centrally
-│   ├── 23_container_isolation.sh # systemd-run / nspawn / docker isolation
-│   ├── 24_debate.sh             # multi-round deliberation (vs single-shot voting)
-│   ├── 25_heartbeat.sh          # detect stale agents via .agent_last_run
-│   ├── Makefile                 # declarative orchestration (pu.sh + pi)
-│   └── cron.example             # cron + at as the scheduler
+├── examples/            # 25 numbered orchestration patterns + Makefile + cron + systemd + sudoers
+│   ├── 01_pipeline.sh ... 25_heartbeat.sh
+│   ├── Makefile         # declarative orchestration (pu.sh + pi)
+│   ├── cron.example     # cron + at as the scheduler
+│   ├── 15_systemd_unit.service  # one unit, N agents
+│   └── sudoers.d-agents # ready-to-install sudoers drop-in
 ├── scripts/
-│   └── new-agent.sh             # bootstrap: useradd + template + sudoers + verify
+│   ├── new-agent.sh     # bootstrap: useradd + template + sudoers + verify (✓/✗)
+│   └── check.sh         # 82-check full-stack health probe
 ├── docs/
-│   ├── GUIDE.md         # the full agent-orchestration guide (start here)
-│   └── DECISIONS.md     # design rationale: what we chose and what we rejected
+│   ├── INSTALL.md       # long-form install (every step explained)
+│   ├── GUIDE.md         # full agent-orchestration guide (start here once installed)
+│   ├── TROUBLESHOOTING.md  # organised by error-string you actually see
+│   └── DECISIONS.md     # design rationale: 17 decisions with rejected alternatives
 ├── test/
-│   ├── test_subdo.sh    # smoke tests for subdo (8 tests)
-│   └── test_shims.sh    # smoke tests for the shim family (24 tests)
+│   ├── test_subdo.sh    # 8 tests for subdo
+│   ├── test_shims.sh    # 27 tests for the shim family
+│   └── test_doclinks.sh # markdown-link lint
 ├── install.sh
 ├── uninstall.sh
 └── extracted_conversations/...   # the source brainstorm
 ```
 
+---
+
 ## Read next
 
-- **[docs/GUIDE.md](docs/GUIDE.md)** — the comprehensive guide to using subdo
-  + Unix tools + `pu.sh`/`pi` for agent orchestration. Start there.
-- **[docs/DECISIONS.md](docs/DECISIONS.md)** — design rationale: 17 decisions
-  with what was rejected and why. Read before forking.
-- **[examples/](examples/)** — copy-paste-able patterns for every common
-  multi-agent shape (pipeline, fan-out, queue, watcher, REPL, cache, ...).
-- **[the source conversation](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md)**
-  — the original brainstorm this repo crystallises.
+For a brand-new install, read in this order:
+
+1. **[docs/INSTALL.md](docs/INSTALL.md)** — long-form install with the API-key
+   discussion and the no-root evaluation flow.
+2. **[docs/GUIDE.md](docs/GUIDE.md)** — the comprehensive guide to using subdo
+   + Unix tools + `pu.sh`/`pi` for agent orchestration. Start with §0–2 and §3.
+3. **[examples/](examples/)** — copy-paste-able patterns for every common
+   multi-agent shape (pipeline, fan-out, queue, watcher, REPL, cache, debate, …).
+4. **[docs/DECISIONS.md](docs/DECISIONS.md)** — design rationale: 17 decisions
+   with what was rejected and why. Read before forking.
+5. **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** — bookmark; consult
+   when something doesn't work.
+6. **[the source conversation](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md)**
+   — the original brainstorm this repo crystallises.
+
+---
 
 ## Status
 
 Pre-1.0. Tested on Linux (Debian/Ubuntu/Arch) and macOS (zsh + bash users).
-The core `subdo` script has 8 smoke tests in `test/`. Examples assume `pu.sh`
-(install: `curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh && chmod +x …`) and,
-where flagged, `pi`. Adapt to whichever versions you have installed before
-relying on the patterns in production.
+35 smoke tests across `test/test_subdo.sh` and `test/test_shims.sh`; 82
+cross-cutting checks in `scripts/check.sh`. Examples assume `pu.sh`
+(install: `curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh && chmod +x …`)
+and, where flagged, `pi`. Adapt to whichever versions you have installed
+before relying on the patterns in production.
+
+## Uninstall
+
+```bash
+sudo ./uninstall.sh           # remove /usr/local/bin/subdo*
+sudo ./uninstall.sh --purge   # also LIST (not delete) state dirs
+```
