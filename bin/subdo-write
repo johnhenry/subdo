@@ -21,11 +21,26 @@
 set -euo pipefail
 PROG="${0##*/}"
 
-if [[ $# -lt 1 ]]; then
-  echo "usage: $PROG <agent_user> [pu.sh-args...]" >&2
-  echo "       reads the message from stdin (^D to end on a TTY)" >&2
-  exit 2
-fi
+usage() {
+  cat <<EOF
+$PROG — write(1) for agents: pipe a one-shot message to an agent
+
+USAGE
+  echo "msg" | $PROG <agent_user> [extra-pu.sh-args...]
+  $PROG <agent_user> <<< "msg"
+  $PROG <agent_user>   # interactive: type message, ^D to end
+
+Internally execs:  subdo <agent_user> pu.sh --pipe "[extra-args...]"
+
+OPTIONS
+  -h, --help    show this help
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  '')        usage >&2; exit 2 ;;
+esac
 
 AGENT="$1"; shift
 

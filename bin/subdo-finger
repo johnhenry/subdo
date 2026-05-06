@@ -56,9 +56,24 @@ show_one() {
   printf '\n'
 }
 
-if [[ $# -eq 0 ]]; then
-  echo "usage: subdo-finger <user> | --all" >&2; exit 2
-fi
+usage() {
+  cat <<EOF
+subdo-finger — finger(1) for agents
+
+USAGE
+  subdo-finger <user>     show one agent's identity, plan, project, prompt
+  subdo-finger --all      walk every agent under /home or \$SUBDO_AGENT_DIR
+  subdo-finger -h|--help
+
+Reads ~user/.plan, ~user/.project, ~user/.pu_prompt, ~user/AGENTS.md, and
+~user/.agent_last_run for a one-screen agent introspection view.
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  '')        usage >&2; exit 2 ;;
+esac
 
 if [[ "$1" == "--all" ]]; then
   while IFS=$'\t' read -r u _; do show_one "$u"; done < <("$(dirname "$0")/subdo" --list)

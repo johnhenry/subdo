@@ -18,20 +18,32 @@ set -euo pipefail
 PROG="${0##*/}"
 DIR="$(dirname "$0")"
 
-usage() { echo "usage: $PROG <agent_user> [--short|--json]" >&2; exit 2; }
+usage() {
+  cat <<EOF
+$PROG — id(1) for agents: show what an agent sees
+
+USAGE
+  $PROG <agent_user>            full report (uid/groups/env/tools/callers)
+  $PROG --short <agent_user>    one-line summary for scripts
+  $PROG --json  <agent_user>    machine-readable
+  $PROG -h|--help
+
+Read-only — does not invoke subdo, does not source the agent's .profile.
+EOF
+}
 
 MODE="full"
 AGENT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --short) MODE="short"; shift ;;
-    --json)  MODE="json";  shift ;;
-    -h|--help) usage ;;
-    -*)      echo "$PROG: unknown option '$1'" >&2; usage ;;
-    *)       AGENT="$1"; shift ;;
+    --short)   MODE="short"; shift ;;
+    --json)    MODE="json";  shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*)        echo "$PROG: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+    *)         AGENT="$1"; shift ;;
   esac
 done
-[[ -n "$AGENT" ]] || usage
+[[ -n "$AGENT" ]] || { usage >&2; exit 2; }
 
 # Resolve identity facts. Avoid actually launching subdo (which would log/audit);
 # we want a read-only inspection, so use getent + filesystem reads.

@@ -1,14 +1,95 @@
 #!/usr/bin/env bash
-# install.sh — install subdo binaries into PREFIX/bin (default /usr/local).
+# install.sh — install subdo binaries into PREFIX/bin.
+#
+# What this does:
+#   1. copies 7 scripts (~25 KB total) into $PREFIX/bin
+#   2. nothing else — no daemons, no config writes, no network
+#
+# Defaults:
+#   PREFIX=/usr/local       (override with PREFIX=$HOME/.local for no-root install)
+
 set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
+SHIMS=(subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last)
 
-install -d "$PREFIX/bin"
-for shim in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last; do
-  install -m 0755 "$SRC/$shim" "$PREFIX/bin/$shim"
-  echo "installed: $PREFIX/bin/$shim"
+# Sanity: source files exist.
+for s in "${SHIMS[@]}"; do
+  [[ -f "$SRC/$s" ]] || { echo "install.sh: missing $SRC/$s" >&2; exit 1; }
 done
+
+# Sanity: target dir is writable (or fail loudly with the right hint).
+if ! install -d "$PREFIX/bin" 2>/dev/null; then
+  cat <<EOF >&2
+install.sh: cannot create $PREFIX/bin
+  Try one of:
+    sudo $0                         # standard system install
+    PREFIX=\$HOME/.local $0          # per-user install (add ~/.local/bin to PATH)
+    PREFIX=/somewhere/writable $0
+EOF
+  exit 1
+fi
+
+# Copy.
+total=0
+for s in "${SHIMS[@]}"; do
+  install -m 0755 "$SRC/$s" "$PREFIX/bin/$s"
+  echo "  installed  $PREFIX/bin/$s"
+  total=$((total+1))
+done
+
+# Verify: every shim should respond to --help with exit 0 (now that they all
+# implement it). A failure here means the install copied a broken script.
 echo
-echo "Try: subdo --help"
+ok=0
+fail=0
+fail_names=()
+for s in "${SHIMS[@]}"; do
+  if "$PREFIX/bin/$s" --help >/dev/null 2>&1; then
+    ok=$((ok+1))
+  else
+    fail=$((fail+1))
+    fail_names+=("$s")
+  fi
+done
+
+# Path check.
+case ":$PATH:" in
+  *":$PREFIX/bin:"*) on_path=1 ;;
+  *)                 on_path=0 ;;
+esac
+
+echo "Summary"
+echo "  copied   : $total/7"
+echo "  verified : $ok/7  (each shim responds to --help)"
+if [[ "$fail" -gt 0 ]]; then
+  echo "  FAILED   : ${fail_names[*]}" >&2
+fi
+echo "  on PATH  : $([[ $on_path -eq 1 ]] && echo yes || echo "no — add $PREFIX/bin to \$PATH")"
+echo
+
+if [[ "$fail" -gt 0 ]]; then
+  echo "✗ install incomplete — ${fail_names[*]} did not respond to --help" >&2
+  exit 1
+fi
+
+cat <<EOF
+✓ install complete
+
+Next steps:
+  1. Verify              : subdo --version && subdo --help
+  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_shims.sh
+  3. Install sudoers     : sudo install -m 0440 -o root -g root \\
+                              examples/sudoers.d-agents /etc/sudoers.d/agents
+                           sudo visudo -c
+  4. Install pu.sh       : curl -sL pu.dev/pu.sh -o $PREFIX/bin/pu.sh && chmod +x $PREFIX/bin/pu.sh
+  5. Create first agent  : sudo scripts/new-agent.sh agent_alice
+  6. First call          : subdo agent_alice pu.sh "hello"
+
+Documentation:
+  README.md          — overview + 60-second tour
+  docs/INSTALL.md    — long-form install (every step explained)
+  docs/GUIDE.md      — full agent-orchestration guide
+  docs/TROUBLESHOOTING.md — common failures & fixes
+EOF

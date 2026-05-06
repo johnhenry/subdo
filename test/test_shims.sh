@@ -61,7 +61,10 @@ run_check "finger --all walks every agent"  "Login:"      "$BIN/subdo-finger" --
 # -- subdo-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
 # by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
-run_check "write requires an agent"         "usage"        "$BIN/subdo-write"
+run_check "write requires an agent"         "USAGE"        "$BIN/subdo-write"
+run_check "write --help exits 0"            "write(1)"     "$BIN/subdo-write" --help
+run_check "finger --help exits 0"           "finger(1)"    "$BIN/subdo-finger" --help
+run_check "id --help exits 0"               "id(1)"        "$BIN/subdo-id" --help
 # The script ends with `exec subdo agent_alice pu.sh --pipe "$@"`. Verifying
 # the help-on-no-args path is enough at this layer; real pu.sh is exercised
 # only in actual runs.
