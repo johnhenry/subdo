@@ -79,9 +79,12 @@ for f in bin/* scripts/new-agent.sh scripts/check.sh install.sh uninstall.sh exa
 done
 
 # 4. Run the test suites. -------------------------------------------------
+# Note: test_helpers.sh tests check.sh itself (and install.sh, new-agent.sh).
+# We deliberately do NOT invoke it from here — that would recurse infinitely.
+# Run it separately: `bash test/test_helpers.sh`.
 section "Test suites"
-check "test/test_subdo.sh"  bash test/test_subdo.sh
-check "test/test_shims.sh"  bash test/test_shims.sh
+check "test/test_subdo.sh"   bash test/test_subdo.sh
+check "test/test_shims.sh"   bash test/test_shims.sh
 
 # 5. Doc links resolve. ---------------------------------------------------
 if [[ "$QUICK" == 0 ]]; then

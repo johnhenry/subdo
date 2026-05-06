@@ -134,13 +134,20 @@ esac
 echo
 echo "[check.sh]"
 
-# Full check should pass on this repo.
-bash scripts/check.sh --quiet >/dev/null 2>&1; rc=$?
-[[ "$rc" == 0 ]] && ok "full --quiet run exits 0" || bad "full check" "rc=$rc"
+# When run from inside check.sh itself (SUBDO_IN_CHECK=1), skip the check.sh
+# tests to avoid infinite recursion. test_helpers is an OUTER test of the
+# whole install workflow — running it from check.sh would fork-bomb.
+if [[ "${SUBDO_IN_CHECK:-0}" == 1 ]]; then
+  echo "  ~ check.sh tests skipped (running inside check.sh)"
+else
+  # Full check should pass on this repo.
+  SUBDO_IN_CHECK=1 bash scripts/check.sh --quiet >/dev/null 2>&1; rc=$?
+  [[ "$rc" == 0 ]] && ok "full --quiet run exits 0" || bad "full check" "rc=$rc"
 
-# --quick run also passes.
-bash scripts/check.sh --quick --quiet >/dev/null 2>&1; rc=$?
-[[ "$rc" == 0 ]] && ok "--quick --quiet run exits 0" || bad "quick check" "rc=$rc"
+  # --quick run also passes.
+  SUBDO_IN_CHECK=1 bash scripts/check.sh --quick --quiet >/dev/null 2>&1; rc=$?
+  [[ "$rc" == 0 ]] && ok "--quick --quiet run exits 0" || bad "quick check" "rc=$rc"
+fi
 
 # --help works.
 bash scripts/check.sh --help >/dev/null 2>&1; rc=$?
@@ -150,13 +157,17 @@ bash scripts/check.sh --help >/dev/null 2>&1; rc=$?
 bash scripts/check.sh --bogus >/dev/null 2>&1; rc=$?
 [[ "$rc" == 2 ]] && ok "rejects unknown option (rc=2)" || bad "unknown opt" "rc=$rc"
 
-# check.sh detects a real failure: break a shim, expect failure exit.
-SAVE="$(mktemp)"; cp bin/subdo-id "$SAVE"
-echo 'exit 99' > bin/subdo-id
-bash scripts/check.sh --quiet >/dev/null 2>&1; rc=$?
-mv "$SAVE" bin/subdo-id
-chmod +x bin/subdo-id
-[[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
+# check.sh detects a real failure: break a shim in an isolated copy of the
+# repo, expect failure exit. Skip when nested (recursion guard).
+if [[ "${SUBDO_IN_CHECK:-0}" != 1 ]]; then
+  ISO="$TMP/iso-repo"
+  mkdir -p "$ISO"
+  cp -R bin scripts test examples agents docs install.sh uninstall.sh README.md "$ISO/" 2>/dev/null
+  echo 'exit 99' > "$ISO/bin/subdo-id"
+  chmod +x "$ISO/bin/subdo-id"
+  ( cd "$ISO" && SUBDO_IN_CHECK=1 bash scripts/check.sh --quick --quiet ) >/dev/null 2>&1; rc=$?
+  [[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
+fi
 
 # ------------------------------------------------------------------ summary
 echo
