@@ -1,0 +1,38 @@
+
+---
+
+## ❌ Not the shell
+
+Don’t replace:
+- pipes
+- cron
+- grep
+- tmux
+
+---
+
+## ❌ Not a giant framework
+
+Avoid:
+- magical YAML
+- hidden loops
+- autonomous orchestration everywhere
+
+That’s how agent systems become unusable.
+
+---
+
+# 🧠 So what is the API surface?
+
+This is the really important design question.
+
+---
+
+# Minimal API surface (recommended)
+
+Keep it tiny.
+
+---
+
+## 1. Identity API
+

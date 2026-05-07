@@ -1,0 +1,16 @@
+
+This separation is *extremely useful*.
+
+---
+
+# 🧩 Why stderr matters
+
+This is where:
+- observability
+- tracing
+- orchestration
+
+can emerge *without* special protocols.
+
+Example:
+

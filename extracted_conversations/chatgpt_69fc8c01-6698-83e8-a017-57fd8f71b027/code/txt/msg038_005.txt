@@ -1,0 +1,16 @@
+
+---
+
+# stdin
+
+Potentially:
+- logs
+- JSON
+- files
+- streams
+
+---
+
+# stdout
+
+Response:

@@ -1,0 +1,118 @@
+
+Meaning:
+- systemd manages `agentd`
+- `agentd` manages agents logically
+- execution still uses Unix primitives
+
+---
+
+# 🧩 Is `agentd` like a message broker?
+
+Partly.
+
+It overlaps with:
+- Redis workers
+- Celery
+- queue systems
+
+But:
+- agent identity matters
+- tool permissions matter
+- cognition state matters
+
+---
+
+# 🧩 Is `agentd` like Kubernetes?
+
+A little—but don’t go there too early.
+
+Kubernetes:
+- orchestrates containers
+
+`agentd`:
+- orchestrates *reasoning entities*
+
+Different abstraction level.
+
+---
+
+# 🧩 Existing alternatives / adjacent systems
+
+There’s no perfect equivalent yet, but nearby things include:
+
+---
+
+## 🔧 urlsystemdhttps://systemd.io/
+- process/lifecycle manager
+
+Closest inspiration for:
+- service semantics
+- observability
+- sockets
+
+---
+
+## 🔧 urlNomadhttps://www.nomadproject.io/
+- lightweight workload scheduler
+
+Closer to:
+- distributed agent execution
+
+---
+
+## 🔧 urlCeleryhttps://docs.celeryq.dev/
+- task queue
+
+Useful mental model for:
+- async execution
+- retries
+
+---
+
+## 🔧 urlRedis Queue (RQ)https://python-rq.org/
+- lightweight job queue
+
+Great fit for early `agentd`
+
+---
+
+## 🔧 urlD-Bushttps://www.freedesktop.org/wiki/Software/dbus/
+- IPC/message bus
+
+Possibly the *most Unix-native inspiration*
+
+---
+
+## 🔧 urlOpenAI Swarmhttps://github.com/openai/swarm
+- lightweight agent orchestration
+
+Closest conceptual overlap:
+- routing
+- coordination
+
+---
+
+# 🧠 The most important design decision
+
+You need to decide whether:
+
+---
+
+## Option A: agentd is *mandatory*
+
+Everything flows through it.
+
+Pros:
+- centralized control
+- observability
+
+Cons:
+- loses Unix composability
+- becomes framework-heavy
+
+---
+
+## Option B (better): agentd is *optional augmentation*
+
+Core primitive remains:
+

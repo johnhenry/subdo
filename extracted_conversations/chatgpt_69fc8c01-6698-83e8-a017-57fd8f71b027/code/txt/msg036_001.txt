@@ -1,0 +1,7 @@
+
+Where:
+- `subdo` = identity/context layer
+- `<cognition-tool>` = interchangeable execution backend
+
+Examples:
+

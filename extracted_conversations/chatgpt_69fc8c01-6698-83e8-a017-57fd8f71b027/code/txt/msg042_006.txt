@@ -1,0 +1,18 @@
+
+---
+
+# 🔥 Important insight
+
+Traditional Unix permissions assume:
+> deterministic executables
+
+LLMs are:
+> probabilistic policy interpreters
+
+That changes everything.
+
+---
+
+# 🧠 3. Prompt/config provenance
+
+You’ve discussed:

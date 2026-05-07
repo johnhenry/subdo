@@ -1,0 +1,59 @@
+
+---
+
+# Output channels
+
+## stdout
+Primary response stream.
+
+---
+
+## stderr
+Diagnostics/traces/tool activity.
+
+---
+
+## exit codes
+
+Example semantics:
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | reasoning failure |
+| 2 | tool unavailable |
+| 3 | policy denied |
+
+This is surprisingly important.
+
+---
+
+# 🔥 The deep Unix insight
+
+The shell doesn’t care:
+- whether `grep` is GNU grep
+- BSD grep
+- ripgrep wrapper
+
+Only:
+- stdin/stdout semantics
+
+Likewise:
+> your system should not care whether cognition comes from:
+- Claude
+- GPT
+- local model
+- human
+- symbolic engine
+
+Only:
+- cognition ABI compliance
+
+---
+
+# 🧩 A concrete cognition ABI example
+
+---
+
+# Example invocation
+

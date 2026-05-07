@@ -1,0 +1,14 @@
+
+This is huge operationally.
+
+---
+
+## 2️⃣ Real observability
+
+You can have:
+- event streams
+- traces
+- metrics
+
+Example:
+

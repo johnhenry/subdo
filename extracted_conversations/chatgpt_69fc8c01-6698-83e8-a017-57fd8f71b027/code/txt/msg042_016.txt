@@ -1,0 +1,5 @@
+
+You may eventually want:
+- cognition-trigger semantics
+
+Example:

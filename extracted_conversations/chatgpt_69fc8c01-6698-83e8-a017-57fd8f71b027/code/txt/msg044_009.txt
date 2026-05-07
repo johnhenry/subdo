@@ -1,0 +1,27 @@
+
+Event-sourced cognition.
+
+Pros:
+- reproducible
+- auditable
+
+Cons:
+- compaction/search complexity
+
+---
+
+# Solution C — Database-backed memory
+
+SQLite/Postgres/vector DB.
+
+Pros:
+- scalable retrieval
+- structured semantics
+
+Cons:
+- less Unix-native
+
+---
+
+# Solution D — Layered memory
+

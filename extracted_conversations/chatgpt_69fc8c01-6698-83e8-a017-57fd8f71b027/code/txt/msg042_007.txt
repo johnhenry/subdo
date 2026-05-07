@@ -1,0 +1,13 @@
+
+But not:
+- versioning
+- reproducibility
+- auditability
+
+Huge issue.
+
+---
+
+# Example problem
+
+Why did:

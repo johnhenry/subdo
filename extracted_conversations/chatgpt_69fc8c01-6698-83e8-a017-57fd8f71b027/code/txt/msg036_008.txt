@@ -1,0 +1,40 @@
+
+without changing the architecture.
+
+---
+
+# 🔥 This changes the role of `agentd` too
+
+If the system is AI-agnostic:
+
+`agentd` should *never* know:
+- prompts
+- models
+- tokens
+- inference details
+
+Instead it only knows:
+- identities
+- tasks
+- routing
+- policies
+- execution metadata
+
+---
+
+# 🧠 The important conceptual shift
+
+You’re not building:
+> “an LLM framework”
+
+You’re building:
+> “a Unix-like cognition substrate”
+
+That’s broader and more interesting.
+
+---
+
+# 🧩 A more general invocation pattern
+
+Instead of:
+

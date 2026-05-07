@@ -1,0 +1,30 @@
+
+Very ambitious.
+
+---
+
+# Solution D — Shared filesystem coordination
+
+NFS/git/object store.
+
+Simple but surprisingly effective.
+
+---
+
+# 9️⃣ Namespace semantics
+
+---
+
+# Solution A — Unix inheritance
+
+Namespaces emerge from:
+- filesystem
+- users
+- groups
+
+Simple and elegant.
+
+---
+
+# Solution B — Explicit cognition namespaces
+

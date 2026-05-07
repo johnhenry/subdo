@@ -1,0 +1,10 @@
+
+Minimal:
+- no sessions
+- no hidden memory
+- no orchestration
+
+---
+
+# Example wrapper
+

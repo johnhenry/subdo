@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# think — cognition ABI implementation backed by pu.sh.
+# Tier 1: filter cognition (text in → text out, stateless, composable).
+#
+# Copy this to an agent's ~/bin/think to make `subdo <agent> think "task"`
+# dispatch through pu.sh. The agent's .profile is responsible for setting
+# AGENT_SYSTEM, AGENT_MODEL, AGENT_LOG, etc. — pu.sh reads them directly.
+#
+# See docs/COGNITION-ABI.md for the full contract.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI (Tier 1, filter) backed by pu.sh
+
+USAGE
+  $PROG [task]              # task as argv, or read prompt from stdin
+  cat data | $PROG [task]   # data on stdin, optional task description in argv
+  $PROG --json [task]       # forwarded to pu.sh if it supports it
+  $PROG -h|--help
+
+ENV (read from agent's .profile via subdo)
+  AGENT_NAME, AGENT_SYSTEM, AGENT_MODEL, AGENT_TEMPERATURE, AGENT_LOG, ...
+
+EXIT
+  0 success / 1 failure / 2 backend missing / 126 invocation error
+EOF
+    exit 0 ;;
+esac
+
+if ! command -v pu.sh >/dev/null 2>&1; then
+  echo "$PROG: pu.sh not on PATH (try: curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh && chmod +x /usr/local/bin/pu.sh)" >&2
+  exit 127
+fi
+
+# Forward stdin through --pipe, task through argv.
+exec pu.sh --pipe "$@"

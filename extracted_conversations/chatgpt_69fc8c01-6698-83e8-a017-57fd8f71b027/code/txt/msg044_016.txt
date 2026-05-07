@@ -1,0 +1,13 @@
+
+Pros:
+- elegant
+- socially legible
+
+Cons:
+- weird UX/security implications
+
+---
+
+# Solution B — Human-supervised agents
+
+Every agent linked to:

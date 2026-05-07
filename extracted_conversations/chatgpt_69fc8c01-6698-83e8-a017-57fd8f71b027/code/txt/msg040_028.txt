@@ -1,0 +1,12 @@
+
+Pi may:
+- invoke tools
+- maintain session
+- structure reasoning
+
+Good fit.
+
+---
+
+# Claude Code workflow
+

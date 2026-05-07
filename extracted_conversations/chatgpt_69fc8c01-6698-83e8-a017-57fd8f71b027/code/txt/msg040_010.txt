@@ -1,0 +1,24 @@
+
+is not the full story.
+
+This is fine—
+as long as the ABI remains the *outer contract*.
+
+---
+
+# 🧩 Good fit scenarios
+
+Claude Code excels for:
+
+- coding agents
+- repo agents
+- filesystem agents
+- multi-step tasks
+- tool-rich workflows
+
+---
+
+# 🧩 Weak fit scenarios
+
+Less ideal for:
+

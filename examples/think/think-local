@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# think — cognition ABI implementation backed by a local model (llama-cli,
+# llama.cpp, ollama, etc.). Tier 1 (filter cognition).
+#
+# Set LOCAL_MODEL to point at a .gguf file (or override BACKEND to use ollama
+# / llamafile / vllm). Designed for air-gapped or cost-sensitive deployments.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI (Tier 1, filter) backed by a local model
+
+USAGE
+  $PROG [task]              # task as argv, prompt from stdin if empty
+  cat data | $PROG [task]
+  $PROG -h|--help
+
+ENV
+  AGENT_SYSTEM           — system prompt
+  AGENT_MAX_TOKENS       — output cap (default 512)
+  AGENT_TEMPERATURE      — sampling temperature (default 0.2)
+
+  BACKEND                — one of: llama-cli (default), ollama, llamafile
+  LOCAL_MODEL            — path or name (e.g. \$HOME/.cache/models/llama-3.gguf
+                           for llama-cli, or "llama3" for ollama)
+
+EXIT
+  0 success / 127 backend not installed
+EOF
+    exit 0 ;;
+esac
+
+backend="${BACKEND:-llama-cli}"
+sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+max="${AGENT_MAX_TOKENS:-512}"
+temp="${AGENT_TEMPERATURE:-0.2}"
+
+# Stitch task from argv + stdin (if both, treat argv as instruction over stdin).
+task="$*"
+if [[ -t 0 ]]; then
+  prompt="$task"
+else
+  body="$(cat)"
+  if [[ -n "$task" ]]; then
+    prompt="$task"$'\n\n---\n'"$body"
+  else
+    prompt="$body"
+  fi
+fi
+
+case "$backend" in
+  llama-cli)
+    command -v llama-cli >/dev/null || { echo "$PROG: llama-cli not on PATH" >&2; exit 127; }
+    : "${LOCAL_MODEL:?$PROG: LOCAL_MODEL required (path to .gguf)}"
+    exec llama-cli -m "$LOCAL_MODEL" \
+                   --system-prompt "$sys" \
+                   -p "$prompt" \
+                   -n "$max" \
+                   --temp "$temp" \
+                   --no-display-prompt \
+                   2>/dev/null
+    ;;
+  ollama)
+    command -v ollama >/dev/null || { echo "$PROG: ollama not on PATH" >&2; exit 127; }
+    : "${LOCAL_MODEL:?$PROG: LOCAL_MODEL required (e.g. llama3)}"
+    # ollama takes the system prompt via -- options vary by version; fall
+    # back to embedding it in the user prompt for portability.
+    exec ollama run "$LOCAL_MODEL" "$sys"$'\n\n'"$prompt"
+    ;;
+  llamafile)
+    command -v llamafile >/dev/null || { echo "$PROG: llamafile not on PATH" >&2; exit 127; }
+    exec llamafile --temp "$temp" -n "$max" --system-prompt "$sys" -p "$prompt"
+    ;;
+  *)
+    echo "$PROG: unknown BACKEND '$backend' (try: llama-cli, ollama, llamafile)" >&2
+    exit 126 ;;
+esac

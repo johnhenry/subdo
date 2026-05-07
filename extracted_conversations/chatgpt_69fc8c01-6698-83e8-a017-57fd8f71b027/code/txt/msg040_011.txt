@@ -1,0 +1,40 @@
+
+because:
+- startup overhead
+- tool orchestration overhead
+- conversational semantics
+
+---
+
+# 🧩 Architectural implication
+
+Claude Code behaves more like:
+> a cognitive shell
+
+than:
+> a Unix filter
+
+That’s okay—but important.
+
+---
+
+# 🔥 Pi
+
+Pi sits somewhere between:
+- Claude Code
+and:
+- pure CLI filters
+
+depending on how it’s used.
+
+---
+
+# 🧩 Pi strengths
+
+Pi already has:
+- context files
+- sessions
+- tools
+- automation semantics
+
+It maps naturally to:

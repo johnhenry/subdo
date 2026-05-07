@@ -1,0 +1,23 @@
+
+---
+
+# Why this is powerful
+
+Backends become interchangeable because:
+- cognition state lives outside the backend
+
+This is huge.
+
+Today:
+- memory is embedded in frameworks
+
+You’re externalizing it into Unix.
+
+---
+
+# 🧩 Tool ABI
+
+This is the next important layer.
+
+Your cognition runtime should discover tools via:
+

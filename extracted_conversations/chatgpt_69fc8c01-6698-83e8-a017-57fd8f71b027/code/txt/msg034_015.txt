@@ -1,0 +1,17 @@
+
+---
+
+## 4️⃣ Centralized failure domain
+
+If `agentd` dies:
+- coordination dies
+
+This is fundamentally less robust.
+
+---
+
+## 5️⃣ Tendency toward hidden magic
+
+This is subtle but deadly.
+
+With shell:

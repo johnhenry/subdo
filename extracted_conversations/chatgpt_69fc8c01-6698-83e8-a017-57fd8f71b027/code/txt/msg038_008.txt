@@ -1,0 +1,16 @@
+
+Now:
+- shell tools can inspect cognition traces.
+
+Very Unix.
+
+---
+
+# 🧩 The filesystem as cognition context
+
+This is where your “agents as users” idea becomes really elegant.
+
+---
+
+# Standard directories
+

@@ -1,0 +1,29 @@
+
+Pros:
+- reactive
+- efficient
+
+Cons:
+- orchestration harder
+
+---
+
+# Solution C — Persistent actors
+
+Agents run continuously.
+
+Pros:
+- conversational continuity
+- subscriptions
+
+Cons:
+- opaque state
+- resource heavy
+
+---
+
+# Solution D — Purely demand-driven
+
+No persistence.
+
+Each invocation:

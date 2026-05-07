@@ -1,0 +1,17 @@
+
+---
+
+# 🧠 This suggests a layered taxonomy
+
+Your cognition ABI should support:
+
+---
+
+# Level 1 — Filter cognition
+
+Examples:
+- pu.sh
+- simple LLM wrappers
+- local inference CLIs
+
+Semantics:

@@ -1,0 +1,26 @@
+
+Pros:
+- elegant
+- proven
+
+Cons:
+- coarse-grained
+
+---
+
+# Solution B — Message bus
+
+NATS/Redis/D-Bus/etc.
+
+Pros:
+- scalable
+- async
+
+Cons:
+- less Unix purity
+
+---
+
+# Solution C — Federated cognition protocol
+
+Like:

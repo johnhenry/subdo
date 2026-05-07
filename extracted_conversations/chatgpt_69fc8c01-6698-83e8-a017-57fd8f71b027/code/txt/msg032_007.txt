@@ -1,0 +1,22 @@
+
+Now `agentd` can:
+- queue
+- retry
+- route
+- broadcast
+
+---
+
+# 3️⃣ Observability
+
+This is where daemons become valuable.
+
+Without:
+- shell scripts everywhere
+- logs scattered
+
+With:
+- centralized traces
+
+Example:
+

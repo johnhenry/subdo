@@ -1,0 +1,24 @@
+
+This enables:
+- orchestration
+- automation
+- machine-readable cognition
+
+without abandoning shell composability.
+
+---
+
+# 🧩 Capability model
+
+This is where the ABI becomes *really* interesting.
+
+Instead of:
+- unrestricted shell access
+
+You expose capabilities through:
+- env vars
+- PATH
+- mounted dirs
+
+Example:
+

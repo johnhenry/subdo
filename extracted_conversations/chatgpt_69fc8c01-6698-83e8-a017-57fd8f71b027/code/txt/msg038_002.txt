@@ -1,0 +1,21 @@
+
+---
+
+# Input channels
+
+## stdin
+Primary structured/unstructured input.
+
+---
+
+## argv
+Task/request metadata.
+
+---
+
+## environment variables
+
+Identity/context/capabilities.
+
+Example:
+

@@ -1,0 +1,20 @@
+
+Like:
+- containers from images
+
+Pros:
+- scalable
+- reproducible
+- task isolation
+
+Cons:
+- more orchestration complexity
+
+Best for:
+- distributed workloads
+
+---
+
+# Solution C — “Cryptographic identities”
+
+Agents identified by:

@@ -1,0 +1,2 @@
+alice> summarize logs
+alice> explain error

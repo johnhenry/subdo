@@ -1,0 +1,17 @@
+
+No daemon.
+
+`agentctl` is just:
+- shell scripts
+- wrappers
+- helpers
+- conventions
+
+Everything is:
+- process-based
+- ephemeral
+
+---
+
+# 🧩 Architecture B — “agentd daemon”
+

@@ -1,0 +1,95 @@
+
+works naturally.
+
+Daemons usually break this elegance.
+
+---
+
+## 3️⃣ Failure isolation
+
+Each invocation:
+- separate process
+- separate environment
+
+If one crashes:
+- system survives
+
+No giant central daemon failure mode.
+
+---
+
+## 4️⃣ Simpler mental model
+
+The system remains:
+> “commands all the way down”
+
+That’s a profound advantage.
+
+---
+
+## 5️⃣ Easier debugging
+
+You debug with:
+- shell
+- logs
+- stdout/stderr
+
+No distributed tracing nonsense.
+
+---
+
+## 6️⃣ More Unix-native
+
+This matters aesthetically *and* practically.
+
+It integrates naturally with:
+- cron
+- make
+- xargs
+- pipes
+- tmux
+
+---
+
+# ❌ Weaknesses
+
+---
+
+## 1️⃣ No persistent coordination state
+
+This becomes painful eventually.
+
+You don’t know:
+- what’s running
+- what failed
+- what’s queued
+
+unless you build it manually.
+
+---
+
+## 2️⃣ Harder async orchestration
+
+You end up inventing:
+- queue workers
+- state tracking
+- retries
+
+piecemeal.
+
+---
+
+## 3️⃣ Observability fragmentation
+
+Logs end up:
+- scattered
+- inconsistent
+
+No unified event stream.
+
+---
+
+## 4️⃣ Multi-agent workflows become shell soup
+
+Eventually:
+

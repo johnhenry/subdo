@@ -1,0 +1,34 @@
+
+works naturally.
+
+---
+
+# 🧠 Nuance
+
+Claude Code:
+- wants workspace context
+- expects files/tools
+- behaves agentically
+
+So:
+- your Unix-user abstraction maps *beautifully* to it.
+
+Each agent user gets:
+- separate home
+- separate toolchain
+- separate prompting
+- separate git config
+- separate SSH keys
+
+That’s powerful.
+
+---
+
+# 🔥 But Claude Code bends the ABI
+
+Because:
+- it is not purely functional
+- it mutates environment state
+- it may run multiple tools internally
+
+Meaning:

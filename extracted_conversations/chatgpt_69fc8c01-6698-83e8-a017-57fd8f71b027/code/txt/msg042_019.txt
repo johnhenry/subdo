@@ -1,0 +1,14 @@
+
+Agents may:
+- hallucinate
+- partially succeed
+- timeout
+- loop
+- become incoherent
+
+You likely need richer semantics.
+
+---
+
+# Example
+

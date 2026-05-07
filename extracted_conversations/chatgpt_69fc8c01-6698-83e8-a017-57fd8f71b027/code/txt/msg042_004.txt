@@ -1,0 +1,13 @@
+
+implicitly defines tools.
+
+But cognition systems are dangerous because:
+- tool use = action
+
+You’ll eventually need:
+- explicit capability modeling
+
+---
+
+# Example
+

@@ -1,0 +1,48 @@
+
+Different operational semantics—
+same identity substrate.
+
+---
+
+# 🚀 My actual recommendation
+
+For your architecture:
+
+---
+
+# Use pu.sh-style systems first
+
+They:
+- force ABI clarity
+- preserve Unix composability
+- expose what abstractions matter
+
+---
+
+# Add Pi second
+
+When:
+- sessions
+- lightweight tools
+- automation
+
+become useful.
+
+---
+
+# Add Claude Code carefully
+
+As:
+- a high-capability runtime
+- not the default cognition primitive
+
+Otherwise:
+- the system drifts away from Unix philosophy
+- and toward “AI IDE orchestration platform”
+
+---
+
+# 🧭 Final synthesis
+
+Your architecture becomes strongest if:
+

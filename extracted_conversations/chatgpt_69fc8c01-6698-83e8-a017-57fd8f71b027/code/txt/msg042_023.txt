@@ -1,0 +1,32 @@
+
+This is *very* Unix-native.
+
+---
+
+# 🧠 10. Namespace semantics
+
+This one is subtle and important.
+
+Unix namespaces:
+- users
+- filesystems
+- processes
+- networks
+
+What are cognition namespaces?
+
+Example:
+- memory visibility
+- prompt visibility
+- tool visibility
+- model visibility
+
+This likely becomes crucial.
+
+---
+
+# 🧠 11. The shell itself
+
+This is maybe the most overlooked thing.
+
+You’re assuming:

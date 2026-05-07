@@ -1,0 +1,31 @@
+
+Pros:
+- revocable
+- distributed-friendly
+
+Cons:
+- complexity explosion possible
+
+---
+
+# Solution D — Filesystem sandboxing
+
+Capabilities emerge from:
+- mounts
+- namespaces
+- chroot/container boundaries
+
+Pros:
+- very strong isolation
+
+Cons:
+- operationally heavier
+
+---
+
+# 3️⃣ Memory semantics
+
+---
+
+# Solution A — Plain filesystem memory
+

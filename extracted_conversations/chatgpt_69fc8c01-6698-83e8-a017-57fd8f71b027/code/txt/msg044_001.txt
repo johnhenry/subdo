@@ -1,0 +1,19 @@
+
+Pros:
+- elegant
+- native permissions
+- introspectable
+- integrates with SSH/sudo
+
+Cons:
+- users become heavy
+- difficult to spawn dynamically
+- lifecycle awkward
+
+Best for:
+- long-lived “digital coworkers”
+
+---
+
+# Solution B — “Agent class + ephemeral instances”
+

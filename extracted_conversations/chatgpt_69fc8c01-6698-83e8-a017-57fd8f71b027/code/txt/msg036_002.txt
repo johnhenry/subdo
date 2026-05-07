@@ -1,0 +1,29 @@
+
+That’s *much* more powerful.
+
+---
+
+# 🔥 Why AI-agnosticism is important here
+
+Because your real innovation is probably **not**:
+> “a better AI runtime”
+
+It’s:
+> “using Unix identity semantics as the substrate for cognitive systems”
+
+That abstraction survives:
+- model changes
+- provider changes
+- paradigm shifts
+
+If you bind too tightly to `pi`, your system becomes:
+> “a wrapper around pi”
+
+…and loses its universality.
+
+---
+
+# 🧩 The architecture layers (cleaned up)
+
+This is the clean decomposition:
+

@@ -1,0 +1,26 @@
+
+But:
+- shell semantics shape cognition interaction profoundly
+
+Questions:
+- should cognition be stream-oriented?
+- conversational?
+- transactional?
+- event-driven?
+
+You may eventually need:
+> a cognition shell
+
+Not replacing Unix shell—
+augmenting it.
+
+---
+
+# 🧠 12. Declarative vs imperative cognition
+
+Huge architectural question.
+
+---
+
+# Imperative
+

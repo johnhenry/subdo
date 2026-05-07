@@ -1,0 +1,15 @@
+
+### Why this works
+
+- `bash -l` → login shell
+- `-c` → run command
+- ensures:
+  - `.bash_profile` / `.profile`
+  - `.bashrc` (if sourced)
+
+👉 This is the “it actually behaves like a real user” version.
+
+---
+
+# 🧪 Example (agent context)
+

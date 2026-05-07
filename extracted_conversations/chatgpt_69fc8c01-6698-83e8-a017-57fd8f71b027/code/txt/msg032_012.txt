@@ -1,0 +1,20 @@
+
+Now agents become:
+> addressable system entities
+
+---
+
+# 🚫 What `agentd` should NOT do
+
+This matters more than what it *does* do.
+
+---
+
+## ❌ Not the LLM runtime
+
+Do NOT embed:
+- model execution
+- inference engine
+- prompts
+
+Keep using:

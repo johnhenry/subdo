@@ -1,0 +1,40 @@
+
+Persistent daemon:
+- queues
+- state
+- coordination
+- events
+
+`agentctl` becomes:
+- API client
+
+---
+
+# 🔥 Core philosophical difference
+
+This is the deepest distinction:
+
+---
+
+## A: Unix philosophy
+
+> “State lives in files and processes”
+
+---
+
+## B: Platform philosophy
+
+> “State lives in the daemon”
+
+---
+
+That one decision changes *everything*.
+
+---
+
+# 🧩 Architecture A — Pure shell wrapper
+
+---
+
+# What it looks like
+

@@ -1,0 +1,14 @@
+
+Pros:
+- inspectable
+- grep-able
+- durable
+
+Cons:
+- unstructured
+- scaling/search weak
+
+---
+
+# Solution B — Append-only journals
+

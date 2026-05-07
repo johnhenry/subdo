@@ -1,0 +1,12 @@
+
+This becomes operationally essential.
+
+---
+
+# 🧠 7. Failure semantics
+
+This is very underexplored in AI systems generally.
+
+What does it mean for cognition to fail?
+
+Unix has:

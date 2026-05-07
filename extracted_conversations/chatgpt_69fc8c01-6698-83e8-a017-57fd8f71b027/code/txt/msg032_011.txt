@@ -1,0 +1,16 @@
+
+Internally:
+- routes tasks to multiple agents
+
+---
+
+# 6️⃣ State abstraction
+
+This is subtle but huge.
+
+Without:
+- state scattered in files
+
+With:
+- explicit lifecycle
+

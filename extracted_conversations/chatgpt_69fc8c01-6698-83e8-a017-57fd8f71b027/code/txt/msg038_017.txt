@@ -1,0 +1,12 @@
+
+contains only:
+- approved tools
+
+---
+
+# 🧩 Human cognition compatibility
+
+This is the coolest part.
+
+Your ABI can support:
+

@@ -1,0 +1,18 @@
+
+behave differently yesterday?
+
+Could be:
+- prompt changed
+- backend changed
+- model changed
+- memory changed
+- tool output changed
+
+This is a systems nightmare if unmanaged.
+
+---
+
+# 🔥 You probably want immutable snapshots
+
+Something like:
+

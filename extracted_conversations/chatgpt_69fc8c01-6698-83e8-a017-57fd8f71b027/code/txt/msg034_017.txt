@@ -1,0 +1,39 @@
+
+---
+
+# 🧠 Hybrid architecture (likely best)
+
+This is probably the sweet spot.
+
+---
+
+# Principle
+
+> `subdo agent pi` remains canonical execution
+
+---
+
+# agentd only adds:
+
+- queues
+- observability
+- routing
+- policy
+
+---
+
+# Crucially:
+
+Everything should still be possible *without* `agentd`.
+
+That preserves:
+- composability
+- debuggability
+- Unix-ness
+
+---
+
+# 🔥 A very important design rule
+
+If introducing `agentd` makes this impossible:
+

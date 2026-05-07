@@ -1,0 +1,11 @@
+
+Nothing hidden behind RPC.
+
+This is *hugely* valuable.
+
+---
+
+## 2️⃣ Native composability
+
+This is the killer feature.
+

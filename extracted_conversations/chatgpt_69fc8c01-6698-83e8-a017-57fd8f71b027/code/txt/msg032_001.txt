@@ -1,0 +1,56 @@
+
+which is:
+- elegant
+- Unix-native
+- composable
+
+But fundamentally:
+> process-oriented and ephemeral
+
+`agentd` appears when you decide:
+
+> “Agents are no longer just commands. They are *entities in a system*.”
+
+That’s the threshold.
+
+---
+
+# 🧠 First: what exactly *is* `agentd`?
+
+The cleanest definition is:
+
+> `agentd` is a **control plane** for agent identities and execution.
+
+Not:
+- the LLM itself
+- the CLI itself
+- the shell itself
+
+Instead:
+- orchestration
+- policy
+- messaging
+- coordination
+- observability
+
+---
+
+# 🔥 Most important realization
+
+You do **not** want:
+
+> “a daemon that runs all agent cognition continuously”
+
+That turns into:
+- opaque framework soup
+- hard-to-debug autonomous loops
+- “AI Kubernetes”
+
+Your existing architecture is better than that.
+
+---
+
+# 🧩 So what does `agentd` actually do?
+
+The clean version:
+

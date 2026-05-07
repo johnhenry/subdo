@@ -1,0 +1,12 @@
+
+Very similar to:
+- process vs user
+- container vs image
+
+---
+
+# 🧠 2. Capability semantics
+
+This is one of the most important unaddressed areas.
+
+Right now:

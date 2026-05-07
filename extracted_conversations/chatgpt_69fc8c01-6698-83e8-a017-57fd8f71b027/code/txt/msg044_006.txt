@@ -1,0 +1,15 @@
+
+Pros:
+- explicit
+- auditable
+
+Cons:
+- more infrastructure
+
+---
+
+# Solution C — Capability tokens
+
+Tool access granted dynamically.
+
+Like:

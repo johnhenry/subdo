@@ -1,0 +1,36 @@
+
+---
+
+# 🧠 Nuance
+
+Pi is:
+- lighter-weight than Claude Code
+- more automation-friendly
+- more CLI-native
+
+but still:
+- somewhat stateful
+- somewhat agentic
+
+---
+
+# 🔩 Pi maps well to:
+
+- automation
+- task runners
+- lightweight orchestration
+- semi-structured cognition
+
+---
+
+# 🔥 Pu.sh-style systems
+
+These are closest to:
+> pure cognition ABI compliance
+
+---
+
+# 🧩 What pu.sh-style tools are
+
+Conceptually:
+

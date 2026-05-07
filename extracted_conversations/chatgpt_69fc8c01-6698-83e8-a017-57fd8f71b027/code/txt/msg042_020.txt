@@ -1,0 +1,33 @@
+
+This matters enormously for orchestration.
+
+---
+
+# 🧠 8. Human coexistence
+
+This is fascinating and underexplored.
+
+If agents are Unix users:
+- humans and agents coexist naturally
+
+Questions emerge:
+- can humans “su” into agents?
+- can agents leave notes?
+- can agents own files?
+- should agents appear in `who`?
+- can agents SSH?
+
+This gets philosophically interesting quickly.
+
+---
+
+# 🔥 You may accidentally reinvent “digital coworkers”
+
+Not metaphorically—
+literally operationally.
+
+---
+
+# 🧠 9. Networking/distribution
+
+Eventually:

@@ -1,0 +1,10 @@
+
+Now you can:
+- discover agents
+- query metadata
+- classify capabilities
+
+---
+
+## Internal model
+

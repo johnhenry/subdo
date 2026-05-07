@@ -1,0 +1,39 @@
+
+Elegant—but incomplete.
+
+Questions emerge:
+
+- Can agents share memory?
+- Can agents inherit identities?
+- Can one agent “become” another?
+- Are agents ephemeral or persistent?
+- Can an agent fork?
+- Is identity tied to:
+  - home directory?
+  - cryptographic key?
+  - model?
+  - role?
+  - history?
+
+---
+
+# 🔥 This becomes surprisingly deep
+
+Unix users are:
+- static
+- human-administered
+- relatively scarce
+
+AI agents may be:
+- dynamic
+- spawned automatically
+- task-specific
+- disposable
+
+This tension matters a lot.
+
+---
+
+# 🧩 You may eventually need two layers
+
+## Stable identity

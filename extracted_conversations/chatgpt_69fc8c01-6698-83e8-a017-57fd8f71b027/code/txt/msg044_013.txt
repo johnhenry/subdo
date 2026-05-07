@@ -1,0 +1,37 @@
+
+Tasks consume:
+- credits
+- inference budget
+
+Interesting for autonomous systems.
+
+---
+
+# Solution C — Capability-weighted scheduling
+
+High-risk tools:
+- more expensive
+- rate-limited
+
+Security-oriented design.
+
+---
+
+# 6️⃣ Failure semantics
+
+---
+
+# Solution A — Exit codes only
+
+Minimalist POSIX approach.
+
+Pros:
+- simple
+
+Cons:
+- insufficient nuance
+
+---
+
+# Solution B — Structured failure objects
+

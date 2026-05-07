@@ -1,0 +1,22 @@
+
+---
+
+# 🧠 6. Resource accounting
+
+This is a major missing area.
+
+Unix tracks:
+- CPU
+- memory
+- IO
+
+Agent systems need:
+- token budgets
+- API quotas
+- inference cost
+- wall-clock reasoning
+
+---
+
+# Example
+

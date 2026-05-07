@@ -1,0 +1,28 @@
+
+Claude Code may:
+- inspect files
+- run tests
+- edit code
+- commit changes
+
+Very powerful—
+but much less “pure function”-like.
+
+---
+
+# 🧠 Deep architectural insight
+
+Your cognition ABI is *not* defining:
+- intelligence semantics
+
+It’s defining:
+- execution semantics
+
+That’s why it can unify all these systems.
+
+---
+
+# 🧩 A practical recommendation
+
+You probably want:
+

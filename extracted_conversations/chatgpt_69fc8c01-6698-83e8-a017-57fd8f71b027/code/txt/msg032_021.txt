@@ -1,0 +1,58 @@
+
+This is where:
+- observability
+- orchestration
+- debugging
+
+come from.
+
+---
+
+# ⚙️ How is this different from systemd?
+
+This comparison is *very* useful.
+
+---
+
+# 🧩 systemd
+
+`systemd` manages:
+- processes
+- services
+- sockets
+- lifecycle
+
+It answers:
+> “Is the process alive?”
+
+---
+
+# 🧩 agentd
+
+`agentd` manages:
+- identities
+- cognition tasks
+- coordination
+- policies
+
+It answers:
+> “What is the agent doing?”
+
+---
+
+# 🔥 Key difference
+
+| systemd | agentd |
+|---|---|
+| process-centric | identity-centric |
+| deterministic | probabilistic |
+| services | cognition |
+| uptime | task semantics |
+| restart | retry/reason |
+
+---
+
+# 🧠 But they should integrate
+
+This is the clean architecture:
+

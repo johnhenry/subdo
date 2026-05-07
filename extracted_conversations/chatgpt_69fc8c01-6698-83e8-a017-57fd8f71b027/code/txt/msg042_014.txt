@@ -1,0 +1,22 @@
+
+These probably should not all be treated the same.
+
+---
+
+# 🧠 5. Scheduling semantics
+
+This becomes important once agents become long-lived.
+
+Questions:
+- Can agents sleep?
+- Wake on events?
+- Poll?
+- Subscribe?
+- Run continuously?
+- Compete for resources?
+
+---
+
+# Unix analogy
+
+Classic Unix:

@@ -1,0 +1,22 @@
+
+That’s it.
+
+Maybe with:
+- pipes
+- queues
+- cron
+- tmux
+- Redis
+
+But no central process.
+
+---
+
+# ✅ Advantages
+
+---
+
+## 1️⃣ Maximum transparency
+
+Everything is visible:
+

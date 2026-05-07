@@ -1,0 +1,20 @@
++----------------------+
+|  write / finger CLI  |  (shim layer)
++----------+-----------+
+           |
+           v
++----------------------+
+|       agentd         |  (daemon)
+|  - routing           |
+|  - policy            |
+|  - runtime           |
++----------+-----------+
+           |
+           v
++----------------------+
+|   LLM backend        |
+| (OpenAI / local)     |
++----------------------+
+
+State lives in:
+/home/agents/<name>/

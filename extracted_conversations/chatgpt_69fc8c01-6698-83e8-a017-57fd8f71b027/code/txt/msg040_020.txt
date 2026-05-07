@@ -1,0 +1,35 @@
+
+works beautifully.
+
+---
+
+# 🧠 Nuance
+
+This is:
+- maximally Unix-like
+- deterministic
+- composable
+
+But:
+- lacks internal tooling
+- lacks orchestration
+- lacks memory
+
+---
+
+# 🔩 Pu.sh-style systems map well to:
+
+- pipelines
+- shell composition
+- structured transformations
+- stream processing
+- functional cognition
+
+---
+
+# 🔥 The really important distinction
+
+---
+
+# Claude Code
+

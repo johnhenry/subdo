@@ -1,0 +1,36 @@
+
+---
+
+# 🧩 Important consequence
+
+Your ABI must:
+- support all 3
+- privilege none
+
+That’s hard—but achievable.
+
+---
+
+# 🧠 What stays stable across all?
+
+This is the key:
+
+| Stable ABI piece | Why it matters |
+|---|---|
+| Unix user | identity |
+| HOME | context |
+| PATH | capability discovery |
+| stdin/stdout | composability |
+| env vars | metadata |
+| exit codes | semantics |
+
+Those abstractions survive all backend differences.
+
+---
+
+# 🔥 Example comparison
+
+---
+
+# Pu.sh pipeline
+

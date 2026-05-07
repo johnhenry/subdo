@@ -1,0 +1,23 @@
+
+turns into:
+- spaghetti orchestration
+
+---
+
+## 5️⃣ Policy enforcement is weak
+
+You can:
+- wrap commands
+- use sudoers
+
+But:
+- centralized policy is awkward
+
+---
+
+# 🧩 Architecture B — agentd daemon
+
+---
+
+# What it looks like
+

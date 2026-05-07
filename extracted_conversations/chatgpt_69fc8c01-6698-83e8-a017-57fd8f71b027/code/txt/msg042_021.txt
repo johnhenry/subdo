@@ -1,0 +1,13 @@
+
+won’t be enough.
+
+Questions:
+- remote agents?
+- federated agents?
+- SSH-based cognition?
+- trust between machines?
+
+---
+
+# 🧩 Natural evolution
+

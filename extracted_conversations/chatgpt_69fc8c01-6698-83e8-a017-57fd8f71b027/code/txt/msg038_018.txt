@@ -1,0 +1,71 @@
+
+where:
+- a human operator fulfills the request
+
+Meaning:
+> cognition becomes implementation-independent
+
+That’s profound.
+
+---
+
+# 🧩 Comparison to existing systems
+
+---
+
+# Today’s AI frameworks
+
+Most define:
+- APIs
+- object models
+- orchestration runtimes
+
+Very unstable.
+
+---
+
+# Your cognition ABI
+
+Defines:
+- execution semantics
+- streams
+- environment
+- filesystem conventions
+
+Far more durable.
+
+---
+
+# 🧩 Comparison to POSIX
+
+POSIX succeeded because:
+- minimal stable contract
+- implementation freedom
+
+Your cognition ABI should aim for the same.
+
+---
+
+# 🚫 What NOT to include in the ABI
+
+Avoid embedding:
+- prompt formats
+- model APIs
+- token semantics
+- agent loops
+- orchestration logic
+
+Those change constantly.
+
+Keep the ABI:
+- narrow
+- execution-focused
+- Unix-like
+
+---
+
+# 🧠 The truly important design decision
+
+Should cognition be:
+
+## A function

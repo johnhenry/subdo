@@ -1,0 +1,64 @@
+
+System commits/rejects.
+
+Extremely interesting direction.
+
+---
+
+# 🧠 Bigger architectural patterns emerging
+
+All these solutions cluster into a few macro-architectures:
+
+---
+
+# Pattern 1 — Unix-native cognition
+
+- users
+- pipes
+- files
+- shell
+
+Closest to your original vision.
+
+---
+
+# Pattern 2 — Cognitive orchestration platform
+
+- daemon
+- workflows
+- queues
+- APIs
+
+Closer to Kubernetes/Celery.
+
+---
+
+# Pattern 3 — Capability-secure cognition OS
+
+- explicit capabilities
+- transactional semantics
+- strict policy
+
+Most research-interesting.
+
+---
+
+# Pattern 4 — Distributed cognition network
+
+- federated identities
+- network-native agents
+- remote cognition
+
+Most ambitious.
+
+---
+
+# 🧭 My strongest recommendation
+
+The architecture with the highest long-term coherence is probably:
+
+---
+
+# Base layer
+
+Unix-native:

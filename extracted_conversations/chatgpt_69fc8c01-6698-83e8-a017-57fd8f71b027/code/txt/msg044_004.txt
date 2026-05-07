@@ -1,0 +1,23 @@
+
+No persistent user needed.
+
+Pros:
+- lightweight
+- composable
+- reproducible
+
+Cons:
+- weaker anthropomorphic continuity
+
+Best for:
+- functional cognition systems
+
+---
+
+# 2️⃣ Capability semantics
+
+---
+
+# Solution A — PATH-based capabilities
+
+Tools exposed via:

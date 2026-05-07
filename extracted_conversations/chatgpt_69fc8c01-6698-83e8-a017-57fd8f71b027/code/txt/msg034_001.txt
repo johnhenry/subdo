@@ -1,0 +1,27 @@
+
+is:
+- transparent
+- composable
+- inspectable
+- shell-native
+
+The question is:
+
+> Do you preserve that purity and make `agentctl` just shell glue,  
+> or do you introduce a persistent `agentd` process?
+
+This is almost exactly the same historical split as:
+- classic Unix tools
+vs
+- modern orchestrators/platforms
+
+So let’s compare deeply.
+
+---
+
+# 🧠 The two architectures
+
+---
+
+# 🧩 Architecture A — “Pure shell wrapper”
+

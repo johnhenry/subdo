@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# think — cognition ABI implementation backed by a human at the terminal.
+#
+# Yes, really. The cognition ABI is implementation-agnostic: a real person
+# typing into stdin satisfies it. Use cases:
+#
+#   - high-stakes tasks where you want a human in the loop
+#   - benchmarking: same agent identity, different cognition source
+#   - kill-switch fallback when an LLM provider is rate-limiting / down
+#   - ground-truth generation for evaluation suites
+#
+# Pipes through editors so the operator can compose answers properly.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI implementation: a human types the answer
+
+USAGE
+  $PROG [task]
+  cat data | $PROG [task]
+  $PROG -h|--help
+
+ENV
+  AGENT_NAME, AGENT_ROLE       — surfaced in the prompt to the human
+  EDITOR or VISUAL             — used for the response (default: vi)
+  AGENT_HUMAN_NOEDITOR=1       — read directly from stdin instead of editor
+  AGENT_HUMAN_TIMEOUT=N        — abort with exit 4 (uncertain) after N seconds
+
+EXIT
+  0 — human submitted an answer
+  1 — human refused / submitted empty
+  4 — timeout (uncertain)
+EOF
+    exit 0 ;;
+esac
+
+task="${*:-(no explicit task; data follows on stdin)}"
+
+# Capture stdin (the data to think about) before we steal /dev/tty.
+data="$(cat)"
+
+# Build the briefing the human will see.
+brief="$(cat <<EOF
+==== HUMAN COGNITION REQUESTED =================================
+Agent: ${AGENT_NAME:-?}
+Role : ${AGENT_ROLE:-?}
+Time : $(date -Iseconds 2>/dev/null || date)
+
+Task:
+$(printf '%s\n' "$task" | sed 's/^/  /')
+
+Data on stdin (${#data} bytes):
+$(if [[ -n "$data" ]]; then printf '%s\n' "$data" | head -n 80 | sed 's/^/  /'; [[ "$(printf '%s' "$data" | wc -l)" -gt 80 ]] && echo "  ... [truncated]"; else echo "  (empty)"; fi)
+
+================================================================
+Type your answer below. Lines starting with '#' will be stripped.
+EOF
+)"
+
+# Editor-based path (default).
+if [[ "${AGENT_HUMAN_NOEDITOR:-0}" != 1 ]]; then
+  ed="${VISUAL:-${EDITOR:-vi}}"
+  command -v "$ed" >/dev/null || { echo "$PROG: editor '$ed' not found" >&2; exit 126; }
+  tmp="$(mktemp -t think-human.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  {
+    printf '%s\n' "$brief" | sed 's/^/# /'
+    echo
+  } > "$tmp"
+
+  if [[ -n "${AGENT_HUMAN_TIMEOUT:-}" ]]; then
+    if ! command -v timeout >/dev/null; then
+      echo "$PROG: AGENT_HUMAN_TIMEOUT requires GNU coreutils 'timeout'" >&2
+      exit 126
+    fi
+    timeout "$AGENT_HUMAN_TIMEOUT" "$ed" "$tmp" </dev/tty >/dev/tty 2>/dev/tty || {
+      rc=$?; [[ $rc == 124 ]] && exit 4 || exit $rc
+    }
+  else
+    "$ed" "$tmp" </dev/tty >/dev/tty 2>/dev/tty
+  fi
+
+  # Strip comment lines, dump answer to stdout.
+  answer="$(grep -vE '^\s*#' "$tmp" | sed -e :a -e '/^\s*$/N;/\n\s*$/ba')"
+  if [[ -z "${answer// }" ]]; then
+    echo "$PROG: empty answer; treating as refusal" >&2
+    exit 1
+  fi
+  printf '%s\n' "$answer"
+  exit 0
+fi
+
+# Direct-from-tty path (no editor).
+{
+  echo "$brief"
+  echo "(no editor mode — type answer, end with ^D)"
+} >&2
+cat

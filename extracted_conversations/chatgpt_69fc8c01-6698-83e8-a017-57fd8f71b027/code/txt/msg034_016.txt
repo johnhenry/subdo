@@ -1,0 +1,75 @@
+
+is explicit.
+
+With daemon:
+- invisible retries
+- hidden scheduling
+- implicit workflows
+
+Systems become harder to reason about.
+
+---
+
+# 🧠 Deep conceptual difference
+
+---
+
+# Pure shell model
+
+Agents are:
+> **enhanced Unix processes**
+
+---
+
+# Daemon model
+
+Agents are:
+> **persistent logical entities**
+
+---
+
+That’s a *massive* philosophical shift.
+
+---
+
+# 🔥 The key question
+
+Ask yourself:
+
+> “Do I want agents to feel more like:
+> - commands
+> - or services?”
+
+---
+
+# 🧩 Comparison to systemd
+
+This helps clarify things.
+
+---
+
+## systemd succeeded because:
+
+- Linux already had:
+  - processes
+  - shells
+  - files
+
+systemd added:
+- supervision
+- coordination
+
+without replacing execution semantics.
+
+---
+
+## agentd should do the same
+
+Good `agentd`:
+- coordinates
+- supervises
+- observes
+
+But:
+- execution still happens through:
+  

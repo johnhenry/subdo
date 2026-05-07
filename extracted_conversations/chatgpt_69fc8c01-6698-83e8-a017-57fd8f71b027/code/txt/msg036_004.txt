@@ -1,0 +1,6 @@
+
+---
+
+## Input
+
+stdin or argv:

@@ -1,0 +1,15 @@
+
+Very Unix.
+
+Pros:
+- simple
+- composable
+
+Cons:
+- coarse-grained
+- weak policy semantics
+
+---
+
+# Solution B — Capability manifests
+

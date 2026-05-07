@@ -1,0 +1,10 @@
+
+---
+
+# Level 2 — Interactive cognition
+
+Examples:
+- pi
+- chat CLIs
+
+Semantics:

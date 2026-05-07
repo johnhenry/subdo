@@ -1,0 +1,10 @@
+
+---
+
+# Level 3 — Agentic cognition
+
+Examples:
+- Claude Code
+- coding agents
+
+Semantics:

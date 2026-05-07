@@ -1,0 +1,19 @@
+
+Potentially powerful.
+
+---
+
+# Solution C — Conversational shell
+
+REPL-like cognition environment.
+
+Closer to Lisp machines/chat systems.
+
+---
+
+# 1️⃣1️⃣ Declarative vs imperative
+
+---
+
+# Solution A — Imperative
+

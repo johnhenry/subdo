@@ -1,0 +1,25 @@
+
+Probably extremely useful.
+
+---
+
+# 🔟 The shell question
+
+---
+
+# Solution A — Standard Unix shell
+
+bash/zsh/fish
+
+Pros:
+- existing ecosystem
+
+Cons:
+- not cognition-aware
+
+---
+
+# Solution B — Cognition shell
+
+Commands like:
+

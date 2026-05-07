@@ -1,0 +1,29 @@
+
+Pros:
+- deterministic-ish
+- reproducible
+
+Cons:
+- weaker continuity
+
+---
+
+# 5️⃣ Resource accounting
+
+---
+
+# Solution A — Unix-style quotas
+
+Track:
+- CPU
+- memory
+- wall clock
+
+Simple extension:
+- token count
+
+---
+
+# Solution B — Economic model
+
+Agents have:

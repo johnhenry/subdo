@@ -1,0 +1,33 @@
+
+Your architecture is strongest if the ABI remains:
+> fundamentally functional
+
+Even if orchestration later adds actor semantics.
+
+---
+
+# 🧩 A possible formal spec (v0)
+
+---
+
+# Required
+
+## Inputs
+- stdin
+- argv
+- env vars
+
+## Outputs
+- stdout
+- stderr
+- exit code
+
+## Context
+- HOME
+- PATH
+
+---
+
+# Optional
+
+## JSON mode

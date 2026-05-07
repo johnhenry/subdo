@@ -1,0 +1,32 @@
+
+Probably closest to cognitive realism.
+
+Pros:
+- semantically clean
+
+Cons:
+- orchestration complexity
+
+---
+
+# 4️⃣ Scheduling semantics
+
+---
+
+# Solution A — Unix scheduling
+
+- cron
+- at
+- systemd timers
+
+Pros:
+- mature
+- composable
+
+Cons:
+- weak cognition semantics
+
+---
+
+# Solution B — Event-driven
+

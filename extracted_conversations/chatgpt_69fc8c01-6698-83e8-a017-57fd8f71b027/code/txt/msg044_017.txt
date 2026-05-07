@@ -1,0 +1,8 @@
+
+Closer to service accounts.
+
+---
+
+# Solution C — Human/agent symmetry
+
+Humans can invoke:

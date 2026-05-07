@@ -1,0 +1,14 @@
+
+But:
+- what is memory?
+- append-only?
+- editable?
+- searchable?
+- authoritative?
+- trusted?
+
+---
+
+# 🧩 Different memory classes probably emerge
+
+## Episodic

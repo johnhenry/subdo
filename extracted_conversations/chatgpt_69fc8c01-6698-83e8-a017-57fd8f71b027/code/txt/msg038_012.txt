@@ -1,0 +1,24 @@
+
+The cognition engine invokes them like normal commands.
+
+That’s beautiful.
+
+---
+
+# 🔥 This mirrors classic Unix architecture perfectly
+
+| Unix | Cognition system |
+|---|---|
+| shell | think |
+| executable | tool |
+| user | agent |
+| stdin/stdout | cognition stream |
+| PATH | tool discovery |
+| home dir | memory/context |
+
+---
+
+# 🧩 Structured mode (important)
+
+You’ll eventually want:
+

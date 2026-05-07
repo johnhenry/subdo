@@ -1,0 +1,43 @@
+
+loads all of this automatically.
+
+That’s the substrate.
+
+---
+
+# 🔥 Claude Code
+
+Let’s start here because it’s interestingly *not* a pure Unix filter.
+
+---
+
+# 🧩 What Claude Code fundamentally is
+
+Claude Code is:
+- an interactive coding/runtime agent
+- with tool usage
+- filesystem awareness
+- multi-step execution
+
+It behaves more like:
+- a shell assistant
+than:
+- `grep`
+
+That matters architecturally.
+
+---
+
+# 🧩 ABI fit
+
+Claude Code fits your cognition ABI as:
+
+## A stateful cognition runtime
+
+rather than:
+## a pure text transformer
+
+---
+
+# Example wrapper
+

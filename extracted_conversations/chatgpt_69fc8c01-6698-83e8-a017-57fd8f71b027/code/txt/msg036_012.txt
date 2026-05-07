@@ -1,0 +1,16 @@
+
+Agent Alice might use:
+- Claude
+
+Agent Bob:
+- local Llama
+
+Agent Carla:
+- rules engine + grep
+
+---
+
+# 🧩 This becomes extremely Unix-y
+
+Because now:
+

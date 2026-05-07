@@ -1,0 +1,9 @@
+
+Cleaner semantics for orchestration.
+
+---
+
+# Solution C — Context stacking
+
+Like overlays:
+

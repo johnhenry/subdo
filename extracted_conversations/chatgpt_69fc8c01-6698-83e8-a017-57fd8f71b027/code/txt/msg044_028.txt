@@ -1,0 +1,23 @@
+
+---
+
+# Cognition ABI
+
+Stable invocation contract.
+
+---
+
+# Optional higher layers
+
+- scheduling
+- coordination
+- observability
+- networking
+
+Added incrementally.
+
+---
+
+# Security evolution
+
+Gradually move from:

@@ -1,0 +1,84 @@
+
+---
+
+## 3️⃣ Centralized coordination
+
+Now:
+- workflows
+- fan-out
+- retries
+- broadcasts
+
+become clean.
+
+---
+
+## 4️⃣ Strong policy layer
+
+You can centrally enforce:
+- quotas
+- permissions
+- tool access
+- rate limits
+
+Very hard in pure shell.
+
+---
+
+## 5️⃣ Better async execution
+
+Queues become first-class:
+- background tasks
+- retries
+- scheduling
+
+---
+
+## 6️⃣ Enables distributed systems later
+
+You can eventually:
+- remote agents
+- cluster coordination
+- shared event buses
+
+without redesigning everything.
+
+---
+
+# ❌ Weaknesses
+
+---
+
+## 1️⃣ You lose transparency
+
+Now:
+- state is hidden in daemon memory
+- behavior becomes indirect
+
+This is a *major* cost.
+
+---
+
+## 2️⃣ You risk framework creep
+
+This is the biggest danger.
+
+Soon:
+- YAML configs
+- plugin systems
+- internal DSLs
+- orchestration engines
+
+…and suddenly:
+> you rebuilt Kubernetes badly
+
+---
+
+## 3️⃣ Harder debugging
+
+Now debugging means:
+- RPC tracing
+- daemon logs
+- queue state
+
+instead of:

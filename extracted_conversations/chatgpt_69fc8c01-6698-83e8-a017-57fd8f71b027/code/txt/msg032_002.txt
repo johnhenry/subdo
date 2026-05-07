@@ -1,0 +1,20 @@
+
+`agentd`:
+- does NOT replace `subdo`
+- does NOT replace `pi`
+- does NOT replace Unix
+
+It coordinates them.
+
+---
+
+# 🧠 Core responsibilities of `agentd`
+
+These emerge naturally from the pain points you identified earlier.
+
+---
+
+# 1️⃣ Identity registry
+
+Without `agentd`:
+

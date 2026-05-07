@@ -1,0 +1,8 @@
+
+---
+
+# 4️⃣ Policy enforcement
+
+This is probably the strongest justification for `agentd`.
+
+Without it:

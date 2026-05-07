@@ -1,0 +1,22 @@
+
+Very promising.
+
+---
+
+# Solution D — Probabilistic semantics
+
+Every response includes:
+- uncertainty estimate
+- provenance graph
+
+Research-heavy but powerful.
+
+---
+
+# 7️⃣ Human coexistence
+
+---
+
+# Solution A — Agents are first-class users
+
+Visible in:

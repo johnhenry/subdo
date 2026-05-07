@@ -1,0 +1,283 @@
+# The Cognition ABI
+
+> "Treat AI systems the way Unix treats shells: interchangeable
+> implementations behind a stable execution model."
+
+## Why this exists
+
+Earlier in this project's life, examples were written as
+`subdo agent_alice pu.sh --pipe "task"`. That's wrong — it bakes a
+particular cognition backend (`pu.sh`) into every example, every Makefile,
+every cron line. When the user later wants to swap to `pi`, Claude Code, a
+local model, or a human, every caller has to change.
+
+The right shape is one level of indirection:
+
+```bash
+subdo agent_alice think "task"
+```
+
+Where each agent's `~/bin/think` is a thin wrapper around whichever
+cognition backend that agent uses. **Callers don't know or care which
+backend is in play.** That's the cognition ABI: a stable execution
+contract for cognition, regardless of who's doing the cognising.
+
+This document is the formal spec.
+
+---
+
+## The contract
+
+Any executable named `think` (or its descendants — see § Variants) MUST:
+
+| Channel | Direction | Meaning |
+|---|---|---|
+| **stdin** | in | primary content (the data to think about) |
+| **argv** | in | task/instruction, optional flags |
+| **env vars** | in | identity, capabilities, configuration |
+| **stdout** | out | the answer (and only the answer) |
+| **stderr** | out | diagnostics, traces, tool activity |
+| **exit code** | out | success / typed failure |
+
+…and SHOULD honour the standard environment contract below.
+
+### Invocation forms
+
+```bash
+think                     # prompt comes from stdin
+think "task"              # prompt as positional arg
+cat input | think "task"  # both — task describes what to do with stdin
+think --json              # structured I/O (optional, see § Optional)
+think --stream            # token streaming (optional)
+```
+
+### Required environment variables
+
+These come from the agent's `~/.profile` (loaded by `subdo`):
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `AGENT_NAME` | yes | bare name (e.g. `alice`) |
+| `HOME` | yes | identity context (`subdo` already sets this) |
+| `PATH` | yes | tool discovery (must include `~/bin`) |
+| `AGENT_ROLE` | recommended | one-line role description |
+| `AGENT_SYSTEM` | recommended | the system prompt as a string |
+
+### Optional environment variables
+
+Backends MAY honour these. Callers MAY rely on them only when the backend
+documents support.
+
+| Variable | Meaning |
+|---|---|
+| `AGENT_MEMORY_DIR` | append-only journal location (default: `~/.memory`) |
+| `AGENT_TOOL_DIR` | extra tool directory beyond `~/bin` |
+| `AGENT_CAPS` | comma-separated capability allowlist (e.g. `read_logs,send_mail`) |
+| `AGENT_MODEL` | model identifier (`gpt-5.5`, `claude-opus-4-7`, `llama-3-70b`, …) |
+| `AGENT_TEMPERATURE` | sampling temperature, 0.0–2.0 |
+| `AGENT_MAX_TOKENS` | hard cap on response length |
+| `AGENT_BUDGET_USD` | cost ceiling for this invocation |
+
+### Exit codes
+
+```
+0   success — answer is on stdout
+1   reasoning failure — backend ran but couldn't produce a coherent answer
+2   tool unavailable — a required tool wasn't on PATH or refused
+3   policy denied — caps/sudoers/wrapper rejected the task
+4   uncertain — best-effort answer on stdout, low confidence (advisory)
+5   incoherent — backend produced output but it didn't pass coherence checks
+126 invocation error — bad arguments, malformed env, etc.
+127 backend not installed — `think` exists but the underlying CLI doesn't
+```
+
+Code 4 (`uncertain`) is unusual: the answer is still on stdout and the
+caller may use it, but the backend is signalling low confidence. Useful
+for orchestrators that want a `--strict` mode that treats 4 as failure.
+
+---
+
+## The three cognition tiers
+
+Different backends fit different points on this spectrum. The ABI is the
+same for all three — only the implementation behind `think` differs.
+
+### Tier 1 — Filter cognition
+
+`text → text`. Stateless. Composable into pipes. Cheap. Fast.
+
+Backends: `pu.sh`, raw `curl` to an OpenAI/Anthropic completion endpoint,
+local llama-cli, simple shell scripts.
+
+When to use: extraction, summarisation, classification, translation,
+formatting, "is this interesting? yes/no". Anything a smart human could do
+in one read.
+
+```bash
+cat logs.txt | subdo agent_alice think "extract anomalies"
+```
+
+### Tier 2 — Interactive cognition
+
+`task + context → output`. The backend may invoke a few tools, hold a
+short session, but each invocation is self-contained.
+
+Backends: `pi`, chat CLIs with built-in `read`/`grep`/`bash` tools.
+
+When to use: multi-file lookups, sessions that benefit from a few tool
+calls but don't need a true agent loop, lightweight automation.
+
+```bash
+subdo agent_alice think "summarise yesterday's incident from /var/log/audit"
+```
+
+### Tier 3 — Agentic cognition
+
+`goal → plan + tool use + filesystem actions`. The backend may run for
+minutes, edit files, execute tests, retry on failure.
+
+Backends: Claude Code, full `pi` sessions with `--continue`, custom agent
+runtimes.
+
+When to use: refactoring, debugging across many files, tasks that need
+the loop "try, observe, adjust" to converge.
+
+```bash
+subdo agent_alice think "investigate today's auth failures and propose a patch"
+```
+
+The same `think` invocation can dispatch to any tier — alice's
+`~/bin/think` is simply different from bob's. Callers stay clean.
+
+---
+
+## Reference implementations
+
+Five canonical wrappers in [`examples/think/`](../examples/think/):
+
+| File | Tier | Backend |
+|---|---|---|
+| [`think-pu`](../examples/think/think-pu) | 1 (filter) | `pu.sh --pipe` |
+| [`think-pi`](../examples/think/think-pi) | 2 (interactive) | `pi -p` |
+| [`think-claude`](../examples/think/think-claude) | 3 (agentic) | Claude Code (`claude`) |
+| [`think-local`](../examples/think/think-local) | 1 (filter) | `llama-cli` (or any local CLI) |
+| [`think-human`](../examples/think/think-human) | — | a real person at the terminal |
+
+Install the right one into each agent's `~/bin/think`:
+
+```bash
+# Alice does cheap filter work
+sudo install -m 0755 examples/think/think-pu ~agent_alice/bin/think
+
+# Judge does heavier synthesis
+sudo install -m 0755 examples/think/think-pi ~agent_judge/bin/think
+
+# Carla does multi-file refactors
+sudo install -m 0755 examples/think/think-claude ~agent_carla/bin/think
+```
+
+Now:
+
+```bash
+subdo agent_alice think "extract anomalies"   # → runs pu.sh --pipe
+subdo agent_judge think "synthesise findings" # → runs pi -p
+subdo agent_carla think "refactor src/"       # → runs claude
+```
+
+…all three lines are the same shape. The agent's identity decides the
+backend, not the caller.
+
+---
+
+## Variants
+
+The ABI permits variant binaries with the same contract but different
+opinions. Convention: `think-<flavour>`.
+
+```bash
+think-filter       # explicit Tier 1
+think-chat         # explicit Tier 2
+think-agent        # explicit Tier 3
+think-strict       # treats exit 4 (uncertain) as failure
+think-cached       # wraps think with content-addressed caching
+think-budgeted     # wraps think with AGENT_BUDGET_USD enforcement
+```
+
+A wrapper is itself ABI-compliant — `think-cached` reads the same env,
+takes the same input, emits the same output. They compose.
+
+---
+
+## Optional: structured mode
+
+Backends MAY advertise structured I/O via `--json`:
+
+Input:
+```json
+{"task": "summarise", "files": ["logs.txt"]}
+```
+
+Output:
+```json
+{
+  "answer": "...",
+  "confidence": 0.83,
+  "tools_used": ["read", "grep"],
+  "tokens": {"in": 1244, "out": 320}
+}
+```
+
+`stderr` may carry an event stream when `--stream` is set. The exact
+schema is backend-specific; use `--json --schema` to introspect.
+
+This is genuinely optional. A pure-filter `think-pu` need not implement
+it; a `think-claude` driven by an orchestrator probably should.
+
+---
+
+## What the ABI deliberately does NOT specify
+
+Per [DECISIONS.md D18](DECISIONS.md), the ABI is execution-focused, not
+intelligence-focused. It does not standardise:
+
+- prompt format
+- model API
+- token semantics
+- reasoning loops
+- agent state machines
+- tool calling protocol
+- memory representation
+
+Those change every six months. Keeping them out of the ABI lets backends
+evolve while the contract stays put — exactly the property that made
+POSIX outlive 40 years of OS churn.
+
+---
+
+## The deep idea
+
+Unix already solved identity, permissions, execution, composition. This
+project extends that solved foundation to **cognition** — without coupling
+cognition to any particular implementation.
+
+| Unix | Cognition |
+|---|---|
+| shell | `think` |
+| executable | tool in `~/bin` |
+| user | agent |
+| stdin/stdout | cognition stream |
+| `$PATH` | tool discovery |
+| home dir | memory + context |
+| exit codes | typed cognition states |
+
+That table is the whole insight. Everything else in this repo follows
+from it.
+
+---
+
+## See also
+
+- [`docs/GUIDE.md` § 3](GUIDE.md#3-the-cognition-abi-pu-sh-vs-pi-vs-claude-code) — pick a tier
+- [`docs/DECISIONS.md` D18, D19](DECISIONS.md) — design rationale
+- [`examples/think/`](../examples/think/) — reference implementations
+- [`examples/think/README.md`](../examples/think/README.md) — install guide

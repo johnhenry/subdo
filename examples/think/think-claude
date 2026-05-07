@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# think — cognition ABI implementation backed by Claude Code.
+# Tier 3: agentic cognition (goal → plan + tool use + filesystem actions).
+#
+# Use only for tasks that genuinely need an agent loop — refactors,
+# multi-file debugging, test-driven changes. For one-shot summarisation
+# or extraction, use think-pu instead (cheaper, faster, more predictable).
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI (Tier 3, agentic) backed by Claude Code (claude)
+
+USAGE
+  $PROG <task>              # the task is positional; stdin is data the
+                            # agent may read while working
+  $PROG -h|--help
+
+ENV
+  AGENT_NAME, AGENT_SYSTEM     — used to build the system prompt
+  AGENT_MODEL                  — claude-opus-4-7, claude-sonnet-4-6, ...
+  ANTHROPIC_API_KEY            — required by claude
+  AGENT_DANGEROUS_AUTO_APPROVE — set to 1 to skip per-tool confirmation
+                                 (DEFAULT 0; see security warning below)
+
+SECURITY
+  Tier 3 backends can edit files, run shell commands, and modify your repo.
+  The default mode requires interactive approval for each dangerous tool
+  call. Setting AGENT_DANGEROUS_AUTO_APPROVE=1 bypasses that — only do this
+  inside an isolated agent UID with a sandboxed home directory.
+
+EXIT
+  0 success / 1 reasoning or task failure / 127 claude not installed
+EOF
+    exit 0 ;;
+esac
+
+if ! command -v claude >/dev/null 2>&1; then
+  echo "$PROG: claude not on PATH (install: see https://docs.anthropic.com/claude/docs/claude-code)" >&2
+  exit 127
+fi
+
+# Claude Code's print mode is `-p` / `--print`.
+flags=(-p)
+
+# Append AGENT_SYSTEM to claude's system prompt so the agent's identity
+# carries through. Use --append rather than --system so per-repo CLAUDE.md
+# context still composes.
+if [[ -n "${AGENT_SYSTEM:-}" ]]; then
+  flags+=(--append-system-prompt "$AGENT_SYSTEM")
+fi
+
+if [[ -n "${AGENT_MODEL:-}" ]]; then
+  flags+=(--model "$AGENT_MODEL")
+fi
+
+# Permission mode: by default, every dangerous tool call needs approval.
+# Override only inside well-sandboxed agent users.
+if [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]]; then
+  flags+=(--permission-mode acceptEdits)
+fi
+
+exec claude "${flags[@]}" "$@"

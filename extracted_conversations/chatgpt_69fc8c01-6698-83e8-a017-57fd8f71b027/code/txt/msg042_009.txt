@@ -1,0 +1,13 @@
+
+This becomes analogous to:
+- container images
+- Nix derivations
+- reproducible builds
+
+---
+
+# 🧠 4. Memory semantics
+
+This is a huge unresolved area in all agent systems.
+
+Right now:

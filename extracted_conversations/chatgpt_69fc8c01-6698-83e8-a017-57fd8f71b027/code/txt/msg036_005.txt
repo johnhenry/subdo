@@ -1,0 +1,16 @@
+
+---
+
+## Output
+
+stdout:
+- text
+- JSON
+- stream
+
+---
+
+# 🧩 Then backends become pluggable
+
+You can swap:
+

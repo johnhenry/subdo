@@ -1,0 +1,61 @@
+
+---
+
+# 🧠 So what is the *real* abstraction?
+
+This is the key insight:
+
+Your system is not:
+> “agents are LLMs”
+
+It’s:
+> “agents are identities capable of cognition”
+
+That cognition may come from:
+- LLMs
+- scripts
+- humans
+- search engines
+- symbolic systems
+- mixtures
+
+That’s a *much* more durable idea.
+
+---
+
+# 🔥 This is where the Unix analogy gets really good
+
+Unix users are:
+- identities
+- contexts
+- permissions
+
+Not:
+- shells
+- editors
+- compilers
+
+Likewise:
+- agent ≠ model
+- agent ≠ runtime
+
+Instead:
+> agent = identity + environment + capabilities
+
+---
+
+# 🧩 What should be standardized?
+
+Not the AI.
+
+Instead:
+- invocation semantics
+- environment conventions
+- I/O contracts
+
+---
+
+# Example standard contract
+
+## Environment
+

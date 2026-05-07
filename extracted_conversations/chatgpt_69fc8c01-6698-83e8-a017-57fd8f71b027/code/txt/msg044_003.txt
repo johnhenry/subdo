@@ -1,0 +1,20 @@
+
+rather than Unix usernames.
+
+Pros:
+- portable
+- distributed/federated
+- verifiable provenance
+
+Cons:
+- less Unix-native
+- harder local integration
+
+Best for:
+- networked/federated cognition
+
+---
+
+# Solution D — “Identity = context bundle”
+
+An agent is:

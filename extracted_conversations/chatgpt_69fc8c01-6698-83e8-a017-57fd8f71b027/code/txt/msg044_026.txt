@@ -1,0 +1,48 @@
+
+Closer to Kubernetes.
+
+---
+
+# Solution C — Hybrid
+
+Imperative execution:
+- declarative orchestration
+
+Probably ideal.
+
+---
+
+# 1️⃣2️⃣ Security model
+
+This is probably the hardest area.
+
+---
+
+# Solution A — Traditional Unix permissions
+
+Simple and elegant.
+
+But:
+- LLMs are nondeterministic.
+
+---
+
+# Solution B — Capability security
+
+Explicit unforgeable capabilities.
+
+More principled.
+
+---
+
+# Solution C — Human-in-the-loop gating
+
+Dangerous actions require approval.
+
+Probably necessary.
+
+---
+
+# Solution D — Transactional cognition
+
+Agents propose:

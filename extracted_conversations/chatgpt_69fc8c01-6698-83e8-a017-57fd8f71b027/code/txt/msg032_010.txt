@@ -1,0 +1,21 @@
+
+With `agentd`:
+- capability checks
+- audit
+- quotas
+- rate limits
+
+---
+
+# 5️⃣ Coordination
+
+Without:
+- shell glue
+
+With:
+- workflows
+- fan-out
+- aggregation
+
+Example:
+

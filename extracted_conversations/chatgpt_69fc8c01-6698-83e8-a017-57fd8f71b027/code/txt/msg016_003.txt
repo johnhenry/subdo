@@ -1,0 +1,31 @@
+
+---
+
+## ✅ What this gives you
+
+- Loads:
+  - `.profile`
+  - `.bashrc` (depending on shell)
+- Uses correct:
+  - `$HOME`
+  - `$PATH`
+  - agent-specific env
+
+👉 This already solves your core problem.
+
+---
+
+# ⚠️ Subtle issue: shell startup behavior
+
+Different shells behave differently:
+
+- login shell (`su -`) → loads `.profile`
+- interactive shell → loads `.bashrc`
+- non-interactive → may load neither
+
+So sometimes your env won’t fully load.
+
+---
+
+# 🔧 Version 2: Force full shell environment
+

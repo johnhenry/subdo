@@ -1,0 +1,15 @@
+
+with guarantees:
+- reads stdin
+- writes stdout
+- uses env vars
+- obeys filesystem conventions
+
+Then:
+- any AI backend can plug in
+- any future system can plug in
+
+---
+
+# 🧭 Final corrected architecture
+

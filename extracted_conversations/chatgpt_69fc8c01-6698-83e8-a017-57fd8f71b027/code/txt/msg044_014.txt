@@ -1,0 +1,11 @@
+
+Pros:
+- orchestration-friendly
+
+Cons:
+- standardization challenge
+
+---
+
+# Solution C — Typed cognition states
+
