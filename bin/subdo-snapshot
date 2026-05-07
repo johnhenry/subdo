@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# subdo-snapshot — capture an agent's identity into a portable tarball.
+#
+# Records:
+#   ~/.profile, ~/.pu_prompt, ~/.pi_prompt (if present), ~/.claude_prompt
+#   ~/AGENTS.md, ~/CLAUDE.md
+#   ~/bin/* (the agent's tools)
+#   ~/.plan, ~/.project
+#
+# Plus a manifest:
+#   - sha256 of every captured file
+#   - AGENT_MODEL, AGENT_PROVIDER (extracted from .profile)
+#   - timestamp + the operator who took the snapshot
+#   - subdo version
+#
+# Does NOT capture by default:
+#   - ~/.memory/*       (often huge; --include-memory to add)
+#   - ~/.pu-history.json, ~/.pu-events.jsonl  (--include-history to add)
+#   - ~/.cache/*, ~/.ssh/* (never; that would leak secrets)
+#
+# Use case: pin "this is exactly what alice was on Tuesday" and restore
+# it later, on this host or another, to reproduce a finding or roll back
+# a behaviour change.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — snapshot an agent's identity to a tarball
+
+USAGE
+  $PROG <agent_user> [OUT.tar.gz]
+  $PROG <agent_user> [OUT.tar.gz] --include-memory
+  $PROG <agent_user> [OUT.tar.gz] --include-history
+  $PROG -h|--help
+
+OPTIONS
+  --include-memory   bundle ~/.memory/ (can be large)
+  --include-history  bundle ~/.pu-history.json + ~/.pu-events.jsonl
+  --extra PATH       additional file/dir to include (repeatable)
+
+OUTPUT
+  Default tarball name: <agent>.<YYYYMMDD>-<HHMMSS>.snapshot.tar.gz
+  Includes a top-level manifest.json describing every file.
+EOF
+}
+
+[[ $# -ge 1 ]] || { usage >&2; exit 2; }
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
+
+AGENT="$1"; shift
+OUT=""
+INCLUDE_MEMORY=0
+INCLUDE_HISTORY=0
+EXTRAS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --include-memory)  INCLUDE_MEMORY=1; shift ;;
+    --include-history) INCLUDE_HISTORY=1; shift ;;
+    --extra)
+      [[ $# -ge 2 ]] || { echo "$PROG: --extra requires a path" >&2; exit 2; }
+      EXTRAS+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    *)
+      if [[ -z "$OUT" ]]; then OUT="$1"; shift
+      else echo "$PROG: unexpected argument '$1'" >&2; exit 2; fi
+      ;;
+  esac
+done
+
+# --- resolve agent home ---------------------------------------------------
+home=""
+if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$AGENT" ]]; then
+  home="$SUBDO_AGENT_DIR/$AGENT"
+elif h="$(getent passwd "$AGENT" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+  home="$h"
+else
+  for r in /home /Users; do
+    if [[ -d "$r/$AGENT" ]]; then home="$r/$AGENT"; break; fi
+  done
+fi
+[[ -n "$home" && -d "$home" ]] || { echo "$PROG: no home for '$AGENT'" >&2; exit 1; }
+
+# --- default output name --------------------------------------------------
+ts="$(date +%Y%m%d-%H%M%S)"
+[[ -z "$OUT" ]] && OUT="${AGENT}.${ts}.snapshot.tar.gz"
+
+# --- collect files --------------------------------------------------------
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+files=()
+add_if_exists() {
+  local rel="$1"
+  if [[ -e "$home/$rel" ]]; then files+=("$rel"); fi
+}
+
+add_if_exists ".profile"
+add_if_exists ".pu_prompt"
+add_if_exists ".pi_prompt"
+add_if_exists ".claude_prompt"
+add_if_exists "AGENTS.md"
+add_if_exists "CLAUDE.md"
+add_if_exists ".plan"
+add_if_exists ".project"
+add_if_exists "bin"   # whole dir
+
+if (( INCLUDE_HISTORY )); then
+  add_if_exists ".pu-history.json"
+  add_if_exists ".pu-events.jsonl"
+fi
+if (( INCLUDE_MEMORY )); then
+  add_if_exists ".memory"
+fi
+
+for e in "${EXTRAS[@]:-}"; do
+  [[ -n "$e" ]] || continue
+  add_if_exists "$e"
+done
+
+[[ ${#files[@]} -gt 0 ]] || { echo "$PROG: nothing to capture in $home" >&2; exit 1; }
+
+# --- compute manifest -----------------------------------------------------
+manifest="$WORK/manifest.json"
+
+extract_env() {
+  local key="$1"
+  if [[ -f "$home/.profile" ]]; then
+    grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" "$home/.profile" \
+      | tail -n1 \
+      | sed -E -e 's/^[[:space:]]*export[[:space:]]+//' \
+               -e "s/^$key=//" \
+               -e 's/^"//' -e 's/"$//' \
+               -e "s/^'//" -e "s/'$//"
+  fi
+}
+
+# JSON-escape: backslash, double-quote, and a few control chars.
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+                         -e 's/	/\\t/g' -e 's/\r/\\r/g'
+}
+
+agent_model="$(extract_env AGENT_MODEL || true)"
+agent_provider="$(extract_env AGENT_PROVIDER || true)"
+operator="${SUDO_USER:-$USER}"
+host="$(hostname 2>/dev/null || echo unknown)"
+subdo_version="$(subdo --version 2>/dev/null || echo unknown)"
+
+# Compute hashes. Prefer shasum (macOS+Linux); fall back to sha256sum.
+if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA="sha256sum"; fi
+
+cd "$home"
+{
+  printf '{\n'
+  printf '  "agent": "%s",\n' "$(json_escape "$AGENT")"
+  printf '  "home": "%s",\n' "$(json_escape "$home")"
+  printf '  "host": "%s",\n' "$(json_escape "$host")"
+  printf '  "operator": "%s",\n' "$(json_escape "$operator")"
+  printf '  "captured_at": "%s",\n' "$(date -Iseconds 2>/dev/null || date)"
+  printf '  "subdo_version": "%s",\n' "$(json_escape "$subdo_version")"
+  printf '  "agent_model": "%s",\n' "$(json_escape "$agent_model")"
+  printf '  "agent_provider": "%s",\n' "$(json_escape "$agent_provider")"
+  printf '  "include_memory": %s,\n' "$([[ $INCLUDE_MEMORY == 1 ]] && echo true || echo false)"
+  printf '  "include_history": %s,\n' "$([[ $INCLUDE_HISTORY == 1 ]] && echo true || echo false)"
+  printf '  "files": [\n'
+
+  first=1
+  while IFS= read -r -d '' f; do
+    rel="${f#./}"
+    h="$($SHA "$f" | awk '{print $1}')"
+    sz="$(wc -c < "$f" | tr -d ' ')"
+    if (( first )); then first=0; else printf ',\n'; fi
+    printf '    {"path": "%s", "sha256": "%s", "size": %s}' "$rel" "$h" "$sz"
+  done < <(find "${files[@]}" -type f -print0 2>/dev/null)
+
+  printf '\n  ]\n'
+  printf '}\n'
+} > "$manifest"
+cd - >/dev/null
+
+# --- pack -----------------------------------------------------------------
+# Add the manifest at the top level, then the captured files preserving
+# their relative-to-home paths.
+cp "$manifest" "$home/.subdo-snapshot.manifest.json"
+trap 'rm -f "$home/.subdo-snapshot.manifest.json"; rm -rf "$WORK"' EXIT
+
+tar -C "$home" -czf "$OUT" \
+  ".subdo-snapshot.manifest.json" \
+  "${files[@]}"
+
+# --- summary --------------------------------------------------------------
+size="$(wc -c < "$OUT" | tr -d ' ')"
+n_files="$(grep -c '"path":' "$manifest" || echo 0)"
+echo
+echo "✓ snapshot ready"
+echo "  agent     : $AGENT"
+echo "  files     : $n_files"
+echo "  size      : ${size} bytes"
+echo "  output    : $OUT"
+echo "  manifest  : $manifest"
+echo
+echo "Inspect:  tar -tzf '$OUT' | head"
+echo "Restore:  subdo-restore $AGENT '$OUT'"

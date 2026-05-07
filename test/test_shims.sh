@@ -97,6 +97,37 @@ run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN
 run_check "last AGENT filters by agent"     "bob"          "$BIN/subdo-last" bob
 SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/subdo-last"
 
+# -- subdo-snapshot / subdo-restore round-trip ----------------------------
+run_check "snapshot --help works"          "snapshot"     "$BIN/subdo-snapshot" --help
+run_check "restore --help works"           "restore"      "$BIN/subdo-restore" --help
+run_status "snapshot rejects unknown agent"  1            "$BIN/subdo-snapshot" __no_such_user__
+
+SNAP_TMP="$(mktemp -d)"
+"$BIN/subdo-snapshot" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
+if [[ $rc == 0 && -s "$SNAP_TMP/alice.tar.gz" ]]; then ok "snapshot creates tarball"; else bad "snapshot creates tarball" "rc=$rc, file=$([[ -e $SNAP_TMP/alice.tar.gz ]] && wc -c < $SNAP_TMP/alice.tar.gz)"; fi
+
+# Tarball contains the manifest + key files.
+mft="$(tar -tzf "$SNAP_TMP/alice.tar.gz" 2>/dev/null | head -20)"
+if [[ "$mft" == *".subdo-snapshot.manifest.json"* ]]; then ok "tarball includes manifest"; else bad "tarball manifest" ""; fi
+if [[ "$mft" == *".profile"* ]]; then ok "tarball includes .profile"; else bad "tarball .profile" ""; fi
+if [[ "$mft" == *"bin/think"* ]]; then ok "tarball includes ~/bin/think"; else bad "tarball bin/think" ""; fi
+
+# Verify-only path.
+run_check "restore --verify-only confirms hashes" "snapshot verifies" \
+  "$BIN/subdo-restore" alice "$SNAP_TMP/alice.tar.gz" --verify-only
+
+# Round-trip: restore into a fresh dir, diff source.
+mkdir -p "$SNAP_TMP/r/alice"
+SUBDO_AGENT_DIR="$SNAP_TMP/r" "$BIN/subdo-restore" alice "$SNAP_TMP/alice.tar.gz" --force >/dev/null 2>&1
+diff_out="$(diff -rq "$SUBDO_AGENT_DIR/alice" "$SNAP_TMP/r/alice" 2>&1 | grep -v '\.subdo-snapshot\.last-restored\.json' | grep -v '\.agent_last_run' | head)"
+if [[ -z "$diff_out" ]]; then
+  ok "snapshot/restore round-trip is a faithful copy"
+else
+  bad "snapshot/restore round-trip" "$diff_out"
+fi
+
+rm -rf "$SNAP_TMP"
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

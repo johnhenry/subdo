@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# subdo-restore — restore an agent snapshot produced by subdo-snapshot.
+#
+# Verifies the manifest's sha256 hashes before restoring. By default,
+# refuses to overwrite existing files; use --force to overwrite.
+#
+# Useful for:
+#   - rolling back an agent to a known-good identity
+#   - cloning an agent from one host to another
+#   - reproducing yesterday's behaviour after today's surprise
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — restore an agent snapshot to that agent's home
+
+USAGE
+  $PROG <agent_user> <snapshot.tar.gz>
+  $PROG <agent_user> <snapshot.tar.gz> --force        # overwrite existing
+  $PROG <agent_user> <snapshot.tar.gz> --dry-run      # show what would happen
+  $PROG <agent_user> <snapshot.tar.gz> --verify-only  # check hashes, don't write
+  $PROG -h|--help
+
+Verifies sha256 of every file against the snapshot manifest. Refuses to
+restore if the snapshot is corrupted or the agent's home is missing.
+EOF
+}
+
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
+[[ $# -ge 2 ]] || { usage >&2; exit 2; }
+
+AGENT="$1"
+SNAP="$2"
+shift 2
+
+FORCE=0
+DRY_RUN=0
+VERIFY_ONLY=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --force)        FORCE=1; shift ;;
+    --dry-run)      DRY_RUN=1; shift ;;
+    --verify-only)  VERIFY_ONLY=1; shift ;;
+    *) echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+  esac
+done
+
+[[ -f "$SNAP" ]] || { echo "$PROG: snapshot not found: $SNAP" >&2; exit 1; }
+
+# --- resolve agent home ---------------------------------------------------
+home=""
+if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$AGENT" ]]; then
+  home="$SUBDO_AGENT_DIR/$AGENT"
+elif h="$(getent passwd "$AGENT" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+  home="$h"
+else
+  for r in /home /Users; do
+    if [[ -d "$r/$AGENT" ]]; then home="$r/$AGENT"; break; fi
+  done
+fi
+[[ -n "$home" && -d "$home" ]] || { echo "$PROG: no home for '$AGENT'" >&2; exit 1; }
+
+# --- extract to a staging dir; verify hashes ------------------------------
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+
+tar -C "$STAGE" -xzf "$SNAP"
+
+manifest="$STAGE/.subdo-snapshot.manifest.json"
+[[ -f "$manifest" ]] || { echo "$PROG: snapshot is missing .subdo-snapshot.manifest.json (not a subdo-snapshot tarball?)" >&2; exit 1; }
+
+if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA="sha256sum"; fi
+
+# Print snapshot summary.
+echo "Snapshot summary:"
+sed -n 's/.*"agent": *"\([^"]*\)".*/  agent     : \1/p' "$manifest" | head -1
+sed -n 's/.*"host": *"\([^"]*\)".*/  origin    : \1/p' "$manifest" | head -1
+sed -n 's/.*"captured_at": *"\([^"]*\)".*/  captured  : \1/p' "$manifest" | head -1
+sed -n 's/.*"agent_model": *"\([^"]*\)".*/  model     : \1/p' "$manifest" | head -1
+sed -n 's/.*"operator": *"\([^"]*\)".*/  by        : \1/p' "$manifest" | head -1
+echo
+
+# Verify each file in the manifest.
+echo "Verifying $SNAP …"
+mismatched=0
+verified=0
+while IFS=$'\t' read -r path expected; do
+  [[ -z "$path" ]] && continue
+  abs="$STAGE/$path"
+  if [[ ! -e "$abs" ]]; then
+    echo "  ✗ MISSING  $path" >&2
+    mismatched=$((mismatched+1))
+    continue
+  fi
+  actual="$($SHA "$abs" | awk '{print $1}')"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "  ✗ HASH     $path  (expected $expected, got $actual)" >&2
+    mismatched=$((mismatched+1))
+  else
+    verified=$((verified+1))
+  fi
+done < <(
+  awk '
+    /"path": *"/ { sub(/.*"path": *"/, ""); sub(/".*/, ""); p=$0; next_h=1; next }
+    next_h && /"sha256": *"/ { sub(/.*"sha256": *"/, ""); sub(/".*/, ""); print p "\t" $0; next_h=0 }
+  ' "$manifest"
+)
+
+echo "  $verified ok / $mismatched mismatched"
+if [[ $mismatched -gt 0 ]]; then
+  echo "$PROG: snapshot integrity check FAILED" >&2
+  exit 1
+fi
+
+if (( VERIFY_ONLY )); then
+  echo "✓ snapshot verifies; --verify-only specified, not restoring"
+  exit 0
+fi
+
+# --- restore --------------------------------------------------------------
+echo
+echo "Restoring to $home …"
+
+restored=0
+skipped=0
+while IFS= read -r -d '' src; do
+  rel="${src#"$STAGE/"}"
+  [[ "$rel" == ".subdo-snapshot.manifest.json" ]] && continue
+  dst="$home/$rel"
+
+  if (( DRY_RUN )); then
+    if [[ -e "$dst" && $FORCE -eq 0 ]]; then
+      echo "  ~ would skip $rel (exists; --force to overwrite)"
+    else
+      echo "  + would write $rel"
+    fi
+    continue
+  fi
+
+  if [[ -e "$dst" && $FORCE -eq 0 ]]; then
+    echo "  ~ skip $rel (exists; --force to overwrite)"
+    skipped=$((skipped+1))
+    continue
+  fi
+
+  mkdir -p "$(dirname "$dst")"
+  cp -p "$src" "$dst"
+  echo "  + $rel"
+  restored=$((restored+1))
+done < <(find "$STAGE" -type f -print0)
+
+if (( DRY_RUN )); then
+  echo
+  echo "(dry-run: nothing written)"
+  exit 0
+fi
+
+# Stash the manifest under a recognisable name for audit.
+cp "$manifest" "$home/.subdo-snapshot.last-restored.json"
+
+echo
+echo "✓ restored $restored files (skipped $skipped) to $home"
+echo "  manifest preserved at $home/.subdo-snapshot.last-restored.json"
+echo
+echo "Verify:  subdo-finger $AGENT"
+echo "         subdo $AGENT env | grep AGENT_"

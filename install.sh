@@ -12,7 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last)
+SHIMS=(subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore)
 
 # Sanity: source files exist.
 for s in "${SHIMS[@]}"; do
@@ -61,8 +61,9 @@ case ":$PATH:" in
 esac
 
 echo "Summary"
-echo "  copied   : $total/7"
-echo "  verified : $ok/7  (each shim responds to --help)"
+total_n="${#SHIMS[@]}"
+echo "  copied   : $total/$total_n"
+echo "  verified : $ok/$total_n  (each shim responds to --help)"
 if [[ "$fail" -gt 0 ]]; then
   echo "  FAILED   : ${fail_names[*]}" >&2
 fi
