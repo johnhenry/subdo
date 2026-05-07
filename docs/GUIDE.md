@@ -42,7 +42,8 @@ You don't get to skip steps 1–6 by jumping to a framework — you just hide th
 - [13. Anti-patterns](#13-anti-patterns)
 - [Appendix A — `pu.sh` reference card](#appendix-a--push-reference-card)
 - [Appendix B — `pi` reference card](#appendix-b--pi-reference-card)
-- [Appendix C — recommended reading order](#appendix-c--recommended-reading-order)
+- [Appendix C — Claude Code reference card](#appendix-c--claude-code-reference-card)
+- [Appendix D — recommended reading order](#appendix-d--recommended-reading-order)
 
 ---
 
@@ -490,15 +491,30 @@ Concretely:
 
 |  | **`pu.sh`** (Tier 1) | **`pi`** (Tier 2) | **Claude Code** (Tier 3) |
 |---|---|---|---|
-| Built-in tools | 7 (read/write/edit/bash/grep/find/ls) | 7 + extensions, skills | rich + IDE-grade |
-| Sessions | per-call rolling history | durable, named, branching | session-first |
-| Context bootstrap | `AGENT_SYSTEM` env var | `AGENTS.md` + per-repo context | `CLAUDE.md` + per-repo |
-| Pipe-friendly | yes (`--pipe`) | yes (`-p`) | less natural in pipelines |
-| Footprint | curl + awk, no deps | npm/pnpm install | full install |
+| Install | `curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh` | `curl -fsSL pi.dev/install.sh \| sh` or `npm i -g @mariozechner/pi-coding-agent` | `curl -fsSL claude.ai/install.sh \| bash` or `npm i -g @anthropic-ai/claude-code` |
+| Print/pipe flag | `--pipe` (`-p`) | `--print` (`-p`) | `--print` (`-p`) |
+| Built-in tools | 7 (read/write/edit/bash/grep/find/ls) | 7 + extensions, skills | rich (Read/Edit/Write/Bash/Grep/Glob + WebFetch + Task/subagents + MCP) |
+| Tool allowlist flag | rely on `$PATH` shadowing | `--tools a,b,c` / `--no-builtin-tools` | `--allowedTools` / `--disallowedTools` (camelCase!) |
+| Sessions | per-call rolling history | durable, named, branching, `/tree` | per-directory; `--continue`, `--resume` |
+| Context auto-load | `AGENT_SYSTEM` env var | `AGENTS.md` walked upward | `CLAUDE.md` walked upward + `~/.claude/CLAUDE.md` |
+| Programmatic mode | (none) | `--mode rpc` (JSONL RPC) | `--output-format stream-json` + `--input-format stream-json` |
+| Deterministic-CI flag | n/a (already minimal) | `--no-extensions --no-skills ...` | `--bare` (skips plugins / hooks / skills / MCP / auto-context) |
+| Permission model | `AGENT_CONFIRM=1` per-tool y/N | y/N or capability allowlist | `--permission-mode {default,acceptEdits,plan,auto,dontAsk,bypassPermissions}` |
+| Auth | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | provider's SDK env vars | `ANTHROPIC_API_KEY` or `claude auth login` (subscription) |
+| MCP support | (none) | via extensions | first-class (`--mcp-config`) |
+| Subagents | (none) | (none) | `.claude/agents/<name>.md` |
+| Custom slash commands | (none) | (none) | `.claude/commands/<name>.md` |
+| Hooks | (none) | (none) | `settings.json` `hooks` key |
+| Footprint | ~25 KB shell + curl + awk | npm/pnpm install | native installer or npm |
 | Slogan | "compose me" | "extend me" | "let me drive" |
-| Best for | filter pipelines, batch | mid-complexity automation | open-ended coding |
+| Best for | filter pipelines, batch, classification | mid-complexity automation, light tool use | open-ended coding, multi-file refactor, test-loops |
 
 All three sit behind a `think` wrapper. Callers don't care.
+
+Reference cards with the full flag list and recipes for each:
+[Appendix A — `pu.sh`](#appendix-a--push-reference-card),
+[Appendix B — `pi`](#appendix-b--pi-reference-card),
+[Appendix C — Claude Code](#appendix-c--claude-code-reference-card).
 
 ### ABI compliance — the contract
 
@@ -1484,7 +1500,314 @@ subdo agent_alice pi --export ~/.pi/sessions/abc123.json /tmp/review.html
 
 ---
 
-## Appendix C — recommended reading order
+## Appendix C — Claude Code reference card
+
+[Claude Code](https://claude.ai/code) (the `claude` CLI) is Anthropic's
+agentic coding harness — Tier 3 in the cognition-ABI taxonomy. It's the
+heaviest of the three backends in scope and capability. Memorise these
+before wiring it into a `think-claude` for an agent.
+
+### Install
+
+```bash
+# Native installer (macOS / Linux)
+curl -fsSL https://claude.ai/install.sh | bash
+
+# Or via npm
+npm install -g @anthropic-ai/claude-code
+
+# Or via Homebrew (macOS)
+brew install --cask claude-code
+```
+
+The native installer puts `claude` in `~/.local/bin/` by default. There
+is no `PI_INSTALL_DIR`-style env override; if you need a per-Unix-user
+install, use the npm path under `sudo -u agent_alice`.
+
+### Auth
+
+```bash
+# Option 1 — API key (good for unattended / CI / per-agent)
+export ANTHROPIC_API_KEY=sk-ant-...
+
+# Option 2 — Claude.ai subscription (interactive, one-time)
+claude auth login
+```
+
+For `subdo`-driven agents, prefer Option 1 in the agent's `~/.pu.env` or
+`~/.profile` (see [INSTALL.md § Where do API keys go?](INSTALL.md#where-do-api-keys-go)).
+
+### Invocation forms
+
+```bash
+claude                              # interactive TUI session (default)
+claude -p "task"                    # one-shot print mode (the cognition-ABI shape)
+claude -p < input.txt               # one-shot, prompt from stdin
+claude --output-format json -p "task"   # full response as JSON
+claude --output-format stream-json -p "task"  # NDJSON event stream
+claude -h | -v
+```
+
+The mode you'll use under `subdo` is `-p`. It's Claude Code's analogue of
+`pu.sh --pipe` and `pi -p`, but with the full agentic loop intact:
+
+```bash
+subdo agent_carla claude -p "investigate the auth-failure spike and propose a patch"
+```
+
+…or, more idiomatically, install `examples/think/think-claude` as carla's
+`~/bin/think` and write `subdo agent_carla think "..."`.
+
+### Sessions
+
+```bash
+claude -c | --continue            # resume the most recent session in $PWD
+claude -r | --resume              # picker over previous sessions
+claude --resume <id-or-name>      # resume by id/name
+```
+
+Session state lives in `~/.claude.json` (state) and `.claude/` directories
+under each working dir. There is no built-in "export this session as HTML"
+equivalent to `pi --export`.
+
+### Models, providers, thinking
+
+```bash
+claude --model claude-opus-4-7
+claude --model opus               # alias
+claude --model sonnet             # alias
+
+# Set as default via env
+export ANTHROPIC_MODEL=claude-sonnet-4-6
+```
+
+Other model knobs live in `settings.json` (per-user or per-project) — see
+*Settings files* below.
+
+### Tools (built-in + restriction)
+
+Built-ins include: `Read`, `Edit`, `Write`, `Bash`, `Grep`, `Glob`,
+`WebFetch`, `WebSearch`, `Task` (subagents), `TodoWrite`, plus any MCP
+tools you've configured.
+
+Tool gating uses **camelCase** flag names (this is the most common
+copy-paste error people hit):
+
+```bash
+claude --allowedTools Read,Grep,Glob -p "..."        # allowlist
+claude --disallowedTools Bash,Edit,Write -p "..."   # denylist
+```
+
+`--allowedTools` is a positive allow-list; what's not on it is denied.
+
+### Permission modes
+
+`--permission-mode` controls how tool calls are gated at runtime. Valid
+values:
+
+| Mode | Behaviour |
+|---|---|
+| `default` | (default) prompt y/N on every dangerous call |
+| `acceptEdits` | auto-approve edits to files in working dir |
+| `plan` | plan-only mode — produce a plan, do not execute |
+| `auto` | auto-approve everything (use only in sandbox) |
+| `dontAsk` | non-interactive; tools run if allowlisted, fail otherwise |
+| `bypassPermissions` | maximum-trust mode (audit logging matters most here) |
+
+For `subdo`-driven agents, `dontAsk` paired with `--allowedTools` is
+usually the right shape: deterministic, scoped, fail-fast.
+
+### Context loading — the `CLAUDE.md` convention
+
+On startup, Claude Code walks **upward** from `$PWD` collecting every
+`CLAUDE.md` it finds, plus `~/.claude/CLAUDE.md` (global memory). All of
+them are concatenated and prepended to the system prompt automatically.
+
+```
+~agent_carla/
+  .claude/CLAUDE.md            # global memory for carla (always-on)
+  CLAUDE.md                    # picked up because $PWD = ~agent_carla
+~/projects/payments/
+  CLAUDE.md                    # picked up only when carla cd's here
+  .claude/agents/refactor.md   # subagent definition (see below)
+```
+
+To turn it off (for one-shot benchmarks or deterministic CI):
+`claude --bare -p "..."` (see *Deterministic invocation* below).
+
+### System-prompt overrides
+
+```bash
+claude --system-prompt "$(cat ~/.claude_prompt)"      # replace defaults entirely
+claude --append-system-prompt "$(cat ~/.house_rules)" # add on top
+```
+
+For `subdo` agents, prefer `--append-system-prompt` so the `CLAUDE.md`
+chain still composes (when not in `--bare` mode).
+
+### Settings files
+
+Three layers, project-local wins:
+
+- `~/.claude/settings.json` — per-user defaults
+- `.claude/settings.json` — project (committed)
+- `.claude/settings.local.json` — project (gitignored)
+
+For `subdo` agents, `~agent_carla/.claude/settings.json` *is* the
+per-agent settings — Claude Code resolves it relative to `$HOME`.
+
+### Subagents, slash commands, hooks
+
+These are Claude Code's three extension points beyond the built-in tools:
+
+```
+.claude/
+  agents/<name>.md         # define a named subagent invocable by Task
+  commands/<name>.md       # define /name custom slash command
+  settings.json            # contains "hooks": { ... } for lifecycle hooks
+```
+
+Subagents in particular are a Claude Code superpower: a single `claude`
+session can `Task("refactor")` to spawn a subordinate session with its
+own system prompt and tool scope. This is overkill for filter work and
+exactly right for multi-step coding tasks.
+
+### MCP (Model Context Protocol)
+
+Claude Code is MCP-first. Configure servers per-project or per-user:
+
+```bash
+claude --mcp-config ./mcp.json -p "..."
+```
+
+…or in `settings.json`:
+
+```json
+{ "mcpServers": { "name": { "command": "...", "args": [...] } } }
+```
+
+Inside a session: `/mcp` lists configured servers and their tools.
+
+### Deterministic invocation: `--bare`
+
+The single most useful flag for cron / CI / pipelines:
+
+```bash
+claude --bare -p "$TASK"
+```
+
+`--bare` skips:
+- plugin discovery
+- hook execution
+- skill auto-loading
+- MCP server auto-connect
+- `CLAUDE.md` walk
+
+…leaving you with `Read`, `Edit`, `Bash` and whatever you pass via
+`--allowedTools` / `--mcp-config` explicitly. Nothing surprises you.
+
+```bash
+# Recommended unattended invocation under subdo:
+subdo agent_carla claude \
+  --bare -p \
+  --append-system-prompt "$AGENT_SYSTEM" \
+  --allowedTools Read,Grep,Glob \
+  --permission-mode dontAsk \
+  "$TASK"
+```
+
+`examples/think/think-claude` honours `AGENT_BARE=1` to do exactly this.
+
+### Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY` | provider auth (alternative: `claude auth login`) |
+| `ANTHROPIC_MODEL` | default model (overridden by `--model`) |
+| `CLAUDE_CODE_SKIP_PROMPT_HISTORY` | disable session persistence |
+| `CLAUDE_CODE_DEBUG_LOGS_DIR` | where debug logs land |
+| `DISABLE_AUTOUPDATER` | freeze the binary version |
+| `DISABLE_UPDATES` | same idea, broader |
+| `CLAUDE_CODE_USE_POWERSHELL_TOOL` | Windows-only |
+| `USE_BUILTIN_RIPGREP` | Grep tool implementation choice |
+| `VISUAL` / `EDITOR` | external editor for in-session edits |
+
+### Differences from `pu.sh` and `pi` worth holding in your head
+
+| | `pu.sh` | `pi` | **Claude Code** |
+|---|---|---|---|
+| Pipe / print flag | `--pipe` (`-p`) | `--print` (`-p`) | `--print` (`-p`) |
+| Tool gating | `$PATH` shadowing | `--tools a,b,c` (hyphenated) | `--allowedTools A,B,C` (**camelCase**) |
+| Deterministic CI flag | n/a | `--no-extensions --no-skills ...` | `--bare` |
+| Programmatic mode | (none) | `--mode rpc` (JSONL RPC) | `--output-format stream-json` + `--input-format stream-json` |
+| Context auto-load | env var | `AGENTS.md` walk | `CLAUDE.md` walk |
+| Subagents | (none) | (none) | `.claude/agents/<name>.md` |
+| Custom slash cmds | (none) | (none) | `.claude/commands/<name>.md` |
+| Session export | (n/a) | `--export sess.json out.html` | (none — sessions live in `~/.claude.json`) |
+
+The two paper-cuts to internalise:
+
+1. **`--allowedTools` is camelCase.** `pi`'s `--tools` is hyphenated.
+   Don't muscle-memory `--allowed-tools` into Claude Code — it's an
+   error.
+2. **`-p` collision is now three-way.** `pu.sh -p` = `--pipe`,
+   `pi -p` = `--print`, `claude -p` = `--print`. They all do roughly
+   the same thing but the long-form names differ. When in doubt, write
+   the long form.
+
+### Recipes
+
+**One-shot under `subdo` (the most common form):**
+
+```bash
+subdo agent_carla claude -p "summarise this session's failures" < session.log
+```
+
+**Resume yesterday's session:**
+
+```bash
+subdo agent_carla claude -c -p "continue where we left off; what's still failing?"
+```
+
+**Plan-only (no edits, no shell, just a plan):**
+
+```bash
+subdo agent_carla claude --permission-mode plan -p \
+  "How would you refactor src/auth.ts to remove the duplicated retry logic?"
+```
+
+**Deterministic CI invocation (no surprises from settings.json / plugins):**
+
+```bash
+subdo agent_carla claude \
+  --bare -p \
+  --append-system-prompt "$(cat ~/.claude_prompt)" \
+  --allowedTools Read,Grep,Glob,Bash \
+  --permission-mode dontAsk \
+  --model sonnet \
+  "$TASK"
+```
+
+**Streaming JSON for an orchestrator:**
+
+```bash
+echo "$REQUEST" | subdo agent_carla claude --output-format stream-json -p \
+  | while IFS= read -r line; do
+      jq -r '. | select(.type=="assistant") | .text // empty' <<<"$line"
+    done
+```
+
+**MCP server configured per-agent:**
+
+```bash
+# In ~agent_carla/.claude/settings.json:
+# { "mcpServers": { "logs": { "command": "log-mcp-server" } } }
+subdo agent_carla claude -p "use the logs MCP to find errors in the last 24h"
+```
+
+---
+
+## Appendix D — recommended reading order
 
 1. This guide § 0–2 (mental model + setup)
 2. `examples/01_pipeline.sh`
