@@ -128,6 +128,38 @@ fi
 
 rm -rf "$SNAP_TMP"
 
+# -- think-budgeted -------------------------------------------------------
+run_check "budgeted --help works"  "budget"  bash examples/think/think-budgeted --help
+
+BTMP="$(mktemp -d)"
+cat > "$BTMP/think-fake" <<'FAKE'
+#!/usr/bin/env bash
+echo "ok: $*"
+FAKE
+chmod +x "$BTMP/think-fake"
+
+# No budget file → passthrough.
+out="$(HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "x" </dev/null 2>&1)"; rc=$?
+if [[ "$rc" == 0 && "$out" == "ok: x" ]]; then ok "budgeted: no budget file = passthrough"
+else bad "budgeted passthrough" "rc=$rc out='$out'"; fi
+
+# daily_calls=1: first passes, second is rejected with rc=3.
+echo "daily_calls=1" > "$BTMP/.budget"
+rm -f "$BTMP/.budget.spent"
+HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
+[[ $rc == 0 ]] && ok "budgeted: first call within limit" || bad "budgeted first call" "rc=$rc"
+HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
+[[ $rc == 3 ]] && ok "budgeted: second call rejected (rc=3 policy_denied)" || bad "budgeted second call" "rc=$rc"
+
+# Verify .budget.spent state was updated.
+if grep -q "calls_today=1" "$BTMP/.budget.spent" 2>/dev/null; then
+  ok "budgeted: .budget.spent records call count"
+else
+  bad "budgeted spent file" "$(cat "$BTMP/.budget.spent" 2>/dev/null)"
+fi
+
+rm -rf "$BTMP"
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

@@ -461,6 +461,7 @@ either refuse or visibly mark low-confidence answers:
 
 | `think-strict` | promote exit 4 → exit 1 (refuse uncertain) |
 | `think-lenient` | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
+| `think-budgeted` | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
 
 Install one per agent. Alice does triage → `think-pu`. Judge does
 synthesis → `think-pi`. Carla does refactoring → `think-claude`.

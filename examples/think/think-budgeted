@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# think-budgeted — wrap any cognition-ABI `think` and refuse calls that
+# would exceed the agent's budget.
+#
+# Reads two files in $HOME:
+#
+#   ~/.budget         (config — read-only by convention)
+#       daily_calls=200
+#       daily_usd=5.00
+#       monthly_usd=100.00
+#       cost_per_1m_input_usd=2.50      # rough estimate for budgeting
+#       cost_per_1m_output_usd=10.00    # ditto
+#       avg_output_tokens=400           # for pre-flight estimation
+#
+#   ~/.budget.spent   (state — written after each call)
+#       date=2026-05-07
+#       calls_today=42
+#       usd_today=1.83
+#       month=2026-05
+#       usd_this_month=27.40
+#
+# Pre-flight:
+#   - reject (exit 3, policy_denied) if calls_today >= daily_calls
+#   - reject if usd_today + estimated_cost_of_this_call > daily_usd
+#   - reject if usd_this_month + estimate > monthly_usd
+#
+# Post-flight:
+#   - increment calls_today, usd_today, usd_this_month with the estimate
+#     (we don't read actual cost from the backend — most of the world's
+#     cost-tracking lives in pu.sh/pi/claude-specific stderr formats and
+#     parsing them is fragile. Estimate-based budgeting is honest about
+#     being approximate.)
+#
+# This wrapper is ABI-compliant: it composes with think-strict /
+# think-lenient on either side.
+#
+# USAGE
+#   THINK_REAL=$HOME/bin/think-pu  think-budgeted "task"
+#   echo "data" | THINK_REAL=$HOME/bin/think-impl  think-budgeted "task"
+
+set -uo pipefail
+PROG="${0##*/}"
+BUDGET="${HOME}/.budget"
+SPENT="${HOME}/.budget.spent"
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,40p' "$0" | sed 's/^# *//'
+    exit 0 ;;
+esac
+
+# --- find underlying think (mirrors think-strict / think-lenient) --------
+real="${THINK_REAL:-}"
+if [[ -z "$real" ]]; then
+  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
+              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+    if [[ -x "$cand" ]]; then real="$cand"; break; fi
+  done
+fi
+if [[ -z "$real" ]]; then
+  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+    if [[ -x "$cand" && "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
+        != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
+      real="$cand"; break
+    fi
+  done
+fi
+if [[ -z "$real" || ! -x "$real" ]]; then
+  echo "$PROG: no underlying think (set THINK_REAL=...)" >&2
+  exit 127
+fi
+
+# --- read .budget --------------------------------------------------------
+# Default to "no budget" — wrapper is then a no-op.
+daily_calls=""
+daily_usd=""
+monthly_usd=""
+cost_per_1m_input_usd="2.50"
+cost_per_1m_output_usd="10.00"
+avg_output_tokens="400"
+
+if [[ -r "$BUDGET" ]]; then
+  while IFS='=' read -r k v; do
+    k="${k%%#*}"; k="${k// /}"; v="${v%%#*}"; v="${v//\"/}"; v="${v# }"; v="${v% }"
+    [[ -z "$k" ]] && continue
+    case "$k" in
+      daily_calls)              daily_calls="$v" ;;
+      daily_usd)                daily_usd="$v" ;;
+      monthly_usd)              monthly_usd="$v" ;;
+      cost_per_1m_input_usd)    cost_per_1m_input_usd="$v" ;;
+      cost_per_1m_output_usd)   cost_per_1m_output_usd="$v" ;;
+      avg_output_tokens)        avg_output_tokens="$v" ;;
+    esac
+  done < "$BUDGET"
+fi
+
+today="$(date +%Y-%m-%d)"
+month="$(date +%Y-%m)"
+
+# --- read .budget.spent (and roll over date/month if stale) --------------
+spent_date="$today"
+spent_month="$month"
+calls_today=0
+usd_today="0"
+usd_this_month="0"
+
+if [[ -r "$SPENT" ]]; then
+  while IFS='=' read -r k v; do
+    k="${k// /}"; v="${v//\"/}"
+    case "$k" in
+      date)            spent_date="$v" ;;
+      month)           spent_month="$v" ;;
+      calls_today)     calls_today="$v" ;;
+      usd_today)       usd_today="$v" ;;
+      usd_this_month)  usd_this_month="$v" ;;
+    esac
+  done < "$SPENT"
+fi
+[[ "$spent_date" != "$today" ]]   && { calls_today=0; usd_today="0"; }
+[[ "$spent_month" != "$month" ]]  && { usd_this_month="0"; }
+
+# --- estimate cost of this call ------------------------------------------
+# Token estimate: argv length + stdin length, ~4 chars/token.
+input_chars=0
+for a in "$@"; do input_chars=$((input_chars + ${#a})); done
+
+# Capture stdin so we can both estimate AND forward it to the backend.
+input_data=""
+if [[ ! -t 0 ]]; then
+  input_data="$(cat)"
+  input_chars=$((input_chars + ${#input_data}))
+fi
+input_tokens=$((input_chars / 4))
+
+# bc isn't always available; use awk for floating-point math.
+calc() { awk "BEGIN { printf \"%.4f\", $* }"; }
+
+est_input_usd="$(calc "$input_tokens / 1000000.0 * $cost_per_1m_input_usd")"
+est_output_usd="$(calc "$avg_output_tokens / 1000000.0 * $cost_per_1m_output_usd")"
+est_total_usd="$(calc "$est_input_usd + $est_output_usd")"
+
+# --- pre-flight checks ---------------------------------------------------
+reject() {
+  echo "$PROG: $1" >&2
+  exit 3   # policy_denied
+}
+
+if [[ -n "$daily_calls" ]] && (( calls_today + 1 > daily_calls )); then
+  reject "daily call budget exhausted ($calls_today/$daily_calls)"
+fi
+
+if [[ -n "$daily_usd" ]]; then
+  proj="$(calc "$usd_today + $est_total_usd")"
+  if awk "BEGIN { exit !($proj > $daily_usd) }"; then
+    reject "daily USD budget would be exceeded (now \$$usd_today + est \$$est_total_usd > limit \$$daily_usd)"
+  fi
+fi
+
+if [[ -n "$monthly_usd" ]]; then
+  proj="$(calc "$usd_this_month + $est_total_usd")"
+  if awk "BEGIN { exit !($proj > $monthly_usd) }"; then
+    reject "monthly USD budget would be exceeded (now \$$usd_this_month + est \$$est_total_usd > limit \$$monthly_usd)"
+  fi
+fi
+
+# --- run -----------------------------------------------------------------
+if [[ -n "$input_data" ]]; then
+  printf '%s' "$input_data" | "$real" "$@"
+else
+  "$real" "$@"
+fi
+rc=$?
+
+# --- post-flight: record spend regardless of rc (the call still consumed
+# tokens even if the backend ultimately failed)
+calls_today=$((calls_today + 1))
+usd_today="$(calc "$usd_today + $est_total_usd")"
+usd_this_month="$(calc "$usd_this_month + $est_total_usd")"
+
+# Atomic write so we don't leave a half-rewritten file on crash.
+tmp="$(mktemp "${SPENT}.XXXXXX")"
+{
+  printf 'date=%s\n' "$today"
+  printf 'month=%s\n' "$month"
+  printf 'calls_today=%d\n' "$calls_today"
+  printf 'usd_today=%s\n' "$usd_today"
+  printf 'usd_this_month=%s\n' "$usd_this_month"
+} > "$tmp" && mv "$tmp" "$SPENT"
+
+exit "$rc"
