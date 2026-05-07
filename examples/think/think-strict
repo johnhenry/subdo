@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# think-strict — wrap any cognition-ABI `think` and treat UNCERTAIN (exit
+# code 4) as failure (exit code 1). Use this when an orchestrator should
+# reject low-confidence answers rather than silently propagating them.
+#
+# The cognition ABI defines:
+#     0  success
+#     1  reasoning failure
+#     2  tool unavailable
+#     3  policy denied
+#     4  uncertain  (best-effort answer on stdout, low confidence)
+#     5  incoherent
+#
+# By default, code 4 is *advisory*: the answer is on stdout, the caller
+# may use it. think-strict says "no, treat low-confidence as failure".
+#
+# USAGE
+#   THINK_REAL=/path/to/think-pu  think-strict "task"
+#   echo "data" | THINK_REAL=$HOME/bin/think-impl  think-strict
+#
+# Auto-discovery: if THINK_REAL is unset, looks for $HOME/bin/think-impl,
+# then any think-* sibling on PATH (think-pu / think-pi / think-claude /
+# think-local). Refuses to call itself.
+
+set -uo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,25p' "$0" | sed 's/^# *//'
+    exit 0 ;;
+esac
+
+# --- find the underlying think -------------------------------------------
+real="${THINK_REAL:-}"
+if [[ -z "$real" ]]; then
+  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
+              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+    if [[ -x "$cand" ]]; then real="$cand"; break; fi
+  done
+fi
+if [[ -z "$real" ]]; then
+  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+    if [[ -x "$cand" ]] && [[ "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
+        != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
+      real="$cand"; break
+    fi
+  done
+fi
+if [[ -z "$real" || ! -x "$real" ]]; then
+  echo "$PROG: no underlying think found (set THINK_REAL=/path/to/think-impl)" >&2
+  exit 127
+fi
+
+# --- run; remap exit 4 → 1 -----------------------------------------------
+"$real" "$@"
+rc=$?
+if [[ $rc == 4 ]]; then
+  echo "$PROG: backend signalled UNCERTAIN; promoting to failure" >&2
+  exit 1
+fi
+exit $rc

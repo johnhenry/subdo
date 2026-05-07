@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# think-lenient — wrap any cognition-ABI `think` and accept UNCERTAIN
+# answers (exit code 4) by prefixing them with [UNCERTAIN] on stdout.
+# This makes uncertainty *visible* downstream without breaking the
+# pipeline.
+#
+# Compare with think-strict, which converts UNCERTAIN → failure.
+#
+# USAGE
+#   THINK_REAL=/path/to/think-pu  think-lenient "task"
+#   echo "data" | THINK_REAL=$HOME/bin/think-impl  think-lenient
+#
+# Output behaviour:
+#   exit 0: stdout is the answer, unchanged.
+#   exit 4: stdout is the answer prefixed with "[UNCERTAIN] ", exit code
+#           is remapped to 0. Downstream sees a normal answer plus a
+#           visible flag.
+#   any other non-zero: exit code passes through unchanged, stdout/stderr
+#   are preserved.
+
+set -uo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,21p' "$0" | sed 's/^# *//'
+    exit 0 ;;
+esac
+
+# --- find the underlying think (mirrors think-strict) -------------------
+real="${THINK_REAL:-}"
+if [[ -z "$real" ]]; then
+  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
+              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+    if [[ -x "$cand" ]]; then real="$cand"; break; fi
+  done
+fi
+if [[ -z "$real" ]]; then
+  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+    if [[ -x "$cand" ]] && [[ "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
+        != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
+      real="$cand"; break
+    fi
+  done
+fi
+if [[ -z "$real" || ! -x "$real" ]]; then
+  echo "$PROG: no underlying think found (set THINK_REAL=/path/to/think-impl)" >&2
+  exit 127
+fi
+
+# --- run; capture; rewrite if exit 4 ------------------------------------
+out="$("$real" "$@")"
+rc=$?
+# Bash $(...) strips trailing newlines; restore one (the convention is
+# that text answers end with a newline).
+case "$rc" in
+  0)  printf '%s\n' "$out"; exit 0 ;;
+  4)  printf '[UNCERTAIN] %s\n' "$out"; exit 0 ;;
+  *)  printf '%s\n' "$out"; exit "$rc" ;;
+esac

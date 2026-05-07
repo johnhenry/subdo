@@ -163,6 +163,26 @@ Five canonical wrappers in [`examples/think/`](../examples/think/):
 | [`think-local`](../examples/think/think-local) | 1 (filter) | `llama-cli` (or any local CLI) |
 | [`think-human`](../examples/think/think-human) | — | a real person at the terminal |
 
+Plus two **decorators** that wrap any other think and adjust how exit
+code 4 (`uncertain`) is handled:
+
+| File | What it does |
+|---|---|
+| [`think-strict`](../examples/think/think-strict) | promote exit 4 → exit 1 (refuse uncertain answers) |
+| [`think-lenient`](../examples/think/think-lenient) | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
+
+```bash
+# An orchestrator that should never act on a low-confidence answer:
+THINK_REAL=$HOME/bin/think-pu  think-strict "$TASK"
+
+# A pipeline that should keep flowing but mark uncertainty visibly:
+THINK_REAL=$HOME/bin/think-pu  think-lenient "$TASK" | downstream-tool
+```
+
+Decorators compose: `think-strict` of `think-budgeted` of `think-pu` is a
+totally legitimate stack. Each layer obeys the ABI; together they are
+still ABI-compliant.
+
 Install the right one into each agent's `~/bin/think`:
 
 ```bash

@@ -455,6 +455,13 @@ Five wrappers in [`examples/think/`](../examples/think/), all ABI-compliant:
 | `think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive |
 | `think-human` | — | a real person at the terminal | high-stakes, kill-switch |
 
+Plus two **decorators** that wrap any other think and adjust how exit
+code 4 (`uncertain`) is handled — useful in pipelines that need to
+either refuse or visibly mark low-confidence answers:
+
+| `think-strict` | promote exit 4 → exit 1 (refuse uncertain) |
+| `think-lenient` | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
+
 Install one per agent. Alice does triage → `think-pu`. Judge does
 synthesis → `think-pi`. Carla does refactoring → `think-claude`.
 
