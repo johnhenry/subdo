@@ -200,7 +200,7 @@ subdo/
 │   ├── bob/             # summarizer
 │   └── judge/           # adjudicator (uses bigger model, temp=0)
 ├── examples/            # 25 numbered orchestration patterns + Makefile + cron + systemd + sudoers
-│   ├── 01_pipeline.sh ... 25_heartbeat.sh
+│   ├── 01_pipeline.sh ... 26_federated.sh
 │   ├── Makefile         # declarative orchestration (pu.sh + pi)
 │   ├── cron.example     # cron + at as the scheduler
 │   ├── 15_systemd_unit.service  # one unit, N agents

@@ -833,6 +833,48 @@ you've drifted away from the Unix philosophy. Almost always, replacing
 `alice → mail → bob` with a literal pipe `alice | bob` is simpler, faster,
 and easier to debug.
 
+### 6.6 Federated cognition over SSH  ([`26_federated.sh`](../examples/26_federated.sh))
+
+Local `subdo` works on one host. SSH gives you remote execution. Compose
+them:
+
+```bash
+ssh ops@gpu-host -- subdo agent_alice think "extract anomalies"
+```
+
+That's the entire federation protocol. No daemon, no service mesh, no
+cross-host trust to design — SSH already solved it.
+
+**Trust model.** The *remote* host's sudoers governs what runs there;
+nothing on the calling host changes. API keys live on the remote
+(`~agent_alice/.pu.env` on that host) and never traverse your network —
+your call only carries the prompt. Audit logs land on the remote.
+
+**What this gives you:**
+
+- Agents on machines closer to the data (fast log triage near the syslog source)
+- Per-host quota / rate-limit isolation (each host's API key is its own)
+- Cost spreading across accounts
+- Cross-org cooperation without a central plane
+
+**What this does NOT give you:**
+
+- Capability delegation (the remote operator already has the auth)
+- Trust beyond what SSH already gives you (so harden SSH normally —
+  key-only auth, fail2ban, jump-host architecture)
+- A scheduler — that's still cron / Redis / your shell
+
+**Pipelines compose across hosts:**
+
+```bash
+cat /var/log/syslog \
+  | ssh alice-host -- subdo agent_alice think "extract anomalies"  \
+  | ssh judge-host -- subdo agent_judge think "decide if we page"
+```
+
+`examples/26_federated.sh` wraps this with `BatchMode=yes` (no password
+prompts, fail fast) and a `REMOTE=` env var so the call sites stay clean.
+
 ---
 
 ## 7. Tools, capabilities, and `$PATH` sandboxing
