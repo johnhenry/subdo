@@ -1,11 +1,12 @@
-# A Guide to Agent Orchestration with Unix Tools, `subdo`, `pu.sh`, and `pi`
+# A Guide to Agent Orchestration with Unix Tools, `subdo`, and the Cognition ABI
 
 > "Agents are just Unix filters with identity."
 
-This guide walks you from a fresh box to a working multi-agent system, using
-`subdo`, the `pu.sh` LLM filter, the `pi` agent harness for heavy lifting, and
-tools that have shipped with Unix for forty years. It is opinionated. It is
-also incremental: every section earns its complexity.
+This guide walks you from a fresh box to a working multi-agent system,
+using `subdo`, a per-agent `think` wrapper that hides whichever LLM CLI
+the agent uses (`pu.sh`, `pi`, Claude Code, a local model, a human at the
+terminal), and tools that have shipped with Unix for forty years. It is
+opinionated. It is also incremental: every section earns its complexity.
 
 The thesis is simple:
 
@@ -14,7 +15,8 @@ The thesis is simple:
 3. **Tools** are programs in `~/bin`.
 4. **Memory** is files.
 5. **Coordination** is pipes, scheduling, and queues.
-6. **Intelligence** is an LLM CLI — `pu.sh` for filters, `pi` for sessions.
+6. **Cognition** is any binary that obeys the [cognition ABI](COGNITION-ABI.md).
+   Each agent's `~/bin/think` chooses the backend; callers don't care.
 7. **Invocation** is `subdo`.
 
 You don't get to skip steps 1–6 by jumping to a framework — you just hide them.
@@ -27,7 +29,7 @@ You don't get to skip steps 1–6 by jumping to a framework — you just hide th
 - [1. Set up an agent user](#1-set-up-an-agent-user)
 - [2. The `subdo` primitive](#2-the-subdo-primitive)
 - [2.5 The shim family](#25-the-shim-family)
-- [3. Choose your CLI: `pu.sh` vs `pi`](#3-choose-your-cli-push-vs-pi)
+- [3. The cognition ABI: `pu.sh` vs `pi` vs Claude Code](#3-the-cognition-abi-pu-sh-vs-pi-vs-claude-code)
 - [4. Composition patterns](#4-composition-patterns)
 - [5. Scheduling and async](#5-scheduling-and-async)
 - [6. Messaging between agents](#6-messaging-between-agents)
@@ -35,7 +37,7 @@ You don't get to skip steps 1–6 by jumping to a framework — you just hide th
 - [8. Memory](#8-memory)
 - [9. Observability](#9-observability)
 - [10. Security & policy](#10-security--policy)
-- [11. The hybrid pattern: `pu.sh` for filters, `pi` for power](#11-the-hybrid-pattern-push-for-filters-pi-for-power)
+- [11. The hybrid pattern: mixing cognition tiers in one DAG](#11-the-hybrid-pattern-mixing-cognition-tiers-in-one-dag)
 - [12. When to graduate to `agentd`](#12-when-to-graduate-to-agentd)
 - [13. Anti-patterns](#13-anti-patterns)
 - [Appendix A — `pu.sh` reference card](#appendix-a--push-reference-card)
@@ -287,9 +289,9 @@ subdo-write agent_alice <<< "what went wrong with deploy 4f3a?"
 cat task.txt | subdo-write agent_alice "format the answer as JSON"
 ```
 
-Internally it's `subdo agent_alice pu.sh --pipe`. Having a tool literally
-named `write` keeps the metaphor whole — admins reach for the tool whose
-name describes the act.
+Internally it's `subdo agent_alice think` — the agent's `~/bin/think`
+handles the backend. Having a tool literally named `write` keeps the
+metaphor whole: admins reach for the tool whose name describes the act.
 
 `subdo-wall` — broadcast (the conversation's "send a task to all agents"):
 
@@ -400,7 +402,7 @@ subdo-last --failed --since 1h | awk '{print $2}' | sort -u \
 
 subdo-wall --jobs 8 "$URGENT_QUESTION" \
   | tee broadcast.log \
-  | subdo agent_judge pu.sh --pipe "pick the best answer"
+  | subdo agent_judge think "pick the best answer"
 ```
 
 This is the payoff for keeping the metaphor disciplined. If you'd built one
@@ -409,72 +411,119 @@ to remember.
 
 ---
 
-## 3. Choose your CLI: `pu.sh` vs `pi`
+## 3. The cognition ABI: `pu.sh` vs `pi` vs Claude Code
 
-Two CLIs, two roles.
+The system is **AI-agnostic by design**. Callers write
+`subdo agent_alice think "task"`; the agent's `~/bin/think` decides which
+LLM CLI handles it. Swapping backends is a one-line change in one file —
+no caller rewrites.
 
-**`pu.sh`** is a portable agent harness in ~400 lines of POSIX shell. It has 7
-built-in tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`),
-multi-turn loops, JSONL event logging, pipe mode, and cost tracking. It's
-small enough to read end-to-end, easy to compose with other Unix tools, and
-deliberately does not try to manage long sessions, package ecosystems, or
-in-repo conventions like `AGENTS.md`.
+The contract that every backend implements is the **cognition ABI**:
+`stdin / argv / env → stdout / stderr / exit code`, with optional JSON and
+streaming modes. Full spec at [docs/COGNITION-ABI.md](COGNITION-ABI.md);
+this section is the picking guide.
 
-**`pi`** is the heavier coding-agent harness. It loads `AGENTS.md` and per-repo
-context, manages durable sessions, exposes RPC / JSON modes for programmatic
-use, and supports a wider plugin/skill surface. It's what you reach for when
-the task itself is agentic — multiple turns, file edits across many sources,
-test loops.
+### The three cognition tiers
 
-| | **`pu.sh`** | **`pi`** |
-|---|---|---|
-| Built-in tools | 7 (read/write/edit/bash/grep/find/ls) | richer + extensible |
-| Sessions | per-call (rolling history file) | durable, named |
-| Context bootstrap | `AGENT_SYSTEM` env var | `AGENTS.md`, repo conventions |
-| Pipe-friendly | yes (`--pipe`) | yes, less ergonomic |
-| Footprint | curl + awk, no deps | full install |
-| Best for | filter-style stages, batch work | multi-step coding tasks, long sessions |
-| Slogan | "compose me" | "extend me" |
+Different backends fit different points on the spectrum. The ABI is the
+same for all three.
 
-### When to use which
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Tier 3 — Agentic    "goal → plan + tool use + filesystem"  │
+│  Multi-step. Edits files. Runs tests. Retries.              │
+│  Backends: Claude Code, pi --continue                       │
+├─────────────────────────────────────────────────────────────┤
+│  Tier 2 — Interactive  "task + context → output"            │
+│  Single invocation, may invoke a few tools.                 │
+│  Backends: pi -p, chat CLIs with built-in read/grep/bash    │
+├─────────────────────────────────────────────────────────────┤
+│  Tier 1 — Filter         "text → text"                      │
+│  Stateless, composable into pipes, cheap, fast.             │
+│  Backends: pu.sh, raw curl, llama-cli, ollama               │
+└─────────────────────────────────────────────────────────────┘
+```
 
-Reach for `pu.sh` when the task fits a **single text-in / text-out call**:
+### Reference implementations
 
-- "extract anomalies from this log"
-- "summarise this into 5 bullets"
-- "classify each line as interesting / not"
-- "format this JSON as a markdown table"
+Five wrappers in [`examples/think/`](../examples/think/), all ABI-compliant:
 
-These are filters. They compose into pipelines (§ 4.1). They run hundreds per
-minute. They're cheap and predictable. `pu.sh` is exactly the right shape.
+| `think-pu` | Tier 1 | `pu.sh --pipe` | default; cheap filter work |
+| `think-pi` | Tier 2 | `pi -p` | AGENTS.md context, light tool use |
+| `think-claude` | Tier 3 | Claude Code (`claude`) | multi-file refactor, test loops |
+| `think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive |
+| `think-human` | — | a real person at the terminal | high-stakes, kill-switch |
 
-Reach for `pi` when the task itself **needs the agent loop**:
+Install one per agent. Alice does triage → `think-pu`. Judge does
+synthesis → `think-pi`. Carla does refactoring → `think-claude`.
 
-- "refactor `src/` to extract this duplication, then run the tests"
-- "drive a long debugging session across these five files"
-- "investigate yesterday's incident, read the relevant code, propose a patch"
-- "use the AGENTS.md conventions in this repo"
+```bash
+sudo install -m 0755 examples/think/think-pu     ~agent_alice/bin/think
+sudo install -m 0755 examples/think/think-pi     ~agent_judge/bin/think
+sudo install -m 0755 examples/think/think-claude ~agent_carla/bin/think
+```
 
-These need state, tool use, and repeated turns. Forcing them into a `pu.sh`
-filter wastes the harness `pi` is built for.
+### Picking a tier — the heuristic
 
-The two coexist on the same agent: same Unix user, same `.profile`, same
-`~/bin`. Only the binary at the end of the `subdo` line differs.
+> *Can a smart human do this in one read of the input?* → Tier 1 (`think-pu`).
+> *Does the human need to glance at one or two related files?* → Tier 2 (`think-pi`).
+> *Does the human need to grep around, run a test, try again, iterate?* → Tier 3 (`think-claude`).
 
-### Per-CLI contract (so the rest of the guide composes)
+Concretely:
 
-Whatever CLI you put after `subdo`, hold it to:
+| Task shape | Tier | think |
+|---|:---:|---|
+| Stream filter (extract / summarise / classify / format) | 1 | `think-pu` |
+| Map step in a map-reduce | 1 | `think-pu` |
+| One-shot Q&A with no follow-up | 1 | `think-pu` |
+| "Is this log line interesting? yes/no" loops | 1 | `think-pu` |
+| Reduce / synthesis where judgment matters | 2 | `think-pi` |
+| Anything benefiting from `AGENTS.md` context | 2 | `think-pi` |
+| Tasks that read 1–3 files before answering | 2 | `think-pi` |
+| Refactor across many files | 3 | `think-claude` |
+| Test-driven changes / debugging session | 3 | `think-claude` |
+| Long sessions with many tool calls | 3 | `think-claude` |
+| Air-gapped / offline / cost-sensitive | 1 | `think-local` |
+| Genuinely unsure / kill-switch / ground truth | — | `think-human` |
 
-1. **Reads stdin** when piped to. (`pu.sh` requires `--pipe` to do this
-   cleanly; see Appendix A.)
+### Backends at a glance
+
+|  | **`pu.sh`** (Tier 1) | **`pi`** (Tier 2) | **Claude Code** (Tier 3) |
+|---|---|---|---|
+| Built-in tools | 7 (read/write/edit/bash/grep/find/ls) | 7 + extensions, skills | rich + IDE-grade |
+| Sessions | per-call rolling history | durable, named, branching | session-first |
+| Context bootstrap | `AGENT_SYSTEM` env var | `AGENTS.md` + per-repo context | `CLAUDE.md` + per-repo |
+| Pipe-friendly | yes (`--pipe`) | yes (`-p`) | less natural in pipelines |
+| Footprint | curl + awk, no deps | npm/pnpm install | full install |
+| Slogan | "compose me" | "extend me" | "let me drive" |
+| Best for | filter pipelines, batch | mid-complexity automation | open-ended coding |
+
+All three sit behind a `think` wrapper. Callers don't care.
+
+### ABI compliance — the contract
+
+Whatever wrapper you put in `~/bin/think`, hold it to:
+
+1. **Reads stdin** when piped to.
 2. **Writes the answer to stdout, diagnostics to stderr.**
-3. **Exit 0 on success, non-zero on failure.** (Cron, `xargs`, `make` all rely
-   on this.)
-4. **Reads its persistent config from files in `$HOME`,** not from giant
+3. **Exits 0 on success, non-zero on failure.** (Cron, `xargs`, `make`
+   depend on this.)
+4. **Reads persistent config from files in `$HOME`,** not from giant
    command-line flags.
 
-If a tool violates these, write a one-line wrapper in each agent's `~/bin`
-that fixes it.
+[`docs/COGNITION-ABI.md`](COGNITION-ABI.md) goes deeper: typed exit codes
+(uncertain / blocked / incoherent), structured `--json` mode, capability
+env vars, the human-in-the-loop fallback. Read it once when you're about
+to swap or write a new wrapper.
+
+### Coexistence — same agent, multiple backends
+
+Nothing prevents an agent from carrying multiple cognition tools. Alice's
+`~/bin/think` can be `think-pu` (cheap default) and `~/bin/think-deep` can
+be `think-pi` (escalation). Most agents need only one; designs that mix
+tiers usually want separate agent identities anyway (alice does cheap
+work, alice-deep does heavy work) — that way capability scoping, sudoers
+permissions, and audit logs stay clean per tier.
 
 ---
 
@@ -482,15 +531,17 @@ that fixes it.
 
 Each pattern below is also a runnable file in `examples/`. The idea: most
 "agent system" features turn out to be a Unix combinator with `subdo` +
-`pu.sh`/`pi` in the middle.
+`think` in the middle. Every example below uses `think` directly — the
+agent's chosen backend (`pu.sh`, `pi`, Claude Code, ...) is invisible to
+the orchestration layer.
 
 ### 4.1 Pipeline — the workhorse  ([`01_pipeline.sh`](../examples/01_pipeline.sh))
 
 ```bash
 cat /var/log/syslog \
-  | subdo agent_alice pu.sh --pipe "extract anomalies" \
-  | subdo agent_bob   pu.sh --pipe "summarize"          \
-  | subdo agent_judge pu.sh --pipe "decide if this pages an SRE"
+  | subdo agent_alice think "extract anomalies" \
+  | subdo agent_bob think "summarize"          \
+  | subdo agent_judge think "decide if this pages an SRE"
 ```
 
 Each `subdo` is its own login env, its own UID, its own audit trail. There is
@@ -509,9 +560,9 @@ Three agents, same question, judge picks. Ensemble reasoning with no library:
 
 ```bash
 for a in alice bob carla; do
-  ( subdo "agent_$a" pu.sh "$Q" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" think "$Q" > "$TMP/$a.txt" ) &
 done; wait
-cat "$TMP"/*.txt | subdo agent_judge pu.sh --pipe "pick the best"
+cat "$TMP"/*.txt | subdo agent_judge think "pick the best"
 ```
 
 (No `--pipe` on the producers because the task is a positional arg, no stdin.
@@ -522,7 +573,7 @@ Yes `--pipe` on the judge because it's reading a stream.)
 `xargs -P` is the simplest parallelism you'll ever wire up:
 
 ```bash
-cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice pu.sh "{}"
+cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice think "{}"
 ```
 
 When you need a `--joblog` (durable accounting), `--resume-failed`, or
@@ -530,7 +581,7 @@ When you need a `--joblog` (durable accounting), `--resume-failed`, or
 
 ```bash
 parallel --jobs 4 --joblog j.log --resume-failed --delay 0.5 \
-  -- "subdo agent_alice pu.sh {}" :::: tasks.txt
+  -- "subdo agent_alice think {}" :::: tasks.txt
 ```
 
 For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.
@@ -539,7 +590,7 @@ For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.
 
 ```bash
 while inotifywait -qq -e modify "$FILE"; do
-  subdo agent_alice pu.sh --pipe "scan latest changes" < "$FILE"
+  subdo agent_alice think "scan latest changes" < "$FILE"
 done
 ```
 
@@ -561,9 +612,9 @@ Cheap parallel **map** with `pu.sh --pipe`; richer **reduce** with `pi`:
 ```bash
 split -l 1000 big.txt chunk_
 ls chunk_* | xargs -P 4 -I{} bash -c '
-  subdo agent_bob pu.sh --pipe "summarize" < "$1" > "$1.sum"
+  subdo agent_bob think "summarize" < "$1" > "$1.sum"
 ' _ {}
-cat chunk_*.sum | subdo agent_judge pi "merge into one coherent report"
+cat chunk_*.sum | subdo agent_judge think "merge into one coherent report"
 ```
 
 This is the canonical hybrid shape: cheap CLI for the embarrassingly-parallel
@@ -572,7 +623,7 @@ half, capable CLI for the synthesis.
 ### 4.7 Diff two agents  ([`12_diff_agents.sh`](../examples/12_diff_agents.sh))
 
 ```bash
-diff <(subdo agent_a pu.sh "$P") <(subdo agent_b pu.sh "$P")
+diff <(subdo agent_a think "$P") <(subdo agent_b think "$P")
 ```
 
 Killer move when iterating on `.pu_prompt`. `process substitution` is
@@ -594,7 +645,7 @@ instead of all-confidently-wrong. Cost scales linearly with rounds; use 2–3.
 ### 4.9 Heavy task with `pi`  ([`13_agentic_task.sh`](../examples/13_agentic_task.sh))
 
 ```bash
-subdo agent_alice pi "Refactor src/ to extract duplicated retry logic; run tests after each change."
+subdo agent_alice think "Refactor src/ to extract duplicated retry logic; run tests after each change."
 ```
 
 `pi` will read files, run the test suite, edit, retry. `subdo` only contributes
@@ -607,11 +658,11 @@ When agents need to talk to each other in a machine-readable format, ask each
 one to emit JSON, then route with `jq`:
 
 ```bash
-findings=$(... | subdo agent_alice pu.sh --pipe \
+findings=$(... | subdo agent_alice think \
    'Return ONLY a JSON array of {timestamp, kind, snippet}. No prose.')
 echo "$findings" \
   | jq -c '[.[] | select(.kind | test("error|fatal"; "i"))]' \
-  | subdo agent_judge pu.sh --pipe \
+  | subdo agent_judge think \
       'Receive a JSON array; return ONLY {"page": bool, "summary": "..."}.'
 ```
 
@@ -624,7 +675,7 @@ Cheapest possible API budget: a `sleep` between calls.
 
 ```bash
 while IFS= read -r task; do
-  subdo agent_alice pu.sh "$task"
+  subdo agent_alice think "$task"
   sleep 1
 done < tasks.txt
 ```
@@ -637,11 +688,11 @@ loop.
 
 ```makefile
 report.txt: summary.txt
-	subdo agent_judge pi "Read $< and produce an exec-ready incident report"
+	subdo agent_judge think "Read $< and produce an exec-ready incident report"
 summary.txt: anomalies.txt
-	subdo agent_bob pu.sh --pipe "Summarize" < $< > $@
+	subdo agent_bob think "Summarize" < $< > $@
 anomalies.txt: $(LOG)
-	subdo agent_alice pu.sh --pipe "Extract anomalies" < $< > $@
+	subdo agent_alice think "Extract anomalies" < $< > $@
 ```
 
 `make report` only re-runs stages whose inputs changed. Cheap stages run
@@ -655,8 +706,8 @@ invalidation in 9 lines.
 ### 5.1 Cron — recurring agents  ([`cron.example`](../examples/cron.example))
 
 ```cron
-*/10 * * * * subdo agent_alice pu.sh "check the last 10m of /var/log/syslog" >> /var/log/agents/alice.log 2>&1
-0    9 * * * subdo agent_judge pi "produce a 1-page report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
+*/10 * * * * subdo agent_alice think "check the last 10m of /var/log/syslog" >> /var/log/agents/alice.log 2>&1
+0    9 * * * subdo agent_judge think "produce a 1-page report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
 ```
 
 Use the user-cron of whoever has sudo rights to `subdo` the target agent.
@@ -665,7 +716,7 @@ Quick triage tasks are a pu.sh fit; the daily synthesis benefits from `pi`.
 ### 5.2 `at` — one-shots
 
 ```bash
-echo 'subdo agent_alice pi "deep-dive on the 4am spike"' | at 04:30
+echo 'subdo agent_alice think "deep-dive on the 4am spike"' | at 04:30
 ```
 
 ### 5.3 Redis queue  ([`05_queue_redis.sh`](../examples/05_queue_redis.sh))
@@ -677,7 +728,7 @@ When you need durability across worker restarts, push a queue in front:
 redis-cli LPUSH agent_alice_queue "summarise yesterday's syslog"
 # worker (one per agent, run under systemd — see 15_systemd_unit.service)
 while task=$(redis-cli BRPOP agent_alice_queue 0 | tail -n1); do
-  subdo agent_alice pu.sh "$task"
+  subdo agent_alice think "$task"
 done
 ```
 
@@ -706,7 +757,7 @@ echo "summarise yesterday's syslog" | mail -s "task" agent_alice
 # drainer (long-running, see 16_mail_inbox.sh)
 formail -s sh -c '
   body=$(formail -I "" | sed "1,/^$/d")
-  echo "$body" | subdo agent_alice pu.sh --pipe "answer this inbox message"
+  echo "$body" | subdo agent_alice think "answer this inbox message"
 ' < /var/mail/agent_alice
 ```
 
@@ -731,7 +782,7 @@ literally named `subdo-write` keeps the Unix metaphor (`finger` /
 ```bash
 mkfifo -m 0600 /tmp/agent_alice_in
 # reader (long-running)
-while IFS= read -r line; do subdo agent_alice pu.sh "$line"; done < /tmp/agent_alice_in
+while IFS= read -r line; do subdo agent_alice think "$line"; done < /tmp/agent_alice_in
 # writer (any process)
 echo "what's wrong with /var/log/foo?" > /tmp/agent_alice_in
 ```
@@ -826,7 +877,7 @@ Three tiers, in order of complexity:
 ### 8.1 Tier 1 — flat files, append-only
 
 ```bash
-subdo agent_alice pu.sh "$task" \
+subdo agent_alice think "$task" \
   | tee -a ~agent_alice/.memory/$(date +%F).log
 ```
 
@@ -834,7 +885,7 @@ To "recall," prepend it:
 
 ```bash
 { tail -n 50 ~agent_alice/.memory/$(date +%F).log; cat $new_input; } \
-  | subdo agent_alice pu.sh --pipe "use the prior context to..."
+  | subdo agent_alice think "use the prior context to..."
 ```
 
 This is sufficient for surprisingly many systems. The conversation called it
@@ -873,7 +924,7 @@ Every layer of the stack already produces logs. Concentrate, don't reinvent.
 
 ```bash
 # stdout/stderr capture per invocation
-subdo agent_alice pu.sh --pipe "..." 2> >(logger -t agent_alice -p user.warn) \
+subdo agent_alice think "..." 2> >(logger -t agent_alice -p user.warn) \
                                      >  >(tee -a /var/log/agents/alice.out)
 ```
 
@@ -890,7 +941,7 @@ jq . < ~agent_alice/.pu-events.jsonl | tail -n 50
 ```bash
 # session capture (replayable) — see 19_script_replay.sh
 script -q -t 2>./alice.timing ./alice.script \
-  subdo agent_alice pu.sh "long task"
+  subdo agent_alice think "long task"
 scriptreplay ./alice.timing ./alice.script
 ```
 
@@ -987,42 +1038,95 @@ Drawing from the conversation's "❌ what doesn't work":
 
 ---
 
-## 11. The hybrid pattern: `pu.sh` for filters, `pi` for power
+## 11. The hybrid pattern: mixing cognition tiers in one DAG
 
-The two CLIs aren't competitors — they're a **layering**. The same agent
-identity uses both, and `subdo` doesn't care which:
+The three tiers (filter / interactive / agentic — see § 3) are a
+**layering**, not a competition. Real workflows use all three. The
+question is *where in the DAG* each tier belongs, not which one to pick.
 
-```bash
-# Cheap filter — hundreds per minute, deterministic, composes in pipes.
-subdo agent_alice pu.sh --pipe "is this log line interesting? yes/no"
+The canonical shape: **wide-and-cheap on the parallel branches,
+narrow-and-careful on the joins.**
 
-# Heavy lifting — minutes per call, opens files, runs tests, edits source.
-subdo agent_alice pi "investigate today's auth failures and propose a patch"
+```
+            ┌──────────────────────┐
+            │  Tier 1 (filter)     │
+            │  hundreds/min        │
+            │  deterministic       │
+input ────► ├──────────────────────┤ ──► partial answers
+            │  alice / bob /       │
+            │  carla — same shape  │
+            └──────────────────────┘
+                        │
+                        ▼ (the join)
+            ┌──────────────────────┐
+            │  Tier 2 (interactive)│
+            │  judgment, synthesis │
+            │  judge               │
+            └──────────────────────┘
+                        │
+                        ▼ (when justified)
+            ┌──────────────────────┐
+            │  Tier 3 (agentic)    │
+            │  edit files, run     │
+            │  tests, retry        │
+            │  carla / a remediator│
+            └──────────────────────┘
 ```
 
-Same UID. Same `~/bin`. Same `.profile`. Two binaries.
+There are two ways to wire this up. Pick the one that fits:
 
-**Heuristic for choosing per task:**
+### Pattern 11.1 — Different agents per tier
 
-> *Can a smart human do this in one read of the input?* → `pu.sh`.
-> *Does the human need to grep around, run a test, and try again?* → `pi`.
+Most often the right answer. Each agent's `~/bin/think` is a different
+backend; the orchestrator routes by agent identity.
 
-Concretely, the boundary tends to fall here:
+```bash
+# alice and bob: think-pu (Tier 1, filter)
+# judge:        think-pi (Tier 2, interactive)
+# carla:        think-claude (Tier 3, agentic — for the remediation step)
 
-| Task shape | CLI |
-|---|---|
-| Stream filter (extract / summarise / classify / format) | `pu.sh --pipe` |
-| Map step in a map-reduce | `pu.sh --pipe` |
-| One-shot question with no follow-up | `pu.sh` |
-| Reduce / synthesis step where judgment matters | `pi` |
-| Anything that should read >1 file before answering | `pi` |
-| Anything that should run tests / commands and react | `pi` |
-| Long debugging or refactoring sessions | `pi` |
+cat /var/log/syslog \
+  | subdo agent_alice think "extract anomalies"       \  # Tier 1
+  | subdo agent_bob   think "summarise"               \  # Tier 1
+  | subdo agent_judge think "decide if this pages"       # Tier 2
 
-The hybrid almost always means: **`pu.sh` for the wide, parallel parts of
-your DAG; `pi` for the narrow, careful parts.** See
-[`08_chunked_map.sh`](../examples/08_chunked_map.sh) and the
-[`Makefile`](../examples/Makefile) for the canonical shapes.
+# Then, only when judge says "page":
+subdo agent_carla think "investigate and propose a patch"  # Tier 3
+```
+
+Pros: capability scoping per agent (carla can edit files, alice can't);
+audit logs cleanly separated; sudoers permissions per agent.
+Cons: more agent users to manage.
+
+### Pattern 11.2 — One agent, multiple `think-*` tools
+
+When the work is sequential within one identity, install variant
+wrappers in the same `~/bin`:
+
+```
+~agent_alice/bin/
+  think           # default — think-pu (Tier 1)
+  think-deep      # escalation — think-pi (Tier 2)
+  think-act       # remediation — think-claude (Tier 3)
+```
+
+Then orchestration calls `subdo agent_alice think-deep "..."` when
+escalating. Same UID, same `.profile`, three different cognition profiles
+on `$PATH`.
+
+Pros: one agent identity to manage; shared memory dir; shared sudoers.
+Cons: capability scoping is weaker (alice's UID inherits whatever Tier 3
+can do).
+
+### When in doubt
+
+Default to **Pattern 11.1** — separate agents per tier. The capability
+isolation pays off the first time a Tier 3 agent does something the Tier
+1 agent shouldn't have been able to do.
+
+See [`08_chunked_map.sh`](../examples/08_chunked_map.sh) (cheap parallel
+map, capable reduce) and [`Makefile`](../examples/Makefile) (filters
+build artifacts, interactive does synthesis) for the canonical shapes.
 
 ---
 
@@ -1133,7 +1237,7 @@ export AGENT_LOG="$HOME/.pu-events.jsonl"
 export AGENT_HISTORY="$HOME/.pu-history.json"
 ```
 
-Then every `subdo agent_alice pu.sh ...` call gets the right prompt and
+Then every `subdo agent_alice think ...` call gets the right prompt and
 writes its event log under alice's home, no matter what the working directory
 is.
 
