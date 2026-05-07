@@ -121,25 +121,23 @@ state is what you can't get from `pu.sh` filters.
 
 ---
 
-## D6 — Two CLIs by default: `pu.sh` for filters, `pi` for sessions
+## D6 — Three cognition tiers, not two CLIs (superseded by D18, D19)
 
-**Decision:** install both. Default to `pu.sh` for stream/filter work;
-escalate to `pi` for tasks that genuinely need a multi-turn agent loop
-(file edits, test loops, AGENTS.md context).
+**Original decision:** install both `pu.sh` (filter) and `pi` (interactive),
+default to `pu.sh`, escalate to `pi`.
 
-**Rejected:**
+**Superseded by D18 (cognition ABI) and D19 (`think` indirection).**
+The original framing leaked the backend choice into every caller. Current
+position: any number of cognition backends sit behind a uniform `think`
+wrapper in each agent's `~/bin`. Three tiers (filter / interactive /
+agentic) describe the *shape* of the work, not which binary handles it.
 
-- *Just `pi` everywhere.* Hides the cost of agentic capability behind a
-  single command and trains people not to think about whether the task
-  needs it. Also: `pi` doesn't compose into pipelines as cleanly as a
-  filter that obeys `--pipe`.
-- *Just `pu.sh` everywhere.* You'll end up scripting multi-step `bash`-tool
-  calls inside `pu.sh` to recreate what `pi` does natively. Worse code,
-  same cost.
+The original D6 reasoning (don't pick "just pi" or "just pu.sh") still
+holds — but the right way to honour it is now: pick the right tier per
+*agent*, install the matching `think-*` wrapper, and let callers stay
+uniform.
 
-**Why this works:** identity is the same (D4), so swapping the binary at
-the end of `subdo agent_alice <CLI>` doesn't change anything an operator
-needs to learn.
+See [`docs/COGNITION-ABI.md`](COGNITION-ABI.md) and § 3 of GUIDE.md.
 
 ---
 
@@ -360,11 +358,138 @@ are we succeeding?" — different questions, deliberately separate signals.
 
 ---
 
+## D18 — The cognition ABI is the AI-agnosticism boundary
+
+**Decision:** define a thin, stable execution contract — the
+[cognition ABI](COGNITION-ABI.md) — that any backend (LLM CLI, local
+model, human) can implement. The ABI is what's stable; the backend is
+what's interchangeable.
+
+**The ABI:** `stdin / argv / env → stdout / stderr / exit code`, with
+optional `--json` and `--stream` modes. Typed exit codes for `success /
+reasoning_failure / tool_unavailable / policy_denied / uncertain /
+incoherent`. Required env: `AGENT_NAME`, `HOME`, `PATH`. Recommended:
+`AGENT_ROLE`, `AGENT_SYSTEM`. Optional: capability/budget/model knobs.
+
+**Rejected:**
+
+- *Standardise the prompt format / tool-calling protocol / model API.*
+  Those change every six months; baking them into the ABI would defeat
+  its purpose.
+- *Per-backend wrapper libraries.* "import openai_agent" couples your
+  caller to a vendor. Shell + env is the universal interface.
+- *gRPC / OpenAPI / MCP as the contract.* Heavyweight and incomplete for
+  the simple cases. Stay shell-native; reach for richer protocols only
+  inside specific backends if they need them.
+
+**Why this matters:** the conversation called this out directly — *"using
+`pi` in the examples accidentally blurred an important boundary; `pi`
+should be viewed as one possible cognition backend, not the architecture."*
+The ABI is the boundary that lets every example be backend-agnostic.
+
+This decision **supersedes D6** and is the parent of D19.
+
+---
+
+## D19 — `think` indirection, not direct CLI invocation
+
+**Decision:** every agent has a `~/bin/think` (an executable on its
+`$PATH`) that satisfies the cognition ABI by exec'ing some specific
+backend. Callers always write `subdo <agent> think "..."` — never
+`subdo <agent> pu.sh ...` or `subdo <agent> pi -p ...`.
+
+**Reference implementations** in [`examples/think/`](../examples/think/):
+`think-pu`, `think-pi`, `think-claude`, `think-local`, `think-human`.
+Operators install the right one into each agent.
+
+**Rejected:**
+
+- *Caller picks the CLI.* Bakes a backend choice into every Makefile,
+  cron line, and pipeline. When the agent's identity should drive the
+  choice (it should — the agent is the policy boundary), the caller
+  shouldn't.
+- *A symlink farm (`/usr/local/bin/think → /usr/local/bin/pu.sh`).*
+  Global, not per-agent. Doesn't allow alice to use `think-pu` while
+  carla uses `think-claude` in the same DAG.
+- *An env var (`COGNITION_BACKEND=pu.sh`).* Fragile — easy to forget,
+  invisible in process listing, and doesn't compose with sudoers'
+  `env_reset`.
+
+**Why files-on-PATH:** the agent's `.profile` already puts `~/bin` first.
+`which think` and `ls ~/bin/` are the introspection commands. Both `pu.sh`
+and `pi` resolve their internal `bash` tools through the same `$PATH`,
+so per-agent shadowing is enforcement everywhere.
+
+**Side effect:** the same agent identity can carry `think`, `think-deep`,
+`think-act`, etc. — variants in `~/bin/` map to different cognition
+tiers without spawning new agents. See § 11 of GUIDE.md.
+
+---
+
+## D20 — `agentd`, when it lands, is systemd-shaped, not Kubernetes-shaped
+
+**Decision:** if and when `agentd` is built (D9 still defers it), it is a
+**control plane** for identity / messaging / observability / policy —
+not a runtime that owns LLM cognition.
+
+**The line:**
+
+| `agentd` does | `agentd` does NOT |
+|---|---|
+| Identity registry (`agentctl list`) | Embed the LLM runtime |
+| Task queueing / routing | Interpret prompts |
+| Event stream / observability | Replace the shell |
+| Policy enforcement & quotas | Hide subdo behind RPC |
+| Multi-agent workflows | "AI Kubernetes" |
+
+The invariant from D7 holds: `subdo <agent> think` remains the only
+thing that actually *executes* as an agent. `agentd` decides which
+`subdo` to call next; it doesn't replace it.
+
+**Rejected:**
+
+- *`agentd` as the LLM runtime.* Becomes opaque framework soup. Hard to
+  debug, hard to audit, hard to swap models.
+- *`agentd` as the only entry point.* Forces every cron line, every
+  shell pipeline, every operator's muscle memory through an RPC layer
+  for no benefit when running locally.
+- *Kubernetes-style declarative cognition.* Premature. Imperative
+  `subdo` calls compose; declarative cognition needs convergence
+  semantics nobody has worked out yet.
+
+**Inspiration:** `systemd` succeeded by adding supervision/coordination
+on top of an existing process model — without replacing execution
+semantics. The conversation's framing: *"good agentd should do the
+same."*
+
+This decision **scopes** D9 (no agentd yet); when D9's deferral is
+lifted, D20 is the spec.
+
+---
+
 ## Decisions deferred
 
 These were considered and explicitly **postponed** rather than rejected:
 
-- **`agentd`** (D9). Build it when the indicators in guide §12 fire.
+- **`agentd`** (D9, scoped by D20). Build it when the indicators in guide
+  §12 fire.
+- **Ephemeral agent instances** (`alice/task-1729` as children of `alice`).
+  Resolves the tension between long-lived Unix users and dynamic LLM
+  workloads. Today: only the long-lived form.
+- **Reproducibility / agent snapshots** — `(prompt hash, backend version,
+  memory hash, capability set)` as a single tarball you can checkpoint
+  and restore. Important for "why did alice answer differently
+  yesterday?" but speculative until we have a concrete use case.
+- **Resource accounting.** `AGENT_BUDGET_USD`, `AGENT_MAX_TOKENS` are in
+  the ABI as optional but no enforcement layer. Cron-based wrappers can
+  cap; daemon-level enforcement waits for D9.
+- **Federated cognition.** `ssh agenthost subdo alice think` works today
+  in principle (it's just SSH). A real federation protocol — capability
+  delegation, identity assertion, cross-host trust — is much bigger and
+  not on the path.
+- **Capability tokens.** OAuth-for-cognition. Strictly more powerful than
+  the current PATH-based model (D15). Wait until PATH-shadowing is
+  demonstrably insufficient.
 - **Vector-store memory.** Tier 3 in guide §8. Wait until grep-over-files
   demonstrably fails.
 - **Container-by-default isolation.** [`23_container_isolation.sh`](../examples/23_container_isolation.sh)
