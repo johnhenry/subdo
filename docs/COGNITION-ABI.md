@@ -256,6 +256,65 @@ it; a `think-claude` driven by an orchestrator probably should.
 
 ---
 
+## Future direction: capability manifests (deferred)
+
+Today, an agent's capabilities are whatever's in `~/bin/` plus whatever
+the backend's built-in tools expose. That's *coarse* — it can't say
+"alice may read `/var/log/*` but not write" or "alice may call the email
+API up to 10 times per hour."
+
+A capability manifest at `~/.caps.json` could close that gap. The shape
+this project would adopt, *if and when* PATH-based capabilities (D15)
+prove insufficient:
+
+```json
+{
+  "version": 1,
+  "agent": "alice",
+  "fs": {
+    "read":   ["/var/log/*", "$HOME/**"],
+    "write":  ["$HOME/**"],
+    "execute": ["$HOME/bin/*", "/usr/bin/grep", "/usr/bin/awk"]
+  },
+  "network": {
+    "allow_hosts": ["api.internal.example.com:443"],
+    "rate_per_minute": 60
+  },
+  "tools": {
+    "send-email": { "rate_per_hour": 10, "approval": "wrapper" },
+    "kubectl":    { "denied": true }
+  },
+  "budget": {
+    "daily_usd": 5.00,
+    "daily_calls": 200
+  },
+  "delegation": {
+    "may_subdo_into": [],
+    "may_be_subdoed_by": ["operator", "deploy"]
+  }
+}
+```
+
+A wrapper (`think-capped`?) would parse this on each invocation, refuse
+operations outside the manifest with exit 3 (`policy_denied`), and emit
+a structured stderr line per refusal so the audit log captures it.
+
+**Why this is deferred:**
+
+- PATH shadowing + sudoers covers ~90% of what manifests would do, with
+  zero new infrastructure.
+- The remaining 10% (network rate-limits, fine-grained file ACLs) is
+  better solved by Linux primitives (cgroups, nftables, seccomp) than by
+  a userspace JSON parser.
+- A real capability system is research-grade work — see
+  [DECISIONS.md "Deferred"](DECISIONS.md#decisions-deferred) on capability tokens.
+
+The manifest format is documented here so we have a target if the
+PATH-based model ever stops scaling — and so anyone designing a richer
+policy layer can start from a sketch instead of a blank page.
+
+---
+
 ## What the ABI deliberately does NOT specify
 
 Per [DECISIONS.md D18](DECISIONS.md), the ABI is execution-focused, not
