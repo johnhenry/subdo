@@ -410,6 +410,61 @@ This is the payoff for keeping the metaphor disciplined. If you'd built one
 god-object `agentctl` instead, every cross-cut would be a flag combination
 to remember.
 
+### Human coexistence — FAQ
+
+The "agents are Unix users" framing implies questions about how humans
+and agents share a host. The honest answers:
+
+**Q: Can a human `subdo` into an agent?**
+**A: Yes — that *is* the design.** `subdo` uses `sudo -iu` under the hood;
+sudoers governs who can. Whoever can `subdo agent_alice` has alice's full
+identity for the duration of the call.
+
+**Q: Do agents appear in `who(1)` / `w(1)` / `utmp`?**
+**A: No.** They have `nologin` shells, so they're never "logged in" in
+the traditional sense. The system's `who` won't see them. Use
+`subdo --list` and `subdo-w` instead — those *do* surface agents,
+because we wrote them to.
+
+**Q: Can agents own files?**
+**A: Yes.** Each agent is a real UID. Files an agent writes are owned
+by that UID and obey normal permissions. `chown agent_alice:agents file`
+gives alice access; `chmod 750` keeps it scoped.
+
+**Q: Can agents `ssh` somewhere?**
+**A: Yes — outbound, with caveats.** Put a key in
+`~agent_alice/.ssh/id_ed25519` and an `authorized_keys` on the destination
+host, and alice can `ssh remote-host`. The federated cognition pattern
+(§ 6.6) leans on exactly this. The agent's PATH-shadowing in `~/bin`
+(§ 7) controls whether it can.
+
+**Q: Can humans `ssh agent_alice@host`?**
+**A: No, by default.** `nologin` shells refuse `ssh` logins. If you
+need to (say, for an interactive REPL session), give the agent a real
+shell *temporarily* (`sudo chsh -s /bin/bash agent_alice`) — but the
+default is "no, that's what `subdo agent_alice` is for from your own
+account."
+
+**Q: Can agents leave notes for humans?**
+**A: Yes.** `mail operator` from inside `subdo agent_alice ...` works.
+Or write to a file the humans watch (`/var/log/agents/alice.findings`).
+Or use `subdo-write operator` if you've made operator a notional "agent"
+just to receive messages — abuse the metaphor however helps.
+
+**Q: Should I anthropomorphise the agents?**
+**A: Up to you.** The system doesn't care whether you call them "agents"
+or "service accounts" or "cognitive processes". The Unix abstractions
+work either way. The `subdo-finger` and `subdo-w` UI leans into the
+"these are users" metaphor because that's what makes the introspection
+intuitive — but the underlying model is just "UID + home + PATH +
+sudoers".
+
+**Q: How many agents is too many?**
+**A: Hundreds gets awkward.** `/etc/passwd` and sudoers don't love big
+numbers. At that scale, you've also outgrown most of this guide and
+want some kind of `agentd` (§ 12) for fleet management. For 2–50
+agents, the Unix-user model is the lightest thing that works.
+
 ---
 
 ## 3. The cognition ABI: `pu.sh` vs `pi` vs Claude Code
@@ -938,19 +993,58 @@ agent's `~/bin/` under whatever name you want to gate (`curl`, `psql`, `gh`,
 
 ## 8. Memory
 
-Three tiers, in order of complexity:
+Two orthogonal questions live here. **What kind** of memory is this? And
+**how** do you store it? Most agent systems conflate them. We don't.
 
-### 8.1 Tier 1 — flat files, append-only
+### 8.0 Memory classes — *what kind*
+
+The conversation called out four classes, all worth keeping separate:
+
+| Class | What it holds | Lifetime | Example dir |
+|---|---|---|---|
+| **episodic** | recent interactions (this session, this hour) | minutes–hours | `~/.memory/episodic/` |
+| **semantic** | facts and durable knowledge the agent has learned | persistent | `~/.memory/semantic/` |
+| **scratch** | this turn's working notes | seconds | `~/.memory/scratch/` (or `/tmp`) |
+| **world-state** | external observations (file mtimes, ticket statuses, …) | poll-driven | `~/.memory/world/` |
+
+These are *different in kind*. Pruning episodic memory is fine; pruning
+semantic memory loses what the agent learned. World-state can be
+recomputed from external systems; semantic memory cannot.
+
+A reasonable default agent layout:
+
+```
+~agent_alice/.memory/
+  episodic/2026-05-07.log        # today's interactions
+  episodic/2026-05-06.log        # yesterday's
+  semantic/runbooks.md           # things alice has learned that should persist
+  semantic/known-issues.jsonl    # facts: each line a {when, what, why}
+  scratch/                       # gitignored; cleared by cron daily
+  world/syslog-watermark         # last-seen line offset
+  world/ticket-state.json        # cached external state
+```
+
+You don't have to use all four. Most filter agents only need *episodic*
+(scrollback for the past hour). Synthesis agents typically want *episodic
++ semantic*. World-state shows up whenever the agent's job is "react to
+something that changed."
+
+### 8.1 — *how* to store it: tiers of complexity
+
+Three storage tiers, in order of complexity. Each works for any of the
+classes above; pick the cheapest one that handles your access pattern.
+
+#### Tier 1 — flat files, append-only
 
 ```bash
 subdo agent_alice think "$task" \
-  | tee -a ~agent_alice/.memory/$(date +%F).log
+  | tee -a ~agent_alice/.memory/episodic/$(date +%F).log
 ```
 
 To "recall," prepend it:
 
 ```bash
-{ tail -n 50 ~agent_alice/.memory/$(date +%F).log; cat $new_input; } \
+{ tail -n 50 ~agent_alice/.memory/episodic/$(date +%F).log; cat $new_input; } \
   | subdo agent_alice think "use the prior context to..."
 ```
 
@@ -963,16 +1057,16 @@ corpus.
 `.pu-history.json`) and event JSONL to `$AGENT_LOG`. Pin those under `$HOME`
 in `.profile` so they survive across working directories.
 
-### 8.2 Tier 2 — structured JSONL
+#### Tier 2 — structured JSONL
 
 ```bash
 echo "{\"t\":\"$(date -Iseconds)\",\"input\":$(jq -Rs . <<<"$IN"),\"output\":$(jq -Rs . <<<"$OUT")}" \
-  >> ~agent_alice/.memory/journal.jsonl
+  >> ~agent_alice/.memory/episodic/journal.jsonl
 ```
 
 Now `jq` is your query engine. Compose with `tail`, `grep`, `head`.
 
-### 8.3 Tier 3 — vector store
+#### Tier 3 — vector store
 
 Only when keyword retrieval (Tier 1/2) demonstrably fails. By the time you
 know you need this, you'll know which embedding model and which store; the
@@ -981,6 +1075,19 @@ right answer in 2026 isn't the right answer next year.
 For tasks where `pi` is doing the work, `pi`'s own session/context machinery
 handles a lot of this — don't double-implement memory if `pi` is already
 maintaining a session for the same agent.
+
+### 8.2 Common-case patterns
+
+| Need | Class | Tier |
+|---|---|---|
+| "What did alice say in the last hour?" | episodic | 1 (flat file) |
+| "What does alice know about runbook X?" | semantic | 1 or 2 |
+| "Show every error we've seen this month, structured" | episodic | 2 (JSONL + jq) |
+| "Find similar incidents from past years" | episodic + semantic | 3 (vector store) |
+| "Has /etc/foo changed since last poll?" | world-state | 1 (single mtime file) |
+
+When in doubt: start at episodic + flat file. You'll *know* when that
+isn't enough.
 
 ---
 
