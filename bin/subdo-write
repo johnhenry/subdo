@@ -26,11 +26,12 @@ usage() {
 $PROG — write(1) for agents: pipe a one-shot message to an agent
 
 USAGE
-  echo "msg" | $PROG <agent_user> [extra-pu.sh-args...]
+  echo "msg" | $PROG <agent_user> [extra-think-args...]
   $PROG <agent_user> <<< "msg"
   $PROG <agent_user>   # interactive: type message, ^D to end
 
-Internally execs:  subdo <agent_user> pu.sh --pipe "[extra-args...]"
+Internally execs:  subdo <agent_user> think "[extra-args...]"
+(The agent's ~/bin/think decides which cognition backend handles it.)
 
 OPTIONS
   -h, --help    show this help
@@ -49,6 +50,6 @@ if [[ -t 0 ]]; then
   printf '%s: type message, end with ^D\n' "$PROG" >&2
 fi
 
-# We pass --pipe so pu.sh consumes stdin cleanly (no decoration on stderr).
-# Any extra args become extra positional args to pu.sh (e.g. a hint).
-exec subdo "$AGENT" pu.sh --pipe "$@"
+# Dispatch through `think` so the agent's chosen cognition backend handles
+# this. `think` (in the agent's ~/bin) is responsible for stdin handling.
+exec subdo "$AGENT" think "$@"

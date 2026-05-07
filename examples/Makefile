@@ -1,8 +1,9 @@
-# Pattern 14 — declarative orchestration with make.
+# Pattern — declarative orchestration with make.
 #
-# `make report` only re-runs stages whose inputs changed. The Makefile is
-# the orchestration engine; subdo+pu.sh do the cheap filter steps; subdo+pi
-# does the synthesis stage where multi-step reasoning actually pays off.
+# `make report` only re-runs stages whose inputs changed. Each stage is a
+# `subdo <agent> think` call — the agent's identity decides which cognition
+# tier (filter / interactive / agentic) handles that step. The Makefile
+# itself is AI-agnostic.
 #
 # Usage:
 #   make -C examples report
@@ -10,16 +11,18 @@
 
 LOG ?= /var/log/syslog
 
-# Final synthesis is the expensive, judgment-heavy step → pi.
+# Final synthesis is the expensive, judgment-heavy step. judge's
+# ~/bin/think is think-pi (Tier 2) by default; install think-claude
+# instead if you want it to also propose remediation patches.
 report.txt: summary.txt
-	subdo agent_judge pi "Read $< and produce an exec-ready incident report"
+	subdo agent_judge think "Read $< and produce an exec-ready incident report"
 
-# Filter steps → pu.sh in --pipe mode (clean stdout).
+# Filter steps. Bob's ~/bin/think is think-pu (Tier 1, cheap).
 summary.txt: anomalies.txt
-	subdo agent_bob pu.sh --pipe "Summarize the anomalies in <= 10 bullets" < $< > $@
+	subdo agent_bob think "Summarize the anomalies in <= 10 bullets" < $< > $@
 
 anomalies.txt: $(LOG)
-	subdo agent_alice pu.sh --pipe "Extract anomalies, one per line, with timestamp" < $< > $@
+	subdo agent_alice think "Extract anomalies, one per line, with timestamp" < $< > $@
 
 .PHONY: report clean
 report: report.txt

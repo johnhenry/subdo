@@ -2,16 +2,14 @@
 # Pattern — one tmux pane per agent (observability + interactive control).
 #
 # Creates a tmux session "agents" with one pane per agent, each running an
-# interactive pu.sh session under that agent's identity. Detach with C-b d.
-# Re-attach later with `tmux attach -t agents`.
+# interactive `think` session under that agent's identity. Detach with
+# C-b d. Re-attach with `tmux attach -t agents`.
 #
-# Why this is more than just nice: each pane is a real persistent agent
-# session you can drop into, watch live, type into, and copy from.
+# (For backends that don't have a TTY-mode `think`, the pane will exit.
+# Use the rlwrap pattern in 11_rlwrap_repl.sh as an alternative.)
 
 set -euo pipefail
 SESSION="${SESSION:-agents}"
-shift_arg() { local -n _a=$1; shift 2; _a=("$@"); }
-
 AGENTS=("${@:-agent_alice agent_bob agent_judge}")
 read -r -a AGENTS <<<"${AGENTS[*]}"
 
@@ -20,14 +18,14 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
   exec tmux attach -t "$SESSION"
 fi
 
-# First agent → first pane.
+# First agent → first pane. We launch the agent's native CLI directly here
+# (think is one-shot by design); use the agent's preferred REPL.
 tmux new-session -d -s "$SESSION" -n agents \
-  "subdo ${AGENTS[0]} pu.sh"
+  "subdo ${AGENTS[0]} bash -lc 'exec \"\${PI_CLI:-pu.sh}\"'"
 
-# Remaining agents → split into new panes.
 for a in "${AGENTS[@]:1}"; do
   tmux split-window -t "$SESSION:agents" \
-    "subdo $a pu.sh"
+    "subdo $a bash -lc 'exec \"\${PI_CLI:-pu.sh}\"'"
   tmux select-layout -t "$SESSION:agents" tiled
 done
 

@@ -591,7 +591,7 @@ examples/24_debate.sh "Should we roll back deploy 4f3a?" 3 agent_alice agent_bob
 This is the topology that makes ensembles actually disagree productively
 instead of all-confidently-wrong. Cost scales linearly with rounds; use 2–3.
 
-### 4.9 Heavy task with `pi`  ([`13_pi_heavy_task.sh`](../examples/13_pi_heavy_task.sh))
+### 4.9 Heavy task with `pi`  ([`13_agentic_task.sh`](../examples/13_agentic_task.sh))
 
 ```bash
 subdo agent_alice pi "Refactor src/ to extract duplicated retry logic; run tests after each change."
@@ -1388,7 +1388,7 @@ subdo agent_alice pi --export ~/.pi/sessions/abc123.json /tmp/review.html
 4. `examples/Makefile` and `examples/cron.example`
 5. This guide § 7 (tools / `$PATH` sandboxing) — the under-appreciated win
 6. `examples/05_queue_redis.sh` and `examples/15_systemd_unit.service`
-7. `examples/13_pi_heavy_task.sh` — see what changes when capability matters
+7. `examples/13_agentic_task.sh` — see what changes when capability matters
 8. This guide § 10 (security) and § 11 (hybrid)
 9. The original brainstorm at
    [`extracted_conversations/.../LLM-based Unix Users.md`](../extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md)

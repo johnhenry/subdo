@@ -11,17 +11,13 @@
 set -euo pipefail
 AGENT="${1:?usage: $0 AGENT_USER}"
 
-# Drain alice's inbox; for each message, run pu.sh on its body.
-# Spool layout varies by MTA; this works for typical /var/mail/<user>.
 spool="/var/mail/$AGENT"
 [[ -r "$spool" ]] || { echo "no mailbox at $spool" >&2; exit 1; }
 
-# Use `mail -N -H` to list, then `mail -p` to read each, or just parse the spool.
-# Simpler portable form: process every message via formail (procmail tools).
 if command -v formail >/dev/null; then
   formail -s sh -c '
-    body=$(formail -I "" | sed "1,/^$/d")   # strip headers
-    echo "$body" | subdo "'"$AGENT"'" pu.sh --pipe "answer this inbox message"
+    body=$(formail -I "" | sed "1,/^$/d")
+    echo "$body" | subdo "'"$AGENT"'" think "answer this inbox message"
   ' < "$spool"
 else
   echo "install procmail/formail to drain $spool, or use a Maildir + mblaze" >&2

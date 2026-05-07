@@ -15,10 +15,10 @@ TIMING="$OUT.timing"
 # -q quiet; -t writes timing info that scriptreplay needs.
 if [[ -n "$TASK" ]]; then
   script -q -t 2>"$TIMING" "$TYPESCRIPT" \
-    subdo "$AGENT" pu.sh "$TASK"
+    subdo "$AGENT" think "$TASK"
 else
   script -q -t 2>"$TIMING" "$TYPESCRIPT" \
-    subdo "$AGENT" pu.sh
+    subdo "$AGENT" think
 fi
 
 echo

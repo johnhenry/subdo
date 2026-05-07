@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pattern — rate limiting with sleep.
 #
-# Drains tasks from a file, dispatches to subdo+pu.sh with a sleep between
+# Drains tasks from a file, dispatches to subdo+think with a sleep between
 # each call. Cheapest possible API budgeting; works on any system.
 #
 # For burst-then-quiet workloads, prefer GNU parallel's --delay (see
@@ -15,6 +15,6 @@ INTERVAL="${3:-1}"
 
 while IFS= read -r task; do
   [[ -z "$task" ]] && continue
-  subdo "$AGENT" pu.sh "$task"
+  subdo "$AGENT" think "$task"
   sleep "$INTERVAL"
 done < "$TASKS"

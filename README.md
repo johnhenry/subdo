@@ -8,19 +8,21 @@
 on "agents-as-Unix-users"](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md):
 
 ```bash
-subdo agent_alice pu.sh --pipe "summarize /var/log/syslog"   # cheap filter
-subdo agent_alice pi    "investigate today's auth failures"  # heavy lift
+subdo agent_alice think "summarize /var/log/syslog"           # cheap filter
+subdo agent_carla think "refactor src/ to remove duplication" # multi-file work
 ```
 
 In each line:
 
-- `agent_alice` — a real Unix user. Her **identity, prompt, model, tools, and
-  memory** all live in `~agent_alice/`.
-- `pu.sh` / `pi` — the LLM CLI. `pu.sh` is the lightweight filter (~400
-  lines of POSIX shell, 7 built-in tools, `--pipe` mode); `pi` is the heavier
-  agent harness for tasks that genuinely need multi-step reasoning, file
-  edits, and test loops.
-- `subdo` — loads alice's `.profile`, `.bashrc`, `$HOME`, `$PATH`, then `exec`s.
+- `agent_alice` / `agent_carla` — real Unix users. Their **identity, prompt,
+  model, tools, and memory** live in `~agent_*/`.
+- `think` — the cognition-ABI entry point in each agent's `~/bin/`. It
+  dispatches to whichever backend the agent uses (`pu.sh`, `pi`, Claude
+  Code, a local model, a human at the terminal) without callers needing
+  to know which. **The system is AI-agnostic by design.**
+  See [docs/COGNITION-ABI.md](docs/COGNITION-ABI.md).
+- `subdo` — loads the agent's `.profile`, `.bashrc`, `$HOME`, `$PATH`,
+  then `exec`s.
 
 That's it. No daemon. No framework. No vendor lock-in. Unix is the agent runtime.
 
@@ -161,17 +163,17 @@ subdo-finger agent_alice           # adds .pu_prompt + AGENTS.md preview
 subdo-id agent_alice               # uid, env, tools, callers — debug view
 subdo-w                            # status board: every agent + last task
 
-# Run a one-shot filter (note: --pipe whenever stdin is piped)
-echo "explain this stack trace" | subdo agent_alice pu.sh --pipe
+# Run a one-shot filter — caller doesn't name a specific LLM CLI
+echo "explain this stack trace" | subdo agent_alice think
 
 # Compose three agents into a pipeline
 cat /var/log/syslog \
-  | subdo agent_alice pu.sh --pipe "extract anomalies" \
-  | subdo agent_bob   pu.sh --pipe "summarize"          \
-  | subdo agent_judge pu.sh --pipe "decide if this pages an SRE"
+  | subdo agent_alice think "extract anomalies" \
+  | subdo agent_bob   think "summarize"          \
+  | subdo agent_judge think "decide if this pages an SRE"
 
-# Reach for pi when the task itself is agentic
-subdo agent_alice pi -p "refactor src/ to extract the duplicated retry logic"
+# Use an agent whose `think` is a Tier-3 backend (Claude Code, pi sessions, ...)
+subdo agent_carla think "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
 subdo-wall "what's the most likely cause of the 3am latency spike?"

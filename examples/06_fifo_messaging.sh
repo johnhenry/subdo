@@ -2,8 +2,8 @@
 # Pattern 6 — FIFO-based message bus (zero-deps inbox).
 #
 # Each agent has a named pipe at /tmp/agent_<name>_in. A reader script runs
-# `subdo` for every line that arrives. This is the Unix-native version of
-# `write agent_alice` from the conversation.
+# `subdo` for every line that arrives. Unix-native version of `write
+# agent_alice` from the conversation.
 
 set -euo pipefail
 AGENT="${1:?usage: $0 AGENT_USER}"
@@ -15,8 +15,7 @@ FIFO="/tmp/agent_${AGENT}_in"
 exec 3<>"$FIFO"
 while IFS= read -r line <&3; do
   [[ -z "$line" ]] && continue
-  # Each line becomes a one-shot pu.sh task (positional arg, no --pipe).
-  subdo "$AGENT" pu.sh "$line"
+  subdo "$AGENT" think "$line"
 done
 
 # Senders just do:  echo "summarize logs" > /tmp/agent_alice_in
