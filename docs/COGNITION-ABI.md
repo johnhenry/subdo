@@ -171,6 +171,7 @@ code 4 (`uncertain`) is handled:
 | [`think-strict`](../examples/think/think-strict) | promote exit 4 → exit 1 (refuse uncertain answers) |
 | [`think-lenient`](../examples/think/think-lenient) | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
 | [`think-budgeted`](../examples/think/think-budgeted) | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
+| [`think-redacted`](../examples/think/think-redacted) | regex-strip API keys / tokens / JWTs / (opt) PII from the answer before emitting |
 
 ```bash
 # An orchestrator that should never act on a low-confidence answer:

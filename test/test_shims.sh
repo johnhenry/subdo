@@ -197,6 +197,48 @@ case "$(uname -s)" in
     ;;
 esac
 
+# -- think-redacted -------------------------------------------------------
+echo
+echo "[think-redacted]"
+run_check "redacted --help works"  "redact"  bash examples/think/think-redacted --help
+
+RTMP="$(mktemp -d)"
+cat > "$RTMP/think-leaky" <<'LEAKY'
+#!/usr/bin/env bash
+echo "key=sk-ant-AbCdEfGh12345678901234567890abcdef and aws AKIAIOSFODNN7EXAMPLE"
+echo "ghp_abc123def456ghi789jkl012mno345pqr678"
+echo "Contact ops@example.com / 555-867-5309"
+LEAKY
+chmod +x "$RTMP/think-leaky"
+
+# Default: redact secrets, NOT PII.
+out="$(THINK_REAL="$RTMP/think-leaky" bash examples/think/think-redacted "x" </dev/null 2>/dev/null)"
+if [[ "$out" == *"[REDACTED:anthropic_key]"* ]]; then ok "redacts anthropic API key"; else bad "anthropic redact" "$out"; fi
+if [[ "$out" == *"[REDACTED:aws_key]"* ]]; then ok "redacts AWS access key"; else bad "aws redact" "$out"; fi
+if [[ "$out" == *"[REDACTED:github_token]"* ]]; then ok "redacts GitHub token"; else bad "gh redact" "$out"; fi
+if [[ "$out" == *"ops@example.com"* ]]; then ok "leaves email alone by default (PII off)"; else bad "email leak" "$out"; fi
+
+# With PII enabled.
+out="$(THINK_REAL="$RTMP/think-leaky" REDACT_PII=1 bash examples/think/think-redacted "x" </dev/null 2>/dev/null)"
+if [[ "$out" == *"[REDACTED:email]"* ]]; then ok "redacts email when REDACT_PII=1"; else bad "email redact" "$out"; fi
+if [[ "$out" == *"[REDACTED:phone]"* ]]; then ok "redacts phone when REDACT_PII=1"; else bad "phone redact" "$out"; fi
+
+# Report goes to stderr.
+err="$(THINK_REAL="$RTMP/think-leaky" REDACT_REPORT=1 bash examples/think/think-redacted "x" </dev/null 2>&1 >/dev/null)"
+if [[ "$err" == *"redacted"* ]]; then ok "summary report on stderr (REDACT_REPORT=1)"; else bad "report" "$err"; fi
+
+# Exit code propagates from underlying think.
+cat > "$RTMP/think-fail" <<'F'
+#!/usr/bin/env bash
+echo "answer"
+exit 7
+F
+chmod +x "$RTMP/think-fail"
+THINK_REAL="$RTMP/think-fail" bash examples/think/think-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
+[[ "$rc" == 7 ]] && ok "propagates underlying exit code (rc=7)" || bad "exit propagation" "rc=$rc"
+
+rm -rf "$RTMP"
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

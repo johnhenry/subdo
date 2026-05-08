@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# think-redacted — wrap any cognition-ABI `think` and run a regex-based
+# redactor over the answer before emitting it.
+#
+# Catches the most embarrassing leaks: API keys, JWTs, common token
+# shapes, optionally email addresses and phone numbers. Does NOT pretend
+# to solve secret-leak prevention — a determined adversary inside an LLM
+# can encode anything. This is a backstop for accidents, not a security
+# boundary.
+#
+# Patterns matched (each replaced with [REDACTED:KIND]):
+#   - Anthropic API keys     sk-ant-...
+#   - OpenAI API keys        sk-proj-..., sk-...
+#   - AWS access keys        AKIA[0-9A-Z]{16}
+#   - GitHub tokens          ghp_, gho_, ghu_, ghs_, ghr_, github_pat_*
+#   - JWT-shaped tokens      eyJ...header.payload.signature
+#   - Slack tokens           xox[abprs]-...
+#   - Stripe keys            sk_live_..., pk_live_..., rk_live_..., sk_test_...
+#   - Generic Bearer tokens  Bearer <opaque>
+#   - Private key headers    -----BEGIN .* PRIVATE KEY-----
+#
+# Optional (set REDACT_PII=1):
+#   - Email addresses
+#   - North-American phone numbers
+#
+# USAGE
+#   THINK_REAL=$HOME/bin/think-pu  think-redacted "summarise the deploy log"
+#   echo "..." | THINK_REAL=$HOME/bin/think-impl  think-redacted "..."
+#
+# REPORTING
+#   When stderr is a TTY (or REDACT_REPORT=1), prints a one-line summary
+#   to stderr after redacting:
+#       [redacted: 2 keys, 1 jwt]
+#   Useful for noticing that the agent IS leaking and you should look
+#   at the prompt or the data source.
+
+set -uo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,40p' "$0" | sed 's/^# *//'
+    exit 0 ;;
+esac
+
+# --- find underlying think (mirrors think-strict / think-lenient) --------
+real="${THINK_REAL:-}"
+if [[ -z "$real" ]]; then
+  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
+              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+    if [[ -x "$cand" ]]; then real="$cand"; break; fi
+  done
+fi
+if [[ -z "$real" ]]; then
+  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+    if [[ -x "$cand" && "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
+        != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
+      real="$cand"; break
+    fi
+  done
+fi
+if [[ -z "$real" || ! -x "$real" ]]; then
+  echo "$PROG: no underlying think (set THINK_REAL=...)" >&2
+  exit 127
+fi
+
+# --- run + capture -------------------------------------------------------
+out="$("$real" "$@")"
+rc=$?
+
+# --- redact (sed in extended mode for portability across BSD/GNU) -------
+# Order matters: more specific patterns first.
+redacted="$(printf '%s' "$out" | sed -E \
+  -e 's/sk-ant-[A-Za-z0-9_-]{20,}/[REDACTED:anthropic_key]/g' \
+  -e 's/sk-proj-[A-Za-z0-9_-]{20,}/[REDACTED:openai_key]/g' \
+  -e 's/sk-[A-Za-z0-9]{32,}/[REDACTED:openai_key]/g' \
+  -e 's/AKIA[0-9A-Z]{16}/[REDACTED:aws_key]/g' \
+  -e 's/(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}/[REDACTED:github_token]/g' \
+  -e 's/github_pat_[A-Za-z0-9_]{20,}/[REDACTED:github_pat]/g' \
+  -e 's/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/[REDACTED:jwt]/g' \
+  -e 's/xox[abprs]-[A-Za-z0-9-]{10,}/[REDACTED:slack_token]/g' \
+  -e 's/(sk|pk|rk)_(live|test)_[A-Za-z0-9]{20,}/[REDACTED:stripe_key]/g' \
+  -e 's/Bearer [A-Za-z0-9._~+/=-]{20,}/Bearer [REDACTED:bearer_token]/g' \
+  -e 's/-----BEGIN [A-Z ]*PRIVATE KEY-----/-----BEGIN [REDACTED:private_key]-----/g' \
+)"
+
+if [[ "${REDACT_PII:-0}" == 1 ]]; then
+  redacted="$(printf '%s' "$redacted" | sed -E \
+    -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[REDACTED:email]/g' \
+    -e 's/(\+?1[ -]?)?\(?[2-9][0-9]{2}\)?[ -]?[2-9][0-9]{2}[ -]?[0-9]{4}/[REDACTED:phone]/g' \
+  )"
+fi
+
+# --- summary report (counts of each kind) -------------------------------
+if [[ -t 2 || "${REDACT_REPORT:-0}" == 1 ]]; then
+  # Count [REDACTED:KIND] occurrences per kind.
+  summary="$(printf '%s' "$redacted" | grep -oE '\[REDACTED:[a-z_]+\]' \
+              | sort | uniq -c | awk '{printf "%d %s, ", $1, substr($2, 11, length($2)-11)}' \
+              | sed 's/, $//')"
+  if [[ -n "$summary" ]]; then
+    echo "$PROG: redacted $summary" >&2
+  fi
+fi
+
+# --- emit + propagate exit code -----------------------------------------
+printf '%s\n' "$redacted"
+exit "$rc"
