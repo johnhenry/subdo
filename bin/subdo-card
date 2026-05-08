@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# subdo-card — emit an A2A-shaped agent card for an agent.
+#
+# Reads the agent's home dir (.profile, .pu_prompt, .plan, .project,
+# AGENTS.md, ~/bin/) and emits a JSON document conforming to the A2A
+# v1.0 agent-card schema.
+#
+# Why: the A2A "agent card" is genuinely useful as a standardised,
+# machine-readable agent descriptor — independent of whether we ever
+# implement the A2A JSON-RPC server (we don't yet, see DECISIONS D9/D20).
+# Publishing cards is cheap, costs nothing architecturally, and gives us
+# free interop with anyone running an A2A client. The card formalises
+# what subdo-finger has always shown informally.
+#
+# Output goes to stdout. Use --out FILE to write to a file. Use --all
+# to emit cards for every agent on the host.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — emit A2A-shaped agent card(s)
+
+USAGE
+  $PROG <agent>                       emit one card to stdout (compact JSON)
+  $PROG <agent> --pretty              indented JSON
+  $PROG <agent> --endpoint URL        set the card's serviceUrl field
+  $PROG <agent> --out FILE            write to FILE instead of stdout
+  $PROG --all [--out DIR]             one card per agent, optionally into DIR
+  $PROG --publish DIR                 stage cards for static serving (DIR/<bare>/.well-known/agent-card.json)
+  $PROG -h|--help
+
+WHAT'S IN THE CARD
+  name           = bare agent name (alice, bob, judge, ...)
+  description    = first line of ~/.project (fallback: ~/.plan, then "Agent <name>")
+  version        = "1.0.0" unless set in env via AGENT_VERSION in .profile
+  provider       = { organization: hostname, url: optional }
+  capabilities   = { streaming: false, pushNotifications: false }
+                   (we don't run a server today; cards advertise current truth)
+  defaultInputModes  = ["text"]
+  defaultOutputModes = ["text"]
+  url            = endpoint passed via --endpoint (else null/empty)
+  skills         = array derived from ~/bin/* + the agent's AGENT_ROLE
+  securitySchemes = bearer (declared, not enforced — no server today)
+
+OUTPUT
+  Default: compact JSON (one line). --pretty: 2-space indented.
+
+EXAMPLES
+  subdo-card alice
+  subdo-card alice --pretty
+  subdo-card alice --endpoint https://host.example.com/agents/alice/a2a
+  subdo-card --all --out /var/www/agents/
+  subdo-card --publish /var/www/html/   # creates .well-known/agent-card.json per agent
+
+NOTES
+  - Read-only. Does not modify any agent state.
+  - Honours SUBDO_AGENT_DIR for non-/home installs.
+  - The card is generated *at request time* — no cache, no daemon.
+EOF
+}
+
+# --- arg parse -----------------------------------------------------------
+[[ $# -ge 1 ]] || { usage >&2; exit 2; }
+
+AGENT=""
+ALL=0
+PUBLISH=""
+OUT=""
+PRETTY=0
+ENDPOINT=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)   usage; exit 0 ;;
+    --all)       ALL=1; shift ;;
+    --publish)   [[ $# -ge 2 ]] || { echo "$PROG: --publish needs DIR" >&2; exit 2; }
+                 PUBLISH="$2"; ALL=1; shift 2 ;;
+    --pretty)    PRETTY=1; shift ;;
+    --endpoint)  [[ $# -ge 2 ]] || { echo "$PROG: --endpoint needs URL" >&2; exit 2; }
+                 ENDPOINT="$2"; shift 2 ;;
+    --out)       [[ $# -ge 2 ]] || { echo "$PROG: --out needs path" >&2; exit 2; }
+                 OUT="$2"; shift 2 ;;
+    -*)          echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    *)           AGENT="$1"; shift ;;
+  esac
+done
+
+if (( ALL == 0 )) && [[ -z "$AGENT" ]]; then
+  usage >&2; exit 2
+fi
+
+# --- helpers -------------------------------------------------------------
+home_of() {
+  local user="$1" h r
+  if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$user" ]]; then
+    echo "$SUBDO_AGENT_DIR/$user"; return 0
+  fi
+  if h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+    echo "$h"; return 0
+  fi
+  for r in /home /Users; do
+    if [[ -d "$r/$user" ]]; then echo "$r/$user"; return 0; fi
+  done
+  return 1
+}
+
+bare_of() { case "$1" in agent_*) echo "${1#agent_}" ;; *) echo "$1" ;; esac; }
+
+# JSON escape: backslash, double-quote, tab, CR, LF.
+# Use awk for portability — sed's multi-line handling differs between
+# BSD and GNU and chokes on input without a trailing newline.
+json_esc() {
+  printf '%s' "$1" | awk '
+    BEGIN { ORS = "" }
+    {
+      gsub(/\\/, "\\\\")
+      gsub(/"/, "\\\"")
+      gsub(/\t/, "\\t")
+      gsub(/\r/, "\\r")
+      if (NR > 1) printf "\\n"
+      printf "%s", $0
+    }
+  '
+}
+
+# Pull the value of a `KEY=...` line from .profile (literal text, no expansion).
+extract_env() {
+  local key="$1" file="$2"
+  [[ -f "$file" ]] || return 0
+  grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" "$file" \
+    | tail -n1 \
+    | sed -E -e 's/^[[:space:]]*export[[:space:]]+//' \
+             -e "s/^$key=//" \
+             -e 's/^"//' -e 's/"$//' \
+             -e "s/^'//" -e "s/'$//" \
+    || true
+}
+
+# Best-effort first non-empty line from a file.
+first_line() {
+  [[ -f "$1" ]] || return 0
+  awk 'NF { print; exit }' "$1" 2>/dev/null || true
+}
+
+# --- emit card for one agent --------------------------------------------
+emit_card() {
+  local user="$1" home bare role description version provider_org agent_url
+  home="$(home_of "$user")" || { echo "$PROG: no home dir for '$user'" >&2; return 1; }
+  bare="$(bare_of "$user")"
+
+  role="$(extract_env AGENT_ROLE "$home/.profile")"
+  version="$(extract_env AGENT_VERSION "$home/.profile")"
+  [[ -z "$version" ]] && version="1.0.0"
+
+  description=""
+  description="$(first_line "$home/.project")"
+  [[ -z "$description" ]] && description="$(first_line "$home/.plan")"
+  [[ -z "$description" ]] && description="Agent ${bare}${role:+ (${role})}"
+
+  provider_org="$(hostname 2>/dev/null || echo unknown)"
+  agent_url="$ENDPOINT"
+
+  # Skills: anything executable in ~/bin/, plus a synthesised "think"
+  # entry pointing at the agent's primary cognition entry point.
+  local -a skills_json=()
+  if [[ -d "$home/bin" ]]; then
+    while IFS= read -r tool; do
+      [[ -n "$tool" ]] || continue
+      local tool_name="${tool##*/}"
+      # Skip dotfiles and the think entry (we synthesise it explicitly).
+      [[ "$tool_name" =~ ^\. ]] && continue
+      [[ "$tool_name" == "think" ]] && continue
+      local tool_desc=""
+      # Look for a comment header on line 2-3 of the script.
+      if [[ -r "$tool" ]]; then
+        tool_desc="$(awk 'NR==2 || NR==3 { sub(/^[[:space:]]*#[[:space:]]*/, ""); if (length($0) > 5) { print; exit } }' "$tool" 2>/dev/null || true)"
+      fi
+      [[ -z "$tool_desc" ]] && tool_desc="Custom tool: $tool_name"
+      skills_json+=("$(printf '{"id":"%s","name":"%s","description":"%s","tags":["custom-tool"]}' \
+        "$(json_esc "$tool_name")" "$(json_esc "$tool_name")" "$(json_esc "$tool_desc")")")
+    done < <(find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
+  fi
+  # Always advertise a "think" skill — that's the cognition ABI entry point.
+  skills_json+=("$(printf '{"id":"think","name":"think","description":"%s","tags":["cognition-abi"]}' \
+    "$(json_esc "Cognition-ABI entry point. Sends a task as text; receives the agent's answer.${role:+ Role: $role}")")")
+
+  # Build JSON. We keep this hand-rolled (no jq dep) so subdo-card runs
+  # on a fresh box with just bash + sed + awk.
+  local skills_array="["
+  local i=0
+  for s in "${skills_json[@]}"; do
+    [[ $i -gt 0 ]] && skills_array+=","
+    skills_array+="$s"; i=$((i+1))
+  done
+  skills_array+="]"
+
+  local url_field='null'
+  [[ -n "$agent_url" ]] && url_field="\"$(json_esc "$agent_url")\""
+
+  local card
+  card=$(cat <<JSON
+{"name":"$(json_esc "$bare")","description":"$(json_esc "$description")","version":"$(json_esc "$version")","provider":{"organization":"$(json_esc "$provider_org")"},"url":$url_field,"capabilities":{"streaming":false,"pushNotifications":false,"extendedAgentCard":false},"defaultInputModes":["text"],"defaultOutputModes":["text"],"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}},"security":[{"bearer":[]}],"skills":$skills_array}
+JSON
+)
+
+  if (( PRETTY )) && command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$card" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin), indent=2))'
+  elif (( PRETTY )) && command -v jq >/dev/null 2>&1; then
+    printf '%s' "$card" | jq .
+  else
+    printf '%s\n' "$card"
+  fi
+}
+
+# --- list every agent on the host ---------------------------------------
+list_agents() {
+  local DIR="$(dirname "$0")"
+  "$DIR/subdo" --list 2>/dev/null | awk -F'\t' '{print $1}'
+}
+
+# --- main ----------------------------------------------------------------
+if (( ALL == 0 )); then
+  if [[ -n "$OUT" ]]; then
+    emit_card "$AGENT" > "$OUT"
+    echo "$PROG: wrote $OUT" >&2
+  else
+    emit_card "$AGENT"
+  fi
+  exit 0
+fi
+
+# --- --all path ----------------------------------------------------------
+agents=()
+while IFS= read -r u; do [[ -n "$u" ]] && agents+=("$u"); done < <(list_agents)
+[[ ${#agents[@]} -gt 0 ]] || { echo "$PROG: no agents found" >&2; exit 1; }
+
+if [[ -n "$PUBLISH" ]]; then
+  # Publish layout: $PUBLISH/<bare>/.well-known/agent-card.json
+  for u in "${agents[@]}"; do
+    bare="$(bare_of "$u")"
+    dest_dir="$PUBLISH/$bare/.well-known"
+    mkdir -p "$dest_dir"
+    emit_card "$u" --pretty > "$dest_dir/agent-card.json" 2>/dev/null \
+      || emit_card "$u" > "$dest_dir/agent-card.json"
+    echo "$PROG: wrote $dest_dir/agent-card.json" >&2
+  done
+elif [[ -n "$OUT" ]]; then
+  # --all --out DIR: one file per agent, named <bare>.card.json
+  mkdir -p "$OUT"
+  for u in "${agents[@]}"; do
+    bare="$(bare_of "$u")"
+    emit_card "$u" > "$OUT/$bare.card.json"
+    echo "$PROG: wrote $OUT/$bare.card.json" >&2
+  done
+else
+  # --all to stdout: one card per line, NDJSON.
+  for u in "${agents[@]}"; do emit_card "$u"; done
+fi

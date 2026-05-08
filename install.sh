@@ -12,7 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume)
+SHIMS=(subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume subdo-card)
 
 # Sanity: source files exist.
 for s in "${SHIMS[@]}"; do

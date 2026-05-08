@@ -197,7 +197,8 @@ subdo/
 │   ├── subdo-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
 │   ├── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
-│   └── subdo-resume     # sudoers kill switch    lift the pause
+│   ├── subdo-resume     # sudoers kill switch    lift the pause
+│   └── subdo-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

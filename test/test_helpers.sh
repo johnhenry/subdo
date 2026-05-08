@@ -31,12 +31,12 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume; do
+for s in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume subdo-card; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 
 # Verification line.
-if [[ "$out" == *"verified : 12/12"* ]]; then ok "reports 12/12 verified"; else bad "reports 12/12 verified" ""; fi
+if [[ "$out" == *"verified : 13/13"* ]]; then ok "reports 13/13 verified"; else bad "reports 13/13 verified" ""; fi
 if [[ "$out" == *"✓ install complete"* ]]; then ok "prints success banner"; else bad "prints success banner" ""; fi
 if [[ "$out" == *"Next steps:"* ]]; then ok "prints next-steps block"; else bad "prints next-steps block" ""; fi
 
@@ -81,11 +81,11 @@ PREFIX="$TMP/uninst"
 PREFIX="$PREFIX" bash install.sh >/dev/null 2>&1
 
 before=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$before" == 12 ]] && ok "pre-uninstall: 12 binaries present" || bad "pre-uninstall count" "got $before"
+[[ "$before" == 13 ]] && ok "pre-uninstall: 13 binaries present" || bad "pre-uninstall count" "got $before"
 
 PREFIX="$PREFIX" bash uninstall.sh >/dev/null 2>&1
 after=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$after" == 0 ]] && ok "uninstall removes all 12 binaries" || bad "uninstall count" "got $after"
+[[ "$after" == 0 ]] && ok "uninstall removes all 13 binaries" || bad "uninstall count" "got $after"
 
 # --purge prints state-dir hints (does not actually delete).
 purge_out="$(PREFIX="$PREFIX" bash uninstall.sh --purge 2>&1)"

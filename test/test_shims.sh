@@ -239,6 +239,66 @@ THINK_REAL="$RTMP/think-fail" bash examples/think/think-redacted "x" </dev/null 
 
 rm -rf "$RTMP"
 
+# -- subdo-card -----------------------------------------------------------
+echo
+echo "[subdo-card]"
+run_check "card --help works"        "agent card"  "$BIN/subdo-card" --help
+run_status "card no-args exits 2"    2             "$BIN/subdo-card"
+
+# Emit a card and parse it as JSON.
+card_json="$("$BIN/subdo-card" alice 2>/dev/null)"
+if [[ -n "$card_json" ]] \
+   && echo "$card_json" | python3 -c 'import sys,json; json.load(sys.stdin)' 2>/dev/null; then
+  ok "card emits valid JSON"
+else
+  bad "card valid JSON" "got: ${card_json:0:80}"
+fi
+
+# Required A2A fields are present.
+for field in name description version provider url capabilities skills; do
+  if echo "$card_json" | python3 -c "import sys,json; sys.exit(0 if '$field' in json.load(sys.stdin) else 1)" 2>/dev/null; then
+    ok "card has '$field' field"
+  else
+    bad "card missing '$field'" ""
+  fi
+done
+
+# Skills include "think" (always synthesised) and the agent's ~/bin tools.
+if echo "$card_json" | python3 -c 'import sys,json; c=json.load(sys.stdin); names=[s["name"] for s in c["skills"]]; sys.exit(0 if "think" in names and "grep-errors" in names else 1)' 2>/dev/null; then
+  ok "card skills include 'think' + ~/bin entries"
+else
+  bad "card skills" ""
+fi
+
+# --endpoint sets the url field.
+ep_card="$("$BIN/subdo-card" alice --endpoint "https://example.com/x" 2>/dev/null)"
+if echo "$ep_card" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin)["url"]=="https://example.com/x" else 1)' 2>/dev/null; then
+  ok "card --endpoint populates url"
+else
+  bad "card --endpoint" ""
+fi
+
+# --all emits NDJSON, one valid card per line.
+all_count="$("$BIN/subdo-card" --all 2>/dev/null | while IFS= read -r line; do
+  echo "$line" | python3 -c 'import sys,json; json.load(sys.stdin)' 2>/dev/null && echo OK
+done | wc -l | tr -d ' ')"
+if [[ "$all_count" == 3 ]]; then
+  ok "--all emits 3 valid JSON cards (one per agent)"
+else
+  bad "--all card count" "got $all_count"
+fi
+
+# --publish writes /agent/.well-known/agent-card.json files.
+PTMP="$(mktemp -d)"
+"$BIN/subdo-card" --publish "$PTMP" >/dev/null 2>&1
+if [[ -f "$PTMP/alice/.well-known/agent-card.json" ]] \
+   && python3 -c "import json; json.load(open('$PTMP/alice/.well-known/agent-card.json'))" 2>/dev/null; then
+  ok "--publish creates RFC-8615 well-known layout with valid JSON"
+else
+  bad "--publish layout" ""
+fi
+rm -rf "$PTMP"
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"
