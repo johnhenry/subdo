@@ -369,6 +369,138 @@ else
   echo "  ~ skipped round-trip tests (python3 not available)"
 fi
 
+# -- subdo-a2a-handler (Unix-socket inbound) ------------------------------
+echo
+echo "[subdo-a2a-handler]"
+
+run_check "handler --help works"  "A2A"  "$BIN/subdo-a2a-handler" --help
+
+# Empty body → -32600.
+out="$(echo "" | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32600 else 1)' 2>/dev/null; then
+  ok "handler: empty body → -32600"
+else
+  bad "handler empty body" "got: $out"
+fi
+
+# Invalid JSON → -32700.
+out="$(echo "{not json" | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32700 else 1)' 2>/dev/null; then
+  ok "handler: invalid JSON → -32700"
+else
+  bad "handler invalid JSON" "got: $out"
+fi
+
+# Unknown method → -32601.
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32601 else 1)' 2>/dev/null; then
+  ok "handler: unknown method → -32601"
+else
+  bad "handler unknown method" "got: $out"
+fi
+
+# tasks/get politely declined.
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if [[ "$out" == *'tasks/get not supported'* ]]; then
+  ok "handler: tasks/get declined with explanation"
+else
+  bad "handler tasks/get" "got: $out"
+fi
+
+# message/stream politely declined (no daemon → no SSE).
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if [[ "$out" == *'message/stream not supported'* ]]; then
+  ok "handler: message/stream declined (no daemon)"
+else
+  bad "handler message/stream" "got: $out"
+fi
+
+# message/send happy path via a fake subdo on PATH.
+HTMP="$(mktemp -d)"
+cat > "$HTMP/subdo" <<'F'
+#!/usr/bin/env bash
+read -r line
+echo "echo: $line"
+F
+chmod +x "$HTMP/subdo"
+
+out="$(echo '{"jsonrpc":"2.0","id":42,"method":"message/send","params":{"message":{"role":"user","messageId":"m1","parts":[{"type":"text","text":"ping"}]}}}' \
+       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c '
+import sys,json
+r = json.loads(sys.stdin.read())
+parts = r.get("result", {}).get("message", {}).get("parts", [])
+text = parts[0].get("text", "") if parts else ""
+sys.exit(0 if r.get("id")==42 and "echo: ping" in text else 1)
+' 2>/dev/null; then
+  ok "handler: message/send round-trip"
+else
+  bad "handler message/send" "got: $out"
+fi
+
+# Underlying subdo rc=3 → JSON-RPC -32001 (policy_denied custom code).
+cat > "$HTMP/subdo" <<'F'
+#!/usr/bin/env bash
+read -r line
+echo "policy: not allowed" >&2
+exit 3
+F
+chmod +x "$HTMP/subdo"
+
+out="$(echo '{"jsonrpc":"2.0","id":7,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"x"}]}}}' \
+       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32001 else 1)' 2>/dev/null; then
+  ok "handler: rc=3 from agent → -32001 policy_denied"
+else
+  bad "handler policy_denied mapping" "got: $out"
+fi
+
+# Missing text part → -32602.
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"parts":[{"type":"file","name":"f"}]}}}' \
+       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32602 else 1)' 2>/dev/null; then
+  ok "handler: missing text part → -32602"
+else
+  bad "handler missing text part" "got: $out"
+fi
+
+# Round-trip over a real Unix-domain socket via socat.
+if command -v socat >/dev/null 2>&1; then
+  # Restore the echoing fake subdo
+  cat > "$HTMP/subdo" <<'F'
+#!/usr/bin/env bash
+read -r line
+echo "echo: $line"
+F
+  chmod +x "$HTMP/subdo"
+
+  # Wrapper script so socat EXEC: doesn't have to shell-parse complex env.
+  cat > "$HTMP/handler-wrapper" <<EOF
+#!/usr/bin/env bash
+exec env PATH="$HTMP:\$PATH" "$BIN/subdo-a2a-handler" alice
+EOF
+  chmod +x "$HTMP/handler-wrapper"
+
+  SOCK="$HTMP/test.sock"
+  socat UNIX-LISTEN:"$SOCK",fork EXEC:"$HTMP/handler-wrapper" >/dev/null 2>&1 &
+  SOCAT_PID=$!
+  for i in 1 2 3 4 5; do [[ -S "$SOCK" ]] && break; sleep 0.2; done
+
+  out="$(echo '{"jsonrpc":"2.0","id":99,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"hi via sock"}]}}}' \
+         | socat - UNIX-CONNECT:"$SOCK" 2>/dev/null)"
+  if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("id")==99 and "result" in r else 1)' 2>/dev/null; then
+    ok "handler: round-trips message/send over a real Unix socket"
+  else
+    bad "handler unix-socket round-trip" "got: $out"
+  fi
+
+  kill $SOCAT_PID 2>/dev/null; wait $SOCAT_PID 2>/dev/null
+else
+  echo "  ~ socat not installed; skipped Unix-socket round-trip"
+fi
+
+rm -rf "$HTMP"
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

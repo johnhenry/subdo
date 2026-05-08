@@ -1,0 +1,54 @@
+# Path 2 inbound — A2A over a Unix-domain socket, socket-activated.
+#
+# Install as: /etc/systemd/system/agent-a2a@.socket
+#
+# Enable per-agent:
+#     sudo systemctl enable --now agent-a2a@alice.socket
+#     sudo systemctl enable --now agent-a2a@bob.socket
+#
+# What systemd does for us:
+#   - Holds the listening socket at /run/agent/<bare>.sock from boot
+#   - Spawns the per-connection handler (agent-a2a@<bare>.service) on
+#     every accept(2)
+#   - Hands the connected socket to the handler as stdin/stdout
+#   - Tears down the handler when the connection closes
+#
+# NO DAEMON. The kernel listens; the handler exists only for the
+# duration of one request. "Agents are invoked, not running"
+# (DECISIONS D5) survives intact.
+
+[Unit]
+Description=A2A inbound socket for agent_%i
+PartOf=agent-a2a@%i.service
+Documentation=file:///usr/local/share/doc/subdo/COGNITION-ABI.md
+
+[Socket]
+# Socket lives in /run, owned by the agent, group-readable by the
+# 'agents' group so peer agents can connect without going through
+# nginx/socat.
+ListenStream=/run/agent/%i.sock
+
+# Filesystem permissions ARE the auth scheme for local A2A.
+# - Owner = agent_<bare>: the agent itself
+# - Group = agents: peers in the same trust domain
+# - Mode 0660: rw for owner + group, none for others
+SocketUser=agent_%i
+SocketGroup=agents
+SocketMode=0660
+
+# Accept=yes → systemd accepts each connection and starts a fresh
+# instance of agent-a2a@%i.service for it. Without this we'd be back
+# in daemon-land.
+Accept=yes
+
+# Bound queue depth. A2A clients should retry on connection refusal.
+Backlog=16
+
+# Make sure /run/agent exists and has group-writable perms so the
+# socket can be created on the right path.
+ExecStartPre=-/bin/mkdir -p /run/agent
+ExecStartPre=-/bin/chmod 0775 /run/agent
+ExecStartPre=-/bin/chgrp agents /run/agent
+
+[Install]
+WantedBy=sockets.target

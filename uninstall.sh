@@ -16,7 +16,7 @@ PURGE=0
 [[ "${1:-}" == "--purge" ]] && PURGE=1
 
 removed=0
-for shim in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume subdo-card; do
+for shim in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume subdo-card subdo-a2a-handler; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
     rm -f "$f" && echo "removed: $f" && removed=$((removed+1))

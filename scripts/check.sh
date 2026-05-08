@@ -59,15 +59,29 @@ check() {
 }
 
 # 1. Syntax check every shipped shell script. -----------------------------
-section "Shell syntax"
+# Files with a non-bash shebang (e.g. Python) get checked with their own
+# interpreter where available; otherwise skipped.
+section "Shell / Python syntax"
 for f in bin/* scripts/*.sh examples/*.sh test/*.sh install.sh uninstall.sh; do
   [[ -f "$f" ]] || continue
-  check "$f"  bash -n "$f"
+  shebang="$(head -n1 "$f" 2>/dev/null)"
+  case "$shebang" in
+    *python*)
+      if command -v python3 >/dev/null 2>&1; then
+        check "$f $(dim '(python3 -m py_compile)')"  python3 -m py_compile "$f"
+      else
+        echo "  $(dim skip) $f (no python3)"
+      fi
+      ;;
+    *)
+      check "$f"  bash -n "$f"
+      ;;
+  esac
 done
 
 # 2. Every shim has a working --help (exit 0). ----------------------------
 section "Shim --help"
-for s in bin/subdo bin/subdo-finger bin/subdo-write bin/subdo-wall bin/subdo-w bin/subdo-id bin/subdo-last bin/subdo-snapshot bin/subdo-restore bin/subdo-svc bin/subdo-pause bin/subdo-resume bin/subdo-card; do
+for s in bin/subdo bin/subdo-finger bin/subdo-write bin/subdo-wall bin/subdo-w bin/subdo-id bin/subdo-last bin/subdo-snapshot bin/subdo-restore bin/subdo-svc bin/subdo-pause bin/subdo-resume bin/subdo-card bin/subdo-a2a-handler; do
   check "$s --help"  "$s" --help
 done
 

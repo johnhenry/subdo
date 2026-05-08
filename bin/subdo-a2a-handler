@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""
+subdo-a2a-handler — minimal A2A v1.0 JSON-RPC 2.0 handler.
+
+Per-connection invocation. Reads ONE JSON-RPC request from stdin,
+dispatches to `subdo <agent> think`, writes ONE JSON-RPC response to
+stdout, exits.
+
+Designed for systemd socket activation:
+
+  /run/agent/<bare>.sock   ── (kernel) ──> agent-a2a@<bare>.socket
+                                                  │ Accept=yes
+                                                  ▼
+                                    agent-a2a@<bare>.service
+                                            (this binary)
+                                            stdin = connected socket
+                                            stdout = same socket
+
+The kernel holds the listening socket; this process exists only for the
+duration of one request. NO DAEMON. The "agents are invoked, not
+running" principle (DECISIONS D5) survives intact.
+
+Wire format
+-----------
+JSON-RPC 2.0 body, one request, one response, then close. NO HTTP
+framing — that's the front layer's job (nginx proxy_pass, socat,
+caddy reverse_proxy, ...). For purely local A2A between agents on the
+same host, no front layer is needed: peer agents speak this directly
+over the Unix socket.
+
+Supported methods
+-----------------
+  message/send     dispatched to `subdo <agent> think`
+  message/stream   declined with "not supported" (no daemon → no SSE)
+  tasks/*          declined with "not supported in this handler"
+
+The cognition ABI's task lifecycle (state machine, polling) is not
+implemented here intentionally. If you need it, you've outgrown the
+"no daemon" stance and want a real agentd. We're not there yet
+(DECISIONS D9, D20).
+
+Exit code is always 0 — JSON-RPC errors are returned in the response
+body, not via exit code (per JSON-RPC 2.0 spec).
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+
+def make_error(req_id, code, message):
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": code, "message": message},
+    }
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj))
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+
+
+def run_message_send(agent, req_id, params, timeout):
+    msg = params.get("message", {}) or {}
+    parts = msg.get("parts", []) or []
+    # Concatenate every text part. Non-text parts (file, data) are
+    # ignored in this minimal handler — emitted as a courtesy in stderr.
+    texts = []
+    skipped = []
+    for p in parts:
+        if isinstance(p, dict):
+            if p.get("type") == "text" and "text" in p:
+                texts.append(p["text"])
+            else:
+                skipped.append(p.get("type") or "<unknown>")
+    if skipped:
+        sys.stderr.write(
+            "subdo-a2a-handler: skipped non-text part types: {}\n".format(",".join(skipped))
+        )
+    if not texts:
+        return make_error(req_id, -32602, "no text part in message")
+
+    text = "\n".join(texts)
+
+    # The actual cognition. subdo + ~/bin/think dispatches to whichever
+    # backend the agent uses (think-pu, think-pi, think-claude, ...).
+    try:
+        result = subprocess.run(
+            ["subdo", agent, "think"],
+            input=text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        return make_error(req_id, -32603, "subdo not on PATH")
+    except subprocess.TimeoutExpired:
+        return make_error(req_id, -32603, "agent timed out after {}s".format(timeout))
+
+    if result.returncode != 0:
+        # Map cognition-ABI exit codes to JSON-RPC error semantics where
+        # we can; otherwise use a generic internal error with the rc.
+        code_map = {
+            1: -32603,  # reasoning failure
+            2: -32603,  # tool unavailable
+            3: -32001,  # policy denied (custom code; not in JSON-RPC reserved range)
+            4: -32002,  # uncertain (custom)
+            5: -32003,  # incoherent (custom)
+        }
+        code = code_map.get(result.returncode, -32603)
+        # Trim stderr — it can be enormous.
+        snippet = (result.stderr or "").strip()[:300]
+        return make_error(
+            req_id,
+            code,
+            "agent rc={}: {}".format(result.returncode, snippet),
+        )
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": {
+            "message": {
+                "role": "agent",
+                "messageId": "rsp-{}".format(req_id),
+                "parts": [{"type": "text", "text": result.stdout}],
+            }
+        },
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="A2A v1.0 JSON-RPC handler (one request, one response, no daemon)"
+    )
+    ap.add_argument("agent", help="bare agent name (e.g. 'alice') or 'agent_alice'")
+    ap.add_argument("--timeout", type=int, default=300, help="agent invocation timeout in seconds")
+    ap.add_argument("--max-bytes", type=int, default=1_048_576, help="reject requests larger than this")
+    args = ap.parse_args()
+
+    agent = args.agent if args.agent.startswith("agent_") else "agent_" + args.agent
+
+    # Read one JSON document from stdin. We bound by --max-bytes to
+    # avoid a sender exhausting our memory.
+    raw = sys.stdin.read(args.max_bytes + 1)
+    if len(raw) > args.max_bytes:
+        emit(make_error(None, -32600, "request body exceeds max_bytes={}".format(args.max_bytes)))
+        return 0
+
+    raw = raw.strip()
+    if not raw:
+        emit(make_error(None, -32600, "empty request body"))
+        return 0
+
+    try:
+        req = json.loads(raw)
+    except Exception as e:
+        emit(make_error(None, -32700, "parse error: {}".format(e)))
+        return 0
+
+    if not isinstance(req, dict):
+        emit(make_error(None, -32600, "invalid request: not an object"))
+        return 0
+
+    req_id = req.get("id")
+    method = req.get("method")
+    params = req.get("params") or {}
+
+    if method == "message/send":
+        emit(run_message_send(agent, req_id, params, args.timeout))
+        return 0
+
+    if method == "message/stream":
+        emit(make_error(req_id, -32601, "message/stream not supported (no daemon = no SSE)"))
+        return 0
+
+    if method in ("tasks/get", "tasks/list", "tasks/cancel", "tasks/resubscribe"):
+        emit(make_error(
+            req_id,
+            -32601,
+            "{} not supported in this lightweight handler (no task state across connections)".format(method),
+        ))
+        return 0
+
+    emit(make_error(req_id, -32601, "method not found: {}".format(method)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -198,7 +198,8 @@ subdo/
 │   ├── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
 │   ├── subdo-resume     # sudoers kill switch    lift the pause
-│   └── subdo-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
+│   ├── subdo-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
+│   └── subdo-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

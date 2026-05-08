@@ -1,0 +1,58 @@
+# Path 2 inbound — per-connection A2A handler.
+#
+# Install as: /etc/systemd/system/agent-a2a@.service
+# (Paired with agent-a2a@.socket — see that file's header.)
+#
+# This unit is started ONCE per accepted connection by systemd's socket
+# activation. It receives the connected socket as stdin/stdout, reads
+# one JSON-RPC request, dispatches to subdo+think, writes one JSON-RPC
+# response, exits. NO DAEMON.
+
+[Unit]
+Description=A2A handler for agent_%i (per-connection)
+After=network.target
+# Don't try to restart this — it's meant to exit after each request.
+# The socket unit will spawn a fresh instance for the next connection.
+
+[Service]
+Type=simple
+
+# stdin and stdout are both wired to the connected socket. The handler
+# reads a JSON-RPC request from stdin, writes a JSON-RPC response to
+# stdout. No HTTP framing — that's a job for nginx / caddy / socat
+# in front of the socket if you want to expose it as HTTP.
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+
+# Run as the agent's UID. systemd hands us a connected socket; we
+# inherit its file descriptor. The handler uses subdo internally,
+# which means we need the *operator's* sudoers permission to become
+# the agent — set User= to that operator (see ExecStart note below).
+#
+# Default below: the operator IS the agent (the simplest case for
+# local A2A between agents in the same trust domain). Change User=
+# to a separate "a2a-bridge" identity if your security model wants
+# strict caller/callee separation.
+User=agent_%i
+Group=agents
+
+# Bound how long one cognition call may run. The handler's --timeout
+# defaults to 300s; this is a belt-and-braces ceiling.
+TimeoutStartSec=600
+
+# Resource caps — same posture as 15_systemd_unit.service. Without
+# these a runaway agent can take down the host.
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+# subdo-a2a-handler reads the agent's home and PATH; ProtectHome=read-only
+# is the right granularity (the agent's ~/.memory writes happen inside
+# the subdo subprocess, which has its own process tree).
+
+# The actual handler invocation. %i is the bare agent name.
+ExecStart=/usr/local/bin/subdo-a2a-handler %i
