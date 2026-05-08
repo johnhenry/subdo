@@ -820,6 +820,57 @@ A single `agent@.service` template lets you `systemctl start agent@alice`,
 `agent@bob`, `agent@judge`. You get logs in journald, restart-on-failure,
 `MemoryMax=`, `CPUQuota=`. This is the answer to "what runs the queue worker?"
 
+### 5.5 Worker lifecycle — when do you need a long-lived worker?
+
+The previous four subsections give four shapes of execution. The
+practical question is **when each is the right shape**. A decision tree:
+
+```
+Is there a queue/FIFO/event source feeding tasks to this agent?
+  ├─ NO  → cron (5.1) or `at` (5.2) for scheduled.
+  │       Manual `subdo agent_alice think` for ad-hoc.
+  │       No long-lived worker needed.
+  └─ YES → drain the source with a long-lived worker:
+            Redis queue worker (5.3)  → durable across restarts
+            FIFO reader (06_fifo)     → in-memory, low latency
+            mail drainer (16_mail)    → operator-friendly inbox
+          Run it under systemd (5.4) so:
+            - it restarts on crash
+            - it has resource caps (MemoryMax, CPUQuota)
+            - logs land in journald
+            - you can manage it with one command (subdo-svc, below)
+```
+
+**`bin/subdo-svc`** is the management layer — a thin wrapper around
+`systemctl` for the `agent@.service` template:
+
+```bash
+sudo subdo-svc enable agent_alice && sudo subdo-svc start agent_alice
+subdo-svc status agent_alice
+subdo-svc logs   agent_alice -n 100 -f
+sudo subdo-svc restart agent_alice
+sudo subdo-svc stop agent_alice
+subdo-svc list                   # all agent@*.service units, with state
+sudo subdo-svc pause agent_alice --reason "investigating an anomaly"
+sudo subdo-svc resume agent_alice
+```
+
+It's not a daemon — just a CLI that frontends `systemctl` and
+`journalctl` for the agent template. (Linux only; on macOS it prints a
+clear "use launchctl directly" message.) See
+[DECISIONS D9 + D20](DECISIONS.md) for why we don't build a real
+`agentd`.
+
+**Heuristic:**
+
+- 0–3 long-lived workers → `systemctl` directly is fine; `subdo-svc` is
+  a small ergonomic win.
+- 4+ workers, or you find yourself writing wrapper scripts to query
+  state across them → `subdo-svc list` and `subdo-svc status` start
+  paying for themselves; install it.
+- 50+ workers, or cross-host → you've outgrown this section; see § 12
+  (graduating to `agentd`).
+
 ---
 
 ## 6. Messaging between agents

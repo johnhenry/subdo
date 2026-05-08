@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# subdo-svc — manage long-lived agent workers via systemd's agent@.service template.
+#
+# This is a thin convenience layer over `systemctl` for the agent@<name>
+# template (examples/15_systemd_unit.service). It is NOT a daemon; it is
+# a CLI that frontends operations you would otherwise type out.
+#
+# We deliberately do not introduce a new control-plane process. systemd
+# already supervises agent workers; the cognition ABI handles routing.
+# What was missing was a single command for operators to remember.
+#
+# Linux only (systemd). On macOS, prints a clear "use launchctl directly"
+# message and refuses to guess at a translation.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — start / stop / inspect long-lived agent workers
+
+USAGE
+  $PROG <verb> [agent_user] [args...]
+
+VERBS
+  list                              every agent@*.service unit and its state
+  status   <agent>                  systemctl status agent@<bare>
+  start    <agent>                  start the worker now
+  stop     <agent>                  stop the worker (graceful)
+  restart  <agent>                  bounce the worker
+  enable   <agent>                  start on boot
+  disable  <agent>                  do not start on boot
+  is-active <agent>                 exit 0 iff the worker is running
+  logs     <agent> [-n N] [-f]      journalctl -u agent@<bare>
+  pause    <agent> [--reason TEXT]  defer to subdo-pause (sudoers kill switch)
+  resume   <agent>                  defer to subdo-resume
+
+OPTIONS
+  --dry-run     print the systemctl command instead of running it
+  --user        use 'systemctl --user' (per-user units, no root needed)
+  -h|--help
+
+EXAMPLES
+  sudo $PROG enable agent_alice && sudo $PROG start agent_alice
+  $PROG list
+  $PROG status agent_alice
+  $PROG logs agent_alice -n 100
+  $PROG logs agent_alice -f
+  sudo $PROG pause agent_alice --reason "anomaly under investigation"
+
+WHAT THIS WRAPS
+  systemctl <verb> agent@<bare>.service        # for the action verbs
+  journalctl -u agent@<bare>.service           # for logs
+  systemctl list-units 'agent@*.service'       # for list
+
+  Bare name = strip leading "agent_" if present (so 'agent_alice' and
+  'alice' both target agent@alice.service).
+
+DESIGN NOTE
+  This is one of the shim family — same shape as subdo-finger, subdo-w,
+  etc.: read-mostly CLI that wraps an existing system tool. It is NOT a
+  daemon and does not maintain any state of its own. See DECISIONS D9 / D20
+  for why we don't build agentd, and §5.5 of GUIDE.md for when to reach
+  for long-lived workers vs cron vs on-demand.
+EOF
+}
+
+# --- early help (works on any platform) ---------------------------------
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  "")        usage >&2; exit 2 ;;
+esac
+
+DRY=0
+USER_MODE=""
+ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY=1; shift ;;
+    --user)    USER_MODE="--user"; shift ;;
+    --) shift; ARGS+=("$@"); break ;;
+    *)  ARGS+=("$1"); shift ;;
+  esac
+done
+
+[[ ${#ARGS[@]} -ge 1 ]] || { usage >&2; exit 2; }
+
+VERB="${ARGS[0]}"
+AGENT="${ARGS[1]:-}"
+EXTRA=("${ARGS[@]:2}")
+
+bare() {
+  case "$1" in agent_*) echo "${1#agent_}" ;; *) echo "$1" ;; esac
+}
+
+# --- platform checks for non-help verbs ---------------------------------
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin)
+    if (( DRY == 0 )); then
+      cat <<'EOF' >&2
+subdo-svc: macOS detected — this script wraps systemd, which is Linux-only.
+
+For macOS, manage agent workers directly with launchctl:
+
+  sudo launchctl bootstrap system /Library/LaunchDaemons/agent.alice.plist
+  sudo launchctl bootout  system/agent.alice
+  sudo launchctl print    system/agent.alice
+  log show --predicate 'process == "agent_alice"' --last 1h
+
+Or use --dry-run to see what subdo-svc would have run on Linux.
+EOF
+      exit 2
+    fi
+    ;;
+  *)
+    if (( DRY == 0 )); then
+      echo "subdo-svc: unsupported platform '$(uname -s)' — Linux required" >&2
+      exit 2
+    fi
+    ;;
+esac
+
+# --- systemd availability check (skipped under --dry-run) ---------------
+if (( DRY == 0 )); then
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "subdo-svc: systemctl not found (install systemd, or use --dry-run)" >&2
+    exit 127
+  fi
+fi
+
+# --- run -----------------------------------------------------------------
+run() {
+  if (( DRY )); then
+    printf '%s' "would run:"
+    for a in "$@"; do printf ' %q' "$a"; done
+    printf '\n'
+  else
+    exec "$@"
+  fi
+}
+
+case "$VERB" in
+  list)
+    run systemctl ${USER_MODE:+$USER_MODE} list-units 'agent@*.service' --no-pager --all
+    ;;
+  status)
+    [[ -n "$AGENT" ]] || { echo "$PROG: status needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} status "agent@$(bare "$AGENT").service"
+    ;;
+  start|stop|restart|enable|disable|is-active)
+    [[ -n "$AGENT" ]] || { echo "$PROG: $VERB needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} "$VERB" "agent@$(bare "$AGENT").service"
+    ;;
+  logs)
+    [[ -n "$AGENT" ]] || { echo "$PROG: logs needs <agent>" >&2; exit 2; }
+    if (( DRY )); then
+      printf 'would run: journalctl -u %q' "agent@$(bare "$AGENT").service"
+      for a in "${EXTRA[@]:-}"; do [[ -n "$a" ]] && printf ' %q' "$a"; done
+      printf '\n'
+    else
+      exec journalctl -u "agent@$(bare "$AGENT").service" "${EXTRA[@]}"
+    fi
+    ;;
+  pause)
+    [[ -n "$AGENT" ]] || { echo "$PROG: pause needs <agent>" >&2; exit 2; }
+    if (( DRY )); then
+      printf 'would defer to: subdo-pause %s %s\n' "$AGENT" "${EXTRA[*]:-}"
+    else
+      exec "$(dirname "$0")/subdo-pause" "$AGENT" "${EXTRA[@]}"
+    fi
+    ;;
+  resume)
+    [[ -n "$AGENT" ]] || { echo "$PROG: resume needs <agent>" >&2; exit 2; }
+    if (( DRY )); then
+      printf 'would defer to: subdo-resume %s\n' "$AGENT"
+    else
+      exec "$(dirname "$0")/subdo-resume" "$AGENT"
+    fi
+    ;;
+  *)
+    echo "$PROG: unknown verb '$VERB' (try $PROG --help)" >&2
+    exit 2
+    ;;
+esac

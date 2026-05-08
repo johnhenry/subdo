@@ -160,6 +160,20 @@ fi
 
 rm -rf "$BTMP"
 
+# -- subdo-svc ------------------------------------------------------------
+echo
+echo "[subdo-svc]"
+run_check "svc --help works"            "subdo-svc"      "$BIN/subdo-svc" --help
+run_status "svc no-args exits 2"        2                "$BIN/subdo-svc"
+run_check "svc --dry-run start composes systemctl" "systemctl start" \
+  "$BIN/subdo-svc" --dry-run start agent_alice
+run_check "svc strips agent_ prefix"    "agent@alice"    "$BIN/subdo-svc" --dry-run start alice
+run_check "svc --dry-run logs uses journalctl" "journalctl"    "$BIN/subdo-svc" --dry-run logs alice -n 50
+run_check "svc --dry-run list uses systemctl"  "systemctl"     "$BIN/subdo-svc" --dry-run list
+run_status "svc unknown verb without --dry-run on macOS rejects" 2 "$BIN/subdo-svc" bogus alice
+run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/subdo-svc" --dry-run pause agent_alice
+run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/subdo-svc" --dry-run resume agent_alice
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"
