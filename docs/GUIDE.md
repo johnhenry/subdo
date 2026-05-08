@@ -38,6 +38,7 @@ You don't get to skip steps 1–6 by jumping to a framework — you just hide th
 - [9. Observability](#9-observability)
 - [10. Security & policy](#10-security--policy)
 - [11. The hybrid pattern: mixing cognition tiers in one DAG](#11-the-hybrid-pattern-mixing-cognition-tiers-in-one-dag)
+- [11.5 The A2A border layer](#115-the-a2a-border-layer)
 - [12. When to graduate to `agentd`](#12-when-to-graduate-to-agentd)
 - [13. Anti-patterns](#13-anti-patterns)
 - [Appendix A — `pu.sh` reference card](#appendix-a--push-reference-card)
@@ -1353,6 +1354,163 @@ isolation pays off the first time a Tier 3 agent does something the Tier
 See [`08_chunked_map.sh`](../examples/08_chunked_map.sh) (cheap parallel
 map, capable reduce) and [`Makefile`](../examples/Makefile) (filters
 build artifacts, interactive does synthesis) for the canonical shapes.
+
+---
+
+## 11.5 The A2A border layer
+
+[A2A](https://a2a-protocol.org/) is a JSON-RPC-over-HTTP protocol for
+agent-to-agent communication, backed by Google + 50 partners under the
+Linux Foundation. We **do not adopt A2A as the internal protocol** —
+the cognition ABI + the shim family already solve the same problem with
+strictly better properties for our use case (transparency, no N²
+connections, no daemon, composable in shell, Unix-native).
+
+We **do adopt A2A as a thin border layer** — three pieces, each
+optional, each useful independently. None of them require a daemon.
+
+### Why the border layer is opt-in
+
+The ABI / shim family is for *internal* cognition: callers know our
+agents, our agents trust each other, and `subdo` is the entry point.
+
+A2A is the right shape when we cross a trust boundary:
+- We want our agents to call out to a Salesforce / Atlassian agent
+- A peer team's agents (running their own framework) want to call into ours
+- We want to publish a machine-readable agent descriptor for outside discovery
+
+If none of those apply, you don't need any of this.
+
+### 11.5.1 Outbound — agent cards (cheap, always-on)
+
+`bin/subdo-card` emits an A2A v1.0 agent-card JSON for any agent on
+the host. The card formalises what `subdo-finger` shows informally —
+identity, version, provider, capabilities, the skills inferred from
+`~/bin/`, security schemes.
+
+```bash
+# To stdout
+subdo-card alice --pretty
+
+# Generate cards for every agent into the RFC-8615 well-known layout:
+subdo-card --publish /var/www/a2a/
+# → /var/www/a2a/alice/.well-known/agent-card.json
+# → /var/www/a2a/bob/.well-known/agent-card.json
+# → /var/www/a2a/judge/.well-known/agent-card.json
+```
+
+Then a static-file webserver (any of nginx / caddy / lighttpd / a 5-line
+Python `http.server`) serves them. External A2A clients discover our
+agents by GET-ing `https://your-host/agents/alice/.well-known/agent-card.json`.
+
+We are not running an A2A *server* — we're publishing static documents.
+**No daemon. No running process. The card is generated at request time
+or pre-rendered to a file.**
+
+The cards are honest: until path 2 is enabled, `capabilities.streaming`
+and `pushNotifications` are `false` and `url` is whatever you pass via
+`--endpoint` (or null if absent). When path 2 lands, flip them.
+
+### 11.5.2 Outbound — call external A2A agents (`think-a2a`)
+
+`examples/think/think-a2a` is a cognition-ABI implementation that
+dispatches to a remote A2A agent over HTTP/JSON-RPC. Install it as
+`~agent_alice/bin/think` and alice's "thoughts" run on someone else's
+box:
+
+```bash
+# Configure once, in alice's .profile or ~/.a2a.target
+export THINK_A2A_TARGET="https://salesforce.example.com/agents/data-analyst/"
+
+# Now alice transparently uses the remote agent:
+subdo agent_alice think "extract anomalies from $(cat logs.txt)"
+```
+
+The wrapper handles A2A discovery (fetches `/.well-known/agent-card.json`
+to learn the endpoint), bearer-token auth from `~/.a2a.token`, and
+maps cognition-ABI exit codes correctly. It composes with
+`think-strict`, `think-budgeted`, `think-redacted`. **No daemon.**
+
+### 11.5.3 Inbound — accept A2A calls into our agents (Unix socket, `subdo-a2a-handler`)
+
+Path 2: let the outside world call *into* our agents. We deliberately
+chose **a Unix-domain socket + systemd socket activation** rather than
+a long-running HTTP server:
+
+| | HTTP A2A server | Our Unix-socket A2A (chosen) |
+|---|---|---|
+| Daemon required | yes (for SSE / sessions) | **no** — socket-activated, per-connection |
+| Auth | OAuth / API key / mTLS | **filesystem perms** (`chmod 0660`) |
+| Port / firewall / TLS | yes | none |
+| Aligned with D5 | ❌ "agents are running" | ✅ "agents are invoked" |
+| Cross-host | works | doesn't (by design — see below) |
+
+The pieces:
+
+- `bin/subdo-a2a-handler` — Python script, ~140 lines. Reads one
+  JSON-RPC request from stdin, runs `subdo <agent> think`, writes one
+  JSON-RPC response to stdout, exits.
+- `examples/a2a/agent-a2a@.socket` — systemd template. Holds
+  `/run/agent/<bare>.sock` from boot. `Accept=yes` means systemd
+  spawns a fresh handler instance per connection.
+- `examples/a2a/agent-a2a@.service` — the unit that runs per
+  connection, with `MemoryMax`, `CPUQuota`, `PrivateTmp`,
+  `ProtectSystem` caps.
+
+```bash
+# Install
+sudo install -m 0644 examples/a2a/agent-a2a@.{socket,service} /etc/systemd/system/
+sudo systemctl daemon-reload
+
+# Enable per agent
+sudo systemctl enable --now agent-a2a@alice.socket
+sudo systemctl enable --now agent-a2a@bob.socket
+
+# Local peer agents speak directly to the socket:
+echo '{"jsonrpc":"2.0","id":1,"method":"message/send",
+       "params":{"message":{"role":"user","messageId":"m",
+                            "parts":[{"type":"text","text":"hello"}]}}}' \
+  | sudo -u agent_bob socat - UNIX-CONNECT:/run/agent/alice.sock
+```
+
+For external (cross-host) HTTP A2A clients, put nginx or caddy in front
+with `proxy_pass http://unix:/run/agent/<agent>.sock;`. Full example
+in [`examples/a2a/README.md`](../examples/a2a/README.md).
+
+### What's NOT supported (and why we chose not to)
+
+The handler implements only `message/send` (synchronous). It politely
+declines:
+
+- `message/stream` — SSE needs a daemon to hold the connection open
+  across many writes; we don't have one.
+- `tasks/get` / `tasks/list` / `tasks/cancel` / `tasks/resubscribe` —
+  task lifecycle needs persistent state across connections; that
+  needs a daemon too.
+- Push notifications — same reason.
+
+If you find yourself needing those, you've outgrown this section and
+want a real A2A server (and probably a real `agentd`). See § 12 for
+the indicators.
+
+### When NOT to reach for the A2A border
+
+- **Internal cognition.** Use the cognition ABI directly
+  (`subdo agent_alice think`). A2A would be a downgrade in
+  transparency and would replace pipes with HTTP for no benefit.
+- **Single-host federation.** Use SSH (`examples/26_federated.sh`).
+  Simpler, already works, no protocol to design around.
+- **You don't have a real outside agent to talk to.** Build only
+  what you need; A2A interop is dead code if nothing's at the other
+  end.
+
+### When the A2A border IS the right move
+
+- You want to publish a machine-readable agent descriptor for the
+  outside world. → `subdo-card --publish` (cheap, do it now).
+- You need to call an external A2A agent. → `think-a2a` per agent.
+- An external system needs to call your agent. → `subdo-a2a-handler`
+  + the systemd socket template.
 
 ---
 
