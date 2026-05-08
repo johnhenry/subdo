@@ -518,6 +518,7 @@ either refuse or visibly mark low-confidence answers:
 | `think-lenient` | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
 | `think-budgeted` | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
 | `think-redacted` | regex-strip API keys / tokens / JWTs / (opt) PII from the answer |
+| `think-a2a` | dispatch via JSON-RPC to a remote [A2A](https://a2a-protocol.org/) agent (the cognition happens on someone else's box) |
 
 Install one per agent. Alice does triage → `think-pu`. Judge does
 synthesis → `think-pi`. Carla does refactoring → `think-claude`.

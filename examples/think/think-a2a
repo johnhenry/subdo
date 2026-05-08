@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# think-a2a — cognition-ABI implementation that calls a REMOTE A2A agent.
+#
+# This is path 1 outbound: our agents become A2A *clients*. Operators can
+# install think-a2a as ~agent_alice/bin/think to make alice's cognition
+# happen on a remote A2A server (Salesforce / Atlassian / a peer team's
+# agent), without us running an A2A server ourselves.
+#
+# CONFIGURATION  (in priority order)
+#   THINK_A2A_ENDPOINT=<url>             explicit JSON-RPC endpoint
+#   THINK_A2A_TARGET=<https://host/>     fetch /.well-known/agent-card.json
+#                                        from this host and use its `url` field
+#   ~/.a2a.target  (one URL, plain text) same effect as THINK_A2A_TARGET
+#
+# AUTHENTICATION
+#   ~/.a2a.token         bearer token (sent as `Authorization: Bearer <token>`)
+#   THINK_A2A_API_KEY    if set, sent as `X-API-Key: <key>`
+#                        (use whichever matches the target's securitySchemes)
+#
+# REQUEST  (A2A v1.0 message/send JSON-RPC 2.0)
+#   {"jsonrpc":"2.0","id":<n>,"method":"message/send",
+#    "params":{"message":{"role":"user","messageId":"<uuid>",
+#                         "parts":[{"type":"text","text":"..."}]}}}
+#
+# RESPONSE EXTRACTION
+#   We look for a text reply in (in order):
+#     result.message.parts[].text          (synchronous reply)
+#     result.parts[].text                  (older shape)
+#     result.task.status.message.parts[].text  (task-shaped reply)
+#   First text part wins.
+#
+# EXIT CODES (cognition ABI)
+#   0    success
+#   1    HTTP 5xx or JSON-RPC error
+#   2    curl missing
+#   3    HTTP 401 / 403 (policy denied)
+#   4    response had a low-confidence marker (advisory)
+#   126  bad config / no endpoint resolvable
+#   127  curl not on PATH
+
+set -uo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,30p' "$0" | sed 's/^# *//'
+    exit 0 ;;
+esac
+
+# --- preflight -----------------------------------------------------------
+command -v curl >/dev/null 2>&1 || {
+  echo "$PROG: curl not on PATH" >&2; exit 127; }
+
+# --- resolve endpoint ----------------------------------------------------
+endpoint="${THINK_A2A_ENDPOINT:-}"
+if [[ -z "$endpoint" ]]; then
+  target="${THINK_A2A_TARGET:-}"
+  [[ -z "$target" && -r "$HOME/.a2a.target" ]] && target="$(head -n1 "$HOME/.a2a.target" | tr -d '[:space:]')"
+  if [[ -n "$target" ]]; then
+    # Trim any trailing slash, then fetch /.well-known/agent-card.json
+    base="${target%/}"
+    card="$(curl -fsS --max-time 10 "$base/.well-known/agent-card.json" 2>/dev/null || true)"
+    if [[ -n "$card" ]]; then
+      endpoint="$(printf '%s' "$card" | python3 -c '
+import sys, json
+try:
+    c = json.load(sys.stdin)
+    print(c.get("url") or c.get("endpoint") or "", end="")
+except Exception:
+    pass
+' 2>/dev/null || true)"
+    fi
+  fi
+fi
+
+if [[ -z "$endpoint" ]]; then
+  echo "$PROG: no endpoint resolved (set THINK_A2A_ENDPOINT or THINK_A2A_TARGET, or ~/.a2a.target)" >&2
+  exit 126
+fi
+
+# --- gather input --------------------------------------------------------
+task="$*"
+stdin=""
+if [[ ! -t 0 ]]; then
+  stdin="$(cat)"
+fi
+# Combine: if both, treat argv as instruction over stdin payload.
+if [[ -n "$task" && -n "$stdin" ]]; then
+  message_text="${task}"$'\n\n---\n'"${stdin}"
+elif [[ -n "$stdin" ]]; then
+  message_text="$stdin"
+else
+  message_text="$task"
+fi
+
+if [[ -z "$message_text" ]]; then
+  echo "$PROG: nothing to send (no task argv, no stdin)" >&2
+  exit 126
+fi
+
+# --- build JSON-RPC body via python (correct escaping for free) ----------
+request_id="${RANDOM:-$$}"
+message_id="$(date +%s%N 2>/dev/null || date +%s)-${RANDOM:-$$}"
+
+body="$(python3 -c '
+import json, sys, os
+text = os.environ.get("MSG", "")
+mid  = sys.argv[1]
+rid  = sys.argv[2]
+print(json.dumps({
+  "jsonrpc": "2.0",
+  "id": int(rid),
+  "method": "message/send",
+  "params": {
+    "message": {
+      "role": "user",
+      "messageId": mid,
+      "parts": [{"type": "text", "text": text}]
+    }
+  }
+}))
+' "$message_id" "$request_id" <<<"" )" || {
+  echo "$PROG: python3 not available for JSON encoding" >&2; exit 127; }
+
+# Re-run python with MSG env so we don't have to escape the prompt for the shell.
+body="$(MSG="$message_text" python3 -c '
+import json, sys, os
+text = os.environ.get("MSG", "")
+print(json.dumps({
+  "jsonrpc": "2.0",
+  "id": int(sys.argv[2]),
+  "method": "message/send",
+  "params": {
+    "message": {
+      "role": "user",
+      "messageId": sys.argv[1],
+      "parts": [{"type": "text", "text": text}]
+    }
+  }
+}))
+' "$message_id" "$request_id")"
+
+# --- auth headers --------------------------------------------------------
+auth_args=()
+if [[ -r "$HOME/.a2a.token" ]]; then
+  tok="$(head -n1 "$HOME/.a2a.token" | tr -d '[:space:]')"
+  [[ -n "$tok" ]] && auth_args+=(-H "Authorization: Bearer $tok")
+fi
+if [[ -n "${THINK_A2A_API_KEY:-}" ]]; then
+  auth_args+=(-H "X-API-Key: ${THINK_A2A_API_KEY}")
+fi
+
+# --- send ----------------------------------------------------------------
+http_status_file="$(mktemp)"
+trap 'rm -f "$http_status_file"' EXIT
+
+# Bash 3 chokes on "${auth_args[@]}" when the array is empty under `set -u`;
+# guard with the @+ idiom (well-defined since bash 3.2).
+response="$(curl -sS \
+  --max-time "${THINK_A2A_TIMEOUT:-300}" \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  ${auth_args[@]+"${auth_args[@]}"} \
+  --data-binary "$body" \
+  -w '%{http_code}' \
+  -o "$http_status_file" \
+  "$endpoint" 2>&1)"
+curl_rc=$?
+if [[ $curl_rc -ne 0 ]]; then
+  echo "$PROG: curl failed (rc=$curl_rc): $response" >&2
+  exit 1
+fi
+
+# `response` now holds the HTTP status; the body is in $http_status_file.
+http_status="$response"
+response_body="$(cat "$http_status_file")"
+
+case "$http_status" in
+  401|403)
+    echo "$PROG: $http_status policy denied" >&2
+    [[ -n "$response_body" ]] && printf '%s\n' "$response_body" >&2
+    exit 3 ;;
+  2*)  ;;  # ok, fall through
+  *)
+    echo "$PROG: HTTP $http_status from $endpoint" >&2
+    [[ -n "$response_body" ]] && printf '%s\n' "$response_body" >&2
+    exit 1 ;;
+esac
+
+# --- extract reply text from the JSON-RPC response -----------------------
+reply="$(printf '%s' "$response_body" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except Exception as e:
+    sys.stderr.write("think-a2a: response was not JSON: {}\n".format(e))
+    sys.exit(1)
+
+if "error" in r:
+    err = r["error"]
+    sys.stderr.write("think-a2a: JSON-RPC error {}: {}\n".format(err.get("code"), err.get("message")))
+    sys.exit(1)
+
+result = r.get("result", {})
+
+# Walk the candidate locations for a text part.
+def parts_of(node):
+    if isinstance(node, dict):
+        if "parts" in node and isinstance(node["parts"], list):
+            return node["parts"]
+        if "message" in node:
+            return parts_of(node["message"])
+        if "status" in node:
+            return parts_of(node["status"])
+    return []
+
+candidates = []
+for path in ([result], [result.get("message", {})], [result.get("task", {})]):
+    for n in path:
+        candidates.extend(parts_of(n))
+
+for p in candidates:
+    if isinstance(p, dict) and p.get("type") == "text" and "text" in p:
+        print(p["text"], end="")
+        sys.exit(0)
+
+sys.stderr.write("think-a2a: no text part in response; raw payload follows on stderr\n")
+sys.stderr.write(json.dumps(r, indent=2))
+sys.exit(1)
+')"
+rc=$?
+if [[ $rc -ne 0 ]]; then exit 1; fi
+
+# Look for a confidence/uncertainty marker in the reply itself (best-effort).
+if printf '%s' "$reply" | grep -qiE '\b(uncertain|low confidence|i.?m not sure)\b'; then
+  printf '%s\n' "$reply"
+  exit 4
+fi
+
+printf '%s\n' "$reply"
+exit 0

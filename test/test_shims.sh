@@ -299,6 +299,76 @@ else
 fi
 rm -rf "$PTMP"
 
+# -- think-a2a (outbound) -------------------------------------------------
+echo
+echo "[think-a2a (outbound A2A client)]"
+run_check "think-a2a --help works"  "A2A"  bash examples/think/think-a2a --help
+
+# No endpoint configured → exit 126 (bad config).
+( unset THINK_A2A_ENDPOINT THINK_A2A_TARGET HOME
+  HOME=/nonexistent bash examples/think/think-a2a "test" </dev/null >/dev/null 2>&1
+); rc=$?
+[[ $rc == 126 ]] && ok "exits 126 when no endpoint configured" || bad "no endpoint" "rc=$rc"
+
+# Bogus endpoint → curl fails → exit 1.
+THINK_A2A_ENDPOINT="http://127.0.0.1:1/" \
+  bash examples/think/think-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
+[[ $rc == 1 ]] && ok "exits 1 on connection failure" || bad "conn failure" "rc=$rc"
+
+# Round-trip against a mock A2A server.
+if command -v python3 >/dev/null 2>&1; then
+  MOCK="$(mktemp)"
+  cat > "$MOCK" <<'MOCKPY'
+import http.server, json, socketserver, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(n).decode())
+        text = body["params"]["message"]["parts"][0]["text"]
+        rsp = {"jsonrpc":"2.0","id":body.get("id"),"result":{"message":{"role":"agent","messageId":"r","parts":[{"type":"text","text":"echo:"+text}]}}}
+        out = json.dumps(rsp).encode()
+        self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(out))); self.end_headers(); self.wfile.write(out)
+    def log_message(self,*a,**kw): pass
+# Bind to ephemeral port; print it on stdout for the test to capture.
+srv = socketserver.TCPServer(("127.0.0.1", 0), H)
+print(srv.server_address[1], flush=True)
+srv.serve_forever()
+MOCKPY
+  python3 "$MOCK" > "$MOCK.out" 2>&1 &
+  MPID=$!
+  PORT=""
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    PORT="$(awk 'NR==1{print; exit}' "$MOCK.out" 2>/dev/null)"
+    [[ -n "$PORT" && "$PORT" =~ ^[0-9]+$ ]] && break
+    sleep 0.3
+  done
+
+  if [[ -z "$PORT" || ! "$PORT" =~ ^[0-9]+$ ]]; then
+    bad "mock A2A server failed to start" "see $MOCK.out: $(cat "$MOCK.out" 2>/dev/null)"
+  else
+    out="$(THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
+          bash examples/think/think-a2a "ping" </dev/null 2>/dev/null)"
+    if [[ "$out" == "echo:ping" ]]; then
+      ok "round-trips a message through a real A2A server (argv)"
+    else
+      bad "round-trip argv" "got: '$out'"
+    fi
+
+    out="$(echo "data" | THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
+          bash examples/think/think-a2a "task" 2>/dev/null)"
+    if [[ "$out" == *"task"* && "$out" == *"data"* ]]; then
+      ok "round-trips with both stdin and argv"
+    else
+      bad "round-trip stdin+argv" "got: '$out'"
+    fi
+  fi
+
+  kill $MPID 2>/dev/null; wait $MPID 2>/dev/null
+  rm -f "$MOCK" "$MOCK.out"
+else
+  echo "  ~ skipped round-trip tests (python3 not available)"
+fi
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

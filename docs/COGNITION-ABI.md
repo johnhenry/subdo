@@ -172,6 +172,7 @@ code 4 (`uncertain`) is handled:
 | [`think-lenient`](../examples/think/think-lenient) | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
 | [`think-budgeted`](../examples/think/think-budgeted) | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
 | [`think-redacted`](../examples/think/think-redacted) | regex-strip API keys / tokens / JWTs / (opt) PII from the answer before emitting |
+| [`think-a2a`](../examples/think/think-a2a) | dispatch the call to a remote [A2A v1.0](https://a2a-protocol.org/) agent over JSON-RPC; reads the target's `/.well-known/agent-card.json` for endpoint discovery |
 
 ```bash
 # An orchestrator that should never act on a low-confidence answer:
