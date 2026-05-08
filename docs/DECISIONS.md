@@ -467,6 +467,63 @@ lifted, D20 is the spec.
 
 ---
 
+## D21 — Keep the name "agent", honestly
+
+**Decision:** the noun for "named identity that performs cognition on
+demand" remains **"agent"** throughout this project's docs and tooling.
+
+The source conversation flagged this as worth questioning ("maybe
+'agent' is the wrong abstraction — too anthropomorphic"). We
+considered alternatives:
+
+| Term | Pro | Con |
+|---|---|---|
+| **agent** *(chosen)* | matches industry vocabulary; carries "named identity that performs cognition" intuition | anthropomorphic; risks overpromising what the thing actually does |
+| service account | accurate to the Unix model | undersells the cognitive role |
+| cognitive process | Lisp/Plan9 flavour | emphasises ephemerality (wrong — we want continuity via UID + memory) |
+| persona | captures prompt + role intuition | misses tools and capabilities |
+| actor | clean systems-y | conflates with Erlang's actor model (which we explicitly aren't) |
+| delegate | clean | implies hierarchy that doesn't exist |
+| operator | overloaded in Unix already | confusing |
+| worker | matches queue-worker patterns | too industrial; misses cognition |
+
+**Why "agent" wins on the merits, not just by default:**
+
+- It's the term operators reach for when they read the code. `subdo-finger
+  agent_alice` reads as "look up alice the agent" — natural English,
+  natural shell.
+- The anthropomorphism is *useful*: it makes per-agent reasoning
+  intuitive ("alice is the log analyst; she escalates to judge"). The
+  alternatives are cleaner but harder to think with.
+- The risk of overpromising is mitigated by the rest of the docs being
+  honest about what's actually underneath: a Unix UID, a `~/.profile`,
+  a `~/bin/think`, and sudoers. Anyone who reads
+  [GUIDE.md § 0–2](GUIDE.md#0-mental-model) sees the mechanism in 20
+  minutes.
+- The naming question matters because "naming shapes architecture" — true.
+  But the architecture here is shaped by D1 (UID), D4 (files-vs-env),
+  D7 (single entry point), and D18 (cognition ABI). The noun in the
+  docs is a UX choice, not a design constraint.
+
+**Rejected (with reasoning):**
+
+- *"Cognitive process" / "reasoning context".* These foreground the
+  computation and hide the identity. Our model is identity-first
+  (a Unix user owns memory, files, tools, sudoers — that's what makes
+  the system tractable). "Process" buries that.
+- *"Persona".* Right for the prompt-engineering layer; wrong for the
+  operating-system layer. A persona doesn't `chmod` files.
+- *Coining a new term.* Considered, dismissed. New vocabulary costs
+  more than it saves; readers would have to learn a word that doesn't
+  appear in any other agent system.
+
+**When to revisit:** if the project ever grows a class of entities that
+*aren't* named identities (e.g. ephemeral one-shot computations with no
+persistent home dir), we'd want a separate noun for those. Today every
+"agent" satisfies the noun honestly — has a UID, a home dir, lifecycle.
+
+---
+
 ## Decisions deferred
 
 These were considered and explicitly **postponed** rather than rejected:
