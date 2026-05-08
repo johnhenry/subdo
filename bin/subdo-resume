@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# subdo-resume — re-enable a previously paused agent (lift the kill switch).
+#
+# Inverse of subdo-pause: rename
+#   /etc/sudoers.d/agent-<bare>.disabled → /etc/sudoers.d/agent-<bare>
+# and remove the .paused.txt note. Verifies sudoers is well-formed
+# afterwards.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — lift a subdo-pause; restore an agent's sudoers grant
+
+USAGE
+  sudo $PROG <agent_user>
+  $PROG -h|--help
+
+EXAMPLES
+  sudo $PROG agent_alice
+  sudo subdo-pause --list   # see who's paused (run subdo-pause for that)
+EOF
+}
+
+case "${1:-}" in -h|--help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
+USER="$1"
+
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) echo "$PROG: macOS not supported (see subdo-pause --help)" >&2; exit 2 ;;
+  *)      echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+esac
+
+[[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+
+BARE="${USER#agent_}"
+DROP="/etc/sudoers.d/agent-${BARE}"
+DISABLED="${DROP}.disabled"
+NOTE="${DROP}.paused.txt"
+
+if [[ ! -f "$DISABLED" ]]; then
+  if [[ -f "$DROP" ]]; then
+    echo "$PROG: agent_${BARE} is not paused (drop-in is active)"
+    exit 0
+  fi
+  echo "$PROG: no sudoers drop-in for agent_${BARE} (paused or not)" >&2
+  exit 1
+fi
+
+mv "$DISABLED" "$DROP"
+
+if ! visudo -c >/dev/null 2>&1; then
+  # Roll back if visudo rejects the restored state.
+  mv "$DROP" "$DISABLED"
+  echo "$PROG: visudo -c rejected the restored state; rolled back" >&2
+  exit 1
+fi
+
+# Stash the note for audit (don't silently drop it; rename to .lifted).
+if [[ -f "$NOTE" ]]; then
+  mv "$NOTE" "${NOTE%.txt}.lifted-$(date +%s 2>/dev/null || echo 0).txt"
+fi
+
+command -v logger >/dev/null && \
+  logger -t subdo-resume -p user.notice "agent_${BARE} resumed by ${SUDO_USER:-$USER}"
+
+echo "✓ resumed: agent_${BARE}"
+echo "  drop-in: $DROP (active)"

@@ -174,6 +174,29 @@ run_status "svc unknown verb without --dry-run on macOS rejects" 2 "$BIN/subdo-s
 run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/subdo-svc" --dry-run pause agent_alice
 run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/subdo-svc" --dry-run resume agent_alice
 
+# -- subdo-pause / subdo-resume -------------------------------------------
+echo
+echo "[subdo-pause / subdo-resume]"
+run_check "pause --help works"          "kill switch"  "$BIN/subdo-pause" --help
+run_check "resume --help works"         "subdo-pause"  "$BIN/subdo-resume" --help
+run_status "pause no-args exits 2"      2              "$BIN/subdo-pause"
+run_status "resume no-args exits 2"     2              "$BIN/subdo-resume"
+run_check "pause --list works (read-only, any platform)" "" \
+  bash -c "$BIN/subdo-pause --list >/dev/null 2>&1"
+
+# Platform-specific exit codes:
+case "$(uname -s)" in
+  Darwin)
+    run_status "pause refuses on macOS (exit 2)"   2  "$BIN/subdo-pause"  agent_alice
+    run_status "resume refuses on macOS (exit 2)"  2  "$BIN/subdo-resume" agent_alice
+    ;;
+  Linux)
+    # Without root: should refuse (exit 1).
+    run_status "pause as non-root exits 1"         1  "$BIN/subdo-pause"  agent_alice
+    run_status "resume as non-root exits 1"        1  "$BIN/subdo-resume" agent_alice
+    ;;
+esac
+
 echo
 echo "passed: $pass  failed: $fail"
 exit "$fail"

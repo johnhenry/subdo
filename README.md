@@ -195,7 +195,9 @@ subdo/
 │   ├── subdo-last       # last(1)                invocation history (needs audit log)
 │   ├── subdo-snapshot   # tar(1)-shaped          capture agent identity to .tar.gz
 │   ├── subdo-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
-│   └── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
+│   ├── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
+│   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
+│   └── subdo-resume     # sudoers kill switch    lift the pause
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# subdo-pause — temporarily revoke an agent's sudoers grant (kill switch).
+#
+# Renames /etc/sudoers.d/agent-<bare> → /etc/sudoers.d/agent-<bare>.disabled
+# (sudoers ignores files containing a `.`, so the rename is the deactivation).
+# Records the reason and timestamp in /etc/sudoers.d/agent-<bare>.paused.txt
+# for audit / for whoever later asks "why is alice paused?".
+#
+# Effect: no operator can `subdo agent_alice` until you `subdo-resume alice`.
+# Existing in-flight invocations are NOT killed (use systemctl stop for that).
+# Cron entries calling `subdo agent_alice` will fail loudly.
+#
+# This is a soft pause — it doesn't stop a long-lived worker that's
+# already running. To stop in-flight work too:
+#     sudo subdo-svc stop agent_alice
+#     sudo subdo-pause agent_alice --reason "..."
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — temporarily revoke an agent's sudoers grant (kill switch)
+
+USAGE
+  sudo $PROG <agent_user> [--reason "text"]
+  sudo $PROG <agent_user> --list      # show paused agents on this host
+  $PROG -h|--help
+
+EXAMPLES
+  sudo $PROG agent_alice --reason "investigating an anomaly in 3am logs"
+  sudo $PROG --list
+
+  # The companion command that lifts the pause:
+  sudo subdo-resume agent_alice
+
+NOTES
+  - Linux only (relies on /etc/sudoers.d).
+  - Does NOT kill in-flight processes — use 'subdo-svc stop' for that.
+  - Idempotent: pausing a paused agent is a no-op (with a warning).
+  - The .disabled drop-in is left on disk so the pause survives reboots.
+EOF
+}
+
+case "${1:-}" in -h|--help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
+
+# --- list mode ----------------------------------------------------------
+if [[ "$1" == "--list" ]]; then
+  shopt -s nullglob
+  found=0
+  for f in /etc/sudoers.d/agent-*.disabled; do
+    base="$(basename "$f" .disabled)"
+    bare="${base#agent-}"
+    note_file="/etc/sudoers.d/${base}.paused.txt"
+    note=""
+    [[ -r "$note_file" ]] && note=" — $(head -n1 "$note_file")"
+    printf 'paused: agent_%s%s\n' "$bare" "$note"
+    found=$((found+1))
+  done
+  if (( found == 0 )); then
+    echo "no agents paused"
+  fi
+  exit 0
+fi
+
+# --- arg parse ----------------------------------------------------------
+USER="$1"; shift
+REASON=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --reason)
+      [[ $# -ge 2 ]] || { echo "$PROG: --reason requires text" >&2; exit 2; }
+      REASON="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+  esac
+done
+
+# --- platform / preflight -----------------------------------------------
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin)
+    cat <<EOF >&2
+$PROG: macOS detected — pause/resume relies on /etc/sudoers.d which is
+SIP-protected on recent macOS. This pattern is Linux-only.
+
+For ad-hoc disable on macOS, edit /etc/sudoers.d/agent-* manually with
+visudo or just chmod 000 the relevant drop-in.
+EOF
+    exit 2 ;;
+  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+esac
+
+[[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+
+BARE="${USER#agent_}"
+DROP="/etc/sudoers.d/agent-${BARE}"
+DISABLED="${DROP}.disabled"
+NOTE="${DROP}.paused.txt"
+
+# --- already paused? ----------------------------------------------------
+if [[ -f "$DISABLED" ]]; then
+  echo "$PROG: agent_${BARE} is already paused"
+  [[ -r "$NOTE" ]] && { echo "  reason: $(cat "$NOTE")"; }
+  exit 0
+fi
+
+# --- nothing to pause? --------------------------------------------------
+if [[ ! -f "$DROP" ]]; then
+  echo "$PROG: no sudoers drop-in for agent_${BARE} at $DROP" >&2
+  echo "  (was the agent created with scripts/new-agent.sh?)" >&2
+  exit 1
+fi
+
+# --- pause: rename + write note -----------------------------------------
+mv "$DROP" "$DISABLED"
+cat > "$NOTE" <<EOF
+$(date -Iseconds 2>/dev/null || date)
+paused-by: ${SUDO_USER:-$USER}
+host: $(hostname 2>/dev/null || echo unknown)
+reason: ${REASON:-(none given)}
+EOF
+chmod 0440 "$NOTE"
+chown root:root "$NOTE"
+
+# Verify sudoers is still well-formed after the rename.
+if ! visudo -c >/dev/null 2>&1; then
+  # Roll back if visudo rejects the new state.
+  mv "$DISABLED" "$DROP"
+  rm -f "$NOTE"
+  echo "$PROG: visudo -c rejected the post-pause state; rolled back" >&2
+  exit 1
+fi
+
+# Audit-tag in syslog if logger is around.
+command -v logger >/dev/null && \
+  logger -t subdo-pause -p user.warn "agent_${BARE} paused by ${SUDO_USER:-$USER}: ${REASON:-(no reason)}"
+
+echo "✓ paused: agent_${BARE}"
+echo "  drop-in: $DISABLED"
+echo "  note   : $NOTE"
+echo "  resume : sudo subdo-resume agent_${BARE}"
