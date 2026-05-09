@@ -30,6 +30,7 @@ $PROG — create or refresh an agent user (Linux only)
 
 USAGE
   sudo $PROG <user> [--template DIR] [--operator USER] [--shell SHELL]
+       [--backend pu.sh|ollama|pi] [--model MODEL]
        [--no-sudoers] [--no-verify]
 
 OPTIONS
@@ -37,13 +38,19 @@ OPTIONS
   --operator USER  who gets sudoers permission to subdo into this agent
                    (default: \$SUDO_USER, i.e. whoever invoked sudo)
   --shell SHELL    login shell for the agent              (default: /usr/sbin/nologin)
+  --backend NAME   cognition backend (default: pu.sh)
+                   pu.sh / ollama / pi — sets AGENT_BACKEND in .profile;
+                   the system-wide /usr/local/bin/think reads it.
+                   For a custom backend, drop ~/bin/think in the agent's
+                   home — it shadows the system one.
+  --model MODEL    AGENT_MODEL — backend-specific model name
   --no-sudoers     skip writing /etc/sudoers.d/agent-<bare>
   --no-verify      skip the post-install verification (subdo --dry-run)
   -h, --help
 
 EXAMPLES
   sudo $PROG agent_alice
-  sudo $PROG agent_bob   --template ./templates/coder
+  sudo $PROG agent_bob   --backend ollama --model qwen3:0.6b
   sudo $PROG agent_carla --operator deploy
 EOF
 }
@@ -58,16 +65,12 @@ case "$(uname -s)" in
     cat <<EOF >&2
 $PROG: macOS detected — use the macOS bootstrap instead.
 
-This script creates a real Unix user via useradd + sudoers (Linux only).
-On macOS, run:
+  sudo scripts/new-agent-macos.sh "${1:-agent_alice}"
 
-  scripts/new-agent-macos.sh "${1:-agent_alice}"
+It creates a real macOS user via dscl + writes /etc/sudoers.d/agent-<name>
+— same shape as this Linux flow, just dscl in place of useradd.
 
-That creates an agent dir under \$SUBDO_AGENT_DIR (default ~/agents-eval/)
-without useradd or sudoers. \`subdo agent_* ...\` then auto-selects the
-\`local\` backend, which runs as you with the agent's .profile sourced.
-
-For multi-user OS-enforced isolation between agents, deploy on Linux.
+For multi-user OS-enforced isolation between agents, both platforms work.
 See docs/INSTALL.md § macOS for the full workflow.
 EOF
     exit 2 ;;
@@ -85,6 +88,8 @@ BARE="${USER#agent_}"                            # alice from agent_alice
 TEMPLATE="$REPO_ROOT/agents/$BARE"
 OPERATOR="${SUDO_USER:-$USER}"
 SHELL_BIN="/usr/sbin/nologin"
+BACKEND="pu.sh"
+MODEL=""
 WRITE_SUDOERS=1
 DO_VERIFY=1
 
@@ -93,12 +98,26 @@ while [[ $# -gt 0 ]]; do
     --template)    TEMPLATE="$2"; shift 2 ;;
     --operator)    OPERATOR="$2"; shift 2 ;;
     --shell)       SHELL_BIN="$2"; shift 2 ;;
+    --backend)     BACKEND="$2"; shift 2 ;;
+    --model)       MODEL="$2"; shift 2 ;;
     --no-sudoers)  WRITE_SUDOERS=0; shift ;;
     --no-verify)   DO_VERIFY=0; shift ;;
     -h|--help)     usage; exit 0 ;;
     *)             echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
+
+case "$BACKEND" in
+  pu.sh|ollama|pi) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi)" >&2; exit 2 ;;
+esac
+if [[ -z "$MODEL" ]]; then
+  case "$BACKEND" in
+    pu.sh)  MODEL="gpt-5.5" ;;
+    ollama) MODEL="qwen3:0.6b" ;;
+    pi)     MODEL="ollama/qwen3:0.6b" ;;
+  esac
+fi
 
 # --- preflight -------------------------------------------------------------
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
@@ -139,6 +158,29 @@ echo "  + template applied from $TEMPLATE  (new files: $copied)"
 chown -R "$USER:$USER" "$HOME_DIR"
 chmod 700 "$HOME_DIR"
 echo "  + perms: $HOME_DIR mode=700 owner=$USER"
+
+# --- 3.5) patch .profile so AGENT_BACKEND/MODEL are set --------------------
+# The system-wide /usr/local/bin/think dispatcher reads these.
+PROFILE="$HOME_DIR/.profile"
+if [[ ! -f "$PROFILE" ]]; then
+  printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"
+  chown "$USER:$USER" "$PROFILE"
+fi
+set_env() {
+  local key="$1" val="$2"
+  if grep -qE "^export $key=" "$PROFILE"; then
+    sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$PROFILE" && rm -f "$PROFILE.bak"
+  else
+    printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
+  fi
+}
+set_env AGENT_BACKEND "$BACKEND"
+set_env AGENT_MODEL   "$MODEL"
+case "$BACKEND" in
+  pu.sh)  set_env AGENT_PROVIDER openai ;;
+  ollama|pi) set_env AGENT_PROVIDER ollama ;;
+esac
+echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 4) sudoers -----------------------------------------------------------
 sudoers_path=""

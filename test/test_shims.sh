@@ -110,7 +110,10 @@ if [[ $rc == 0 && -s "$SNAP_TMP/alice.tar.gz" ]]; then ok "snapshot creates tarb
 mft="$(tar -tzf "$SNAP_TMP/alice.tar.gz" 2>/dev/null | head -20)"
 if [[ "$mft" == *".subdo-snapshot.manifest.json"* ]]; then ok "tarball includes manifest"; else bad "tarball manifest" ""; fi
 if [[ "$mft" == *".profile"* ]]; then ok "tarball includes .profile"; else bad "tarball .profile" ""; fi
-if [[ "$mft" == *"bin/think"* ]]; then ok "tarball includes ~/bin/think"; else bad "tarball bin/think" ""; fi
+# The agent's ~/bin holds custom per-agent tools (alice ships grep-errors,
+# notify-judge, summarize-window). `think` itself moved to system-wide
+# /usr/local/bin/think after AGENT_BACKEND was introduced.
+if [[ "$mft" == *"bin/grep-errors"* ]]; then ok "tarball includes ~/bin/ tools"; else bad "tarball ~/bin tools" ""; fi
 
 # Verify-only path.
 run_check "restore --verify-only confirms hashes" "snapshot verifies" \
