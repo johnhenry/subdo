@@ -26,9 +26,11 @@ exactly what's happening.
 
 | Component | Linux | macOS | Notes |
 |---|:---:|:---:|---|
-| `subdo` (run-as-agent)        | ✅ | ✅ | Uses `sudo -iu` (or `su -` as root). Both ship on macOS. |
+| `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (Linux default), `su -` (Linux as root), `local` (auto-selected on macOS when `SUBDO_AGENT_DIR` is set). |
 | `subdo-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch; honor `SUBDO_AGENT_DIR` for portable evaluation. |
-| `scripts/new-agent.sh`        | ✅ | ❌ | Uses `useradd`, `getent`, `/etc/sudoers.d`, `chown root:root` — all Linux-shaped. The script detects macOS and prints a clear hint with the eval workaround. |
+| `scripts/new-agent.sh`        | ✅ | ❌ | Linux bootstrap: `useradd` + sudoers + verify. The script detects macOS and points at the macOS bootstrap. |
+| `scripts/new-agent-macos.sh`  | ❌ | ✅ | macOS bootstrap: agent dir under `$SUBDO_AGENT_DIR`, no real user, no sudoers. |
+| `scripts/setup-pi-ollama.sh`  | ✅ | ✅ | Registers an `ollama` provider in pi's `models.json`; pure jq + `ollama list`. |
 | `examples/15_systemd_unit.service`     | ✅ | ❌ | systemd is Linux-only; macOS uses launchd. |
 | `examples/04_watcher_inotify.sh`       | ✅ | ⚠️  | `inotifywait` is Linux; the script auto-detects `fswatch` on macOS. |
 | `examples/16_mail_inbox.sh`            | ✅ | ⚠️  | Needs `formail` (procmail/mblaze); install via Homebrew. |
@@ -260,23 +262,31 @@ to a real `useradd`-based agent on a Linux host when you're ready.
 
 ---
 
-## macOS — evaluation only
+## macOS — evaluation & single-operator hosts
 
-macOS support is real but limited:
+macOS support is first-class for everything except multi-user isolation.
 
 **What works on macOS:**
 
-- All shims (`subdo`, `subdo-finger`, `subdo-w`, etc.) — they're pure shell.
-- The "Try without installing" flow above.
-- Examples that don't need Linux-only tools (most of them).
-- `pu.sh` itself runs on macOS.
+- Every shim (`subdo`, `subdo-finger`, `subdo-w`, etc.) — pure shell.
+- `subdo agent_alice ...` itself, via the auto-selected `local` backend
+  (no sudo, no sudoers, no real Unix user — runs as you with the agent's
+  `.profile` sourced and `HOME` pointed at the agent dir).
+- `scripts/new-agent-macos.sh` — creates an agent under `$SUBDO_AGENT_DIR`.
+- `scripts/setup-pi-ollama.sh` — wires pi up to a local ollama daemon.
+- `pu.sh`, `pi`, ollama all run on macOS.
+- Most examples (those that don't need Linux-only tools).
 
 **What doesn't:**
 
-- `scripts/new-agent.sh` — uses `useradd` (which doesn't exist on macOS)
-  and writes to `/etc/sudoers.d/` (SIP-protected on recent macOS).
-- The systemd template, the `inotifywait` watcher (use `fswatch` instead),
-  the `mail`/`formail` flow.
+- `scripts/new-agent.sh` (the Linux bootstrap) — needs `useradd`,
+  `/etc/sudoers.d/`, `chown root:root`. Use `new-agent-macos.sh` instead.
+- `examples/15_systemd_unit.service` — systemd is Linux-only.
+- `examples/04_watcher_inotify.sh` — auto-detects `fswatch` on macOS.
+- `examples/16_mail_inbox.sh` — needs `formail` (`brew install mblaze`).
+- **Kernel-level isolation between agents.** macOS runs everything as you;
+  there's no per-agent `uid` boundary. For OS-enforced sandboxing per
+  agent, deploy on Linux.
 
 **Recommended macOS workflow:**
 
@@ -315,14 +325,14 @@ subdo --list                            # → agent_alice ...
 subdo-finger agent_alice                # full identity card
 bash scripts/check.sh                   # 95+ smoke tests
 
-# 6. Run it. `subdo` itself needs a real Unix user (sudoers-gated), which
-#    macOS doesn't make easy. The macOS workaround: source the agent's
-#    profile and exec `think` directly as your own user.
-( source ~/agents-eval/agent_alice/.profile \
-  && PATH="$HOME/agents-eval/agent_alice/bin:$PATH" \
-  && think "say hi in five words" )
+# 6. Run it. subdo auto-selects backend=local when SUBDO_AGENT_DIR is set
+#    and the target isn't a real Unix user. The agent's .profile is sourced,
+#    $HOME points at the agent dir, and the command runs as you — no sudo,
+#    no sudoers.
+subdo agent_alice think "say hi in five words"
 
-# 7. When ready, deploy to Linux for real `subdo agent_alice ...` exec.
+# 7. For real OS-level multi-user isolation, deploy on Linux (sudoers,
+#    real accounts, sudo -iu for kernel-enforced separation).
 ```
 
 **What each new script does:**

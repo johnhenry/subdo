@@ -14,7 +14,12 @@
 #   subdo --help                       show help
 #
 # By default uses `sudo -iu <user>` (sudoers-gated, login env). If already root,
-# uses `su - <user> -c ...` directly. Override with SUBDO_BACKEND=sudo|su.
+# uses `su - <user> -c ...` directly. Override with SUBDO_BACKEND=sudo|su|local.
+#
+# The `local` backend runs the command as the *current* user with the agent's
+# .profile sourced and HOME/PATH pointed at the agent dir. No sudo, no real
+# Unix user required — designed for macOS evaluation under SUBDO_AGENT_DIR.
+# Auto-selected when SUBDO_AGENT_DIR is set and the target isn't a real user.
 
 set -euo pipefail
 
@@ -41,6 +46,11 @@ OPTIONS
 
 ENVIRONMENT
   SUBDO_BACKEND    sudo (default for non-root) | su (default for root)
+                   | local (auto-selected when SUBDO_AGENT_DIR points at a
+                            directory that isn't a real Unix user — runs as
+                            the current user with the agent's .profile
+                            sourced and HOME/PATH pointed at the agent dir.
+                            No sudoers required. Used for macOS evaluation.)
   SUBDO_AGENT_DIR  Directory listed by --list (default: scan /home and /Users)
 
 EXAMPLES
@@ -161,7 +171,18 @@ fi
 # --- choose backend ------------------------------------------------------
 backend="${SUBDO_BACKEND:-}"
 if [[ -z "$backend" ]]; then
-  if [[ "$(id -u)" -eq 0 ]]; then backend="su"; else backend="sudo"; fi
+  # Auto-pick `local` when the target lives under SUBDO_AGENT_DIR and isn't
+  # a real Unix user. This is the macOS evaluation path: no useradd, no
+  # sudoers — just source the agent's .profile and exec.
+  if [[ -n "${SUBDO_AGENT_DIR:-}" \
+        && -d "$SUBDO_AGENT_DIR/$USER_NAME" \
+        ]] && ! id "$USER_NAME" >/dev/null 2>&1; then
+    backend="local"
+  elif [[ "$(id -u)" -eq 0 ]]; then
+    backend="su"
+  else
+    backend="sudo"
+  fi
 fi
 
 case "$backend" in
@@ -178,8 +199,30 @@ case "$backend" in
     fi
     cmd=(su - "$USER_NAME" -c "$SHELL_BIN -lc $(printf '%q' "$inner")")
     ;;
+  local)
+    # Run as the current user. No sudoers, no real account. The agent's
+    # identity is its $HOME (under SUBDO_AGENT_DIR) — we point HOME there,
+    # cd in, and let `bash -l` source .profile from the new HOME.
+    : "${SUBDO_AGENT_DIR:?$PROG: backend=local needs SUBDO_AGENT_DIR}"
+    agent_home="$SUBDO_AGENT_DIR/$USER_NAME"
+    [[ -d "$agent_home" ]] || {
+      echo "$PROG: backend=local: agent dir not found: $agent_home" >&2; exit 1
+    }
+    # `bash -l` reads .profile (and ~/.bash_profile / ~/.bash_login if
+    # present) from $HOME — so overriding HOME is enough to load the
+    # agent's identity. cd into HOME so $PWD is the agent's home, matching
+    # how `sudo -iu` behaves.
+    cmd=(env -i \
+           "HOME=$agent_home" \
+           "USER=$USER_NAME" \
+           "LOGNAME=$USER_NAME" \
+           "PATH=$PATH" \
+           "TERM=${TERM:-dumb}" \
+           "SHELL=$SHELL_BIN" \
+         "$SHELL_BIN" -l -c "cd \"\$HOME\" && $inner")
+    ;;
   *)
-    echo "$PROG: unknown SUBDO_BACKEND '$backend' (use sudo|su)" >&2; exit 2 ;;
+    echo "$PROG: unknown SUBDO_BACKEND '$backend' (use sudo|su|local)" >&2; exit 2 ;;
 esac
 
 if (( DEBUG || DRY_RUN )); then

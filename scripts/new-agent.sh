@@ -56,25 +56,19 @@ case "$(uname -s)" in
   Linux) ;;
   Darwin)
     cat <<EOF >&2
-$PROG: macOS detected — bootstrap is Linux-only.
+$PROG: macOS detected — use the macOS bootstrap instead.
 
-The shims in bin/ work on macOS for evaluation, but the agent-creation
-workflow is Linux-shaped:
+This script creates a real Unix user via useradd + sudoers (Linux only).
+On macOS, run:
 
-  • useradd / getent / chown root:root — not portable to macOS
-  • /etc/sudoers.d         — exists but SIP-protected on recent macOS
-  • visudo -c              — present but the rest of the chain isn't
+  scripts/new-agent-macos.sh "${1:-agent_alice}"
 
-To evaluate on macOS:
-  1. Use SUBDO_AGENT_DIR to point subdo at a directory you control:
-       export SUBDO_AGENT_DIR="\$HOME/agents-eval"
-       mkdir -p "\$SUBDO_AGENT_DIR"
-       cp -r agents/. "\$SUBDO_AGENT_DIR/"
-  2. The shims (subdo-finger, subdo-w, subdo-id) honour SUBDO_AGENT_DIR.
-  3. Real subdo invocation needs sudoers, which means an actual UNIX user.
-     For end-to-end runs, deploy to Linux.
+That creates an agent dir under \$SUBDO_AGENT_DIR (default ~/agents-eval/)
+without useradd or sudoers. \`subdo agent_* ...\` then auto-selects the
+\`local\` backend, which runs as you with the agent's .profile sourced.
 
-See docs/INSTALL.md § macOS for details.
+For multi-user OS-enforced isolation between agents, deploy on Linux.
+See docs/INSTALL.md § macOS for the full workflow.
 EOF
     exit 2 ;;
   *)

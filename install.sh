@@ -94,13 +94,12 @@ Next steps (macOS — no useradd / no sudoers):
                            scripts/new-agent-macos.sh agent_alice --backend pu.sh
                            echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
                            chmod 600 ~/agents-eval/agent_alice/.pu.env
-  5. First call          : ( source ~/agents-eval/agent_alice/.profile \\
-                             && PATH="\$HOME/agents-eval/agent_alice/bin:\$PATH" \\
-                             && think "hello" )
+  5. First call          : subdo agent_alice think "hello"
+                           (auto-selects backend=local on macOS — no sudo,
+                            no sudoers; runs as you with the agent's
+                            .profile sourced and HOME pointed at the agent dir)
 
-  Note: \`subdo agent_alice ...\` itself needs a real Unix user (sudoers-gated);
-  macOS makes that awkward. The source-profile pattern above is the macOS path.
-  For real \`subdo\` exec, deploy on Linux.
+  For multi-user isolation, deploy on Linux (sudo, real Unix users, sudoers).
 EOF
     ;;
   *)
