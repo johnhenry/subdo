@@ -201,8 +201,17 @@ done
 chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
-# --- 4) (no per-agent think — system-wide /usr/local/bin/think reads
-#         AGENT_BACKEND from the .profile we patch in step 5) ----------
+# --- 4) clean up legacy per-agent think -----------------------------------
+# Earlier versions of this bootstrap installed examples/think/think-* into
+# ~agent_*/bin/think. Now `think` is system-wide (/usr/local/bin/think) and
+# reads AGENT_BACKEND from .profile. A stale ~/bin/think shadows the
+# system one, leaving the agent stuck on the old dispatcher and missing
+# fixes (--hidethinking, new backends, ...). Remove it; users who *want*
+# a custom override can re-add their own after.
+if [[ -f "$HOME_DIR/bin/think" ]]; then
+  rm -f "$HOME_DIR/bin/think"
+  echo "  - removed legacy ~/bin/think (system-wide /usr/local/bin/think now in use)"
+fi
 
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"

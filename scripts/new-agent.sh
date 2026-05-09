@@ -159,6 +159,15 @@ chown -R "$USER:$USER" "$HOME_DIR"
 chmod 700 "$HOME_DIR"
 echo "  + perms: $HOME_DIR mode=700 owner=$USER"
 
+# --- 3.4) clean up legacy per-agent think ---------------------------------
+# Earlier versions installed examples/think/think-* into ~agent_*/bin/think.
+# `think` is now system-wide and reads AGENT_BACKEND from .profile; a stale
+# ~/bin/think shadows the system one. Remove it on bootstrap.
+if [[ -f "$HOME_DIR/bin/think" ]]; then
+  rm -f "$HOME_DIR/bin/think"
+  echo "  - removed legacy ~/bin/think (system-wide /usr/local/bin/think now in use)"
+fi
+
 # --- 3.5) patch .profile so AGENT_BACKEND/MODEL are set --------------------
 # The system-wide /usr/local/bin/think dispatcher reads these.
 PROFILE="$HOME_DIR/.profile"
