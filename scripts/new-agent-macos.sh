@@ -1,35 +1,28 @@
 #!/usr/bin/env bash
-# new-agent-macos.sh — bootstrap a fresh agent on macOS without creating a
-# real Unix user. Produces an "evaluation agent" living under
-# ${SUBDO_AGENT_DIR:-$HOME/agents-eval}/<bare>/ that all the read-only shims
-# (subdo-finger, subdo-w, subdo-id, subdo-last, subdo-card, ...) understand.
+# new-agent-macos.sh — bootstrap a real macOS user as a subdo agent.
 #
-# Idempotent. Safe to re-run; never destroys files.
+# Mirrors scripts/new-agent.sh (Linux) but uses dscl + macOS sudoers instead
+# of useradd. Same end state: a real Unix user with $HOME, .profile,
+# ~/bin/think dispatcher, and a /etc/sudoers.d drop-in that lets one named
+# operator `subdo` into the agent. After this runs, `subdo agent_alice ...`
+# uses the standard sudo backend — same security model as Linux.
 #
-# Why a separate script?
-#   macOS isn't designed for non-interactive system-account creation, and
-#   we don't need it: subdo's `local` backend runs the agent as the current
-#   user with the agent's .profile sourced and HOME pointed at the agent
-#   dir. So this script just creates that dir under $SUBDO_AGENT_DIR — no
-#   user, no sudoers, no root required. Linux users see scripts/new-agent.sh.
+# Idempotent. Re-running won't reset state, but will refresh missing files
+# and re-validate the sudoers drop-in.
 #
 # Usage:
-#   scripts/new-agent-macos.sh agent_alice
-#   scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
-#   scripts/new-agent-macos.sh agent_dev   --template ./agents/bob
-#   SUBDO_AGENT_DIR=/tmp/eval scripts/new-agent-macos.sh agent_test
+#   sudo scripts/new-agent-macos.sh agent_alice
+#   sudo scripts/new-agent-macos.sh agent_bob   --backend ollama --model qwen3:0.6b
+#   sudo scripts/new-agent-macos.sh agent_carla --operator deploy --template agents/bob
 #
 # What it does:
-#   1. mkdir $SUBDO_AGENT_DIR/<bare>/                        (no chown, no sudo)
-#   2. copy template files (.profile, .pu_prompt, AGENTS.md) (only fills gaps)
-#   3. install ~/bin/think dispatcher matching --backend
-#   4. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match the backend
-#   5. verify the agent shows up in subdo --list and subdo-finger works
-#
-# Backends:
-#   pu.sh   (default) — examples/think/think-pu     (needs pu.sh + API key)
-#   ollama            — examples/think/think-local  (needs ollama daemon)
-#   pi                — examples/think/think-pi     (needs pi + API key)
+#   1. dscl: create user (UID auto-picked 700-999, GID 20=staff, hidden)
+#   2. mkdir + chown $HOME, mode 750
+#   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/think)
+#   4. install ~/bin/think matching --backend (pu.sh|ollama|pi)
+#   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
+#   6. write /etc/sudoers.d/agent-<bare>; visudo -c
+#   7. verify subdo --list, subdo-finger, and a real `sudo -iu <user> id`
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -37,105 +30,107 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 usage() {
   cat <<EOF
-$PROG — create or refresh a macOS evaluation agent (no useradd / no sudoers).
+$PROG — create or refresh a real macOS agent user (dscl + sudoers).
 
 USAGE
-  $PROG <agent_name> [--template DIR] [--backend pu.sh|ollama|pi]
-                     [--model MODEL] [--no-verify] [--force]
+  sudo $PROG <user> [--template DIR] [--operator USER] [--shell SHELL]
+       [--backend pu.sh|ollama|pi] [--model MODEL]
+       [--no-sudoers] [--no-verify]
 
 OPTIONS
-  --template DIR    template directory to copy   (default: agents/<bare-name>)
+  --template DIR    template directory to copy   (default: ./agents/<bare-name>)
+  --operator USER   who gets sudoers permission to subdo into this agent
+                    (default: \$SUDO_USER, i.e. whoever invoked sudo)
+  --shell SHELL     login shell for the agent     (default: /bin/bash)
+                    Note: macOS sudo -i honors UserShell, so /bin/bash or
+                    /bin/zsh is required for `subdo agent_*` to work.
   --backend NAME    cognition backend             (default: pu.sh)
-                    pu.sh   — uses examples/think/think-pu
-                    ollama  — uses examples/think/think-local (BACKEND=ollama)
-                    pi      — uses examples/think/think-pi
-  --model MODEL     AGENT_MODEL (or LOCAL_MODEL for ollama)
-                    default per backend:
-                      pu.sh  -> gpt-5.5
-                      ollama -> qwen3:0.6b   (smallest model installed)
-                      pi     -> ollama/qwen3:0.6b   (after setup-pi-ollama.sh)
+                    pu.sh   — examples/think/think-pu     (cloud LLM, needs API key)
+                    ollama  — examples/think/think-local  (local, BACKEND=ollama)
+                    pi      — examples/think/think-pi     (heavier agent loop)
+  --model MODEL     AGENT_MODEL (or LOCAL_MODEL for ollama backend)
+  --no-sudoers      skip /etc/sudoers.d/agent-<bare>
   --no-verify       skip post-install verification
-  --force           overwrite existing .profile / ~/bin/think
   -h, --help
 
-ENVIRONMENT
-  SUBDO_AGENT_DIR   parent dir for agents (default: \$HOME/agents-eval)
-
 EXAMPLES
-  $PROG agent_alice
-  $PROG agent_alice --backend ollama --model qwen3:0.6b
-  SUBDO_AGENT_DIR=\$HOME/lab $PROG agent_dev --template agents/bob
+  sudo $PROG agent_alice
+  sudo $PROG agent_bob --backend ollama --model qwen3:0.6b
+  sudo $PROG agent_carla --operator deploy --template agents/bob
 EOF
 }
 
-case "${1:-}" in -h|--help|"") usage; [[ -z "${1:-}" ]] && exit 2 || exit 0 ;; esac
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
 # --- platform check --------------------------------------------------------
 case "$(uname -s)" in
   Darwin) ;;
   Linux)
     cat <<EOF >&2
-$PROG: this is the macOS bootstrap. On Linux, use:
-  sudo scripts/new-agent.sh "$1"
-which creates a real Unix user with sudoers gating (kernel-enforced
-isolation per agent). The macOS path skips both — subdo's `local`
-backend runs the agent as the current user with its profile sourced.
+$PROG: macOS bootstrap; on Linux use:
+  sudo scripts/new-agent.sh "${1:-agent_alice}"
+Same shape (real user + sudoers), Linux-native tooling (useradd).
 EOF
     exit 2 ;;
-  *)
-    echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
 esac
 
 # --- arg parse -------------------------------------------------------------
+[[ $# -ge 1 ]] || { usage >&2; exit 2; }
 USER_NAME="$1"; shift
 BARE="${USER_NAME#agent_}"
 
 TEMPLATE="$REPO_ROOT/agents/$BARE"
+OPERATOR="${SUDO_USER:-}"
+SHELL_BIN="/bin/bash"
 BACKEND="pu.sh"
 MODEL=""
+WRITE_SUDOERS=1
 DO_VERIFY=1
-FORCE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --template) TEMPLATE="$2"; shift 2 ;;
-    --backend)  BACKEND="$2";  shift 2 ;;
-    --model)    MODEL="$2";    shift 2 ;;
-    --no-verify) DO_VERIFY=0;  shift ;;
-    --force)    FORCE=1;       shift ;;
-    -h|--help)  usage; exit 0 ;;
-    *)          echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    --template)    TEMPLATE="$2"; shift 2 ;;
+    --operator)    OPERATOR="$2"; shift 2 ;;
+    --shell)       SHELL_BIN="$2"; shift 2 ;;
+    --backend)     BACKEND="$2"; shift 2 ;;
+    --model)       MODEL="$2"; shift 2 ;;
+    --no-sudoers)  WRITE_SUDOERS=0; shift ;;
+    --no-verify)   DO_VERIFY=0; shift ;;
+    -h|--help)     usage; exit 0 ;;
+    *)             echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
 
 # --- preflight -------------------------------------------------------------
-SUBDO_AGENT_DIR="${SUBDO_AGENT_DIR:-$HOME/agents-eval}"
-HOME_DIR="$SUBDO_AGENT_DIR/$USER_NAME"
-
-if [[ ! -d "$TEMPLATE" ]]; then
-  # Fall back to the alice template — it's the most generic.
+[[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+[[ -d "$TEMPLATE" ]] || {
   if [[ -d "$REPO_ROOT/agents/alice" ]]; then
     echo "  ~ template '$TEMPLATE' not found; falling back to agents/alice"
     TEMPLATE="$REPO_ROOT/agents/alice"
   else
     echo "$PROG: template not found: $TEMPLATE" >&2; exit 1
   fi
-fi
+}
+[[ -n "$OPERATOR" ]] || {
+  echo "$PROG: no operator (set --operator USER or run via sudo)" >&2; exit 1
+}
+id "$OPERATOR" >/dev/null 2>&1 || {
+  echo "$PROG: operator '$OPERATOR' is not a real user" >&2; exit 1
+}
 
 # Default model per backend.
 if [[ -z "$MODEL" ]]; then
   case "$BACKEND" in
     pu.sh)  MODEL="gpt-5.5" ;;
     ollama)
-      # Pick the smallest installed ollama model (by SIZE column).
       if command -v ollama >/dev/null 2>&1; then
-        MODEL="$(ollama list 2>/dev/null \
-                  | awk 'NR>1 && $1 != "" {print $0}' \
-                  | sort -k3 -h | awk 'NR==1 {print $1}')"
+        MODEL="$(ollama list 2>/dev/null | awk 'NR>1 && $1 != "" {print $0}' \
+                 | sort -k3 -h | awk 'NR==1 {print $1}')"
       fi
       MODEL="${MODEL:-qwen3:0.6b}" ;;
-    pi)     MODEL="ollama/qwen3:0.6b" ;;
-    *)      echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi)" >&2; exit 2 ;;
+    pi)     MODEL="qwen3:0.6b" ;;
+    *)      echo "$PROG: unknown backend '$BACKEND'" >&2; exit 2 ;;
   esac
 fi
 
@@ -146,86 +141,106 @@ case "$BACKEND" in
 esac
 [[ -f "$THINK_SRC" ]] || { echo "$PROG: missing $THINK_SRC" >&2; exit 1; }
 
-# --- 1) home dir ----------------------------------------------------------
-mkdir -p "$SUBDO_AGENT_DIR"
+HOME_DIR="/Users/$USER_NAME"
+
+# --- 1) user --------------------------------------------------------------
 created=0
-if [[ -d "$HOME_DIR" ]]; then
-  echo "  ~ agent dir exists: $HOME_DIR  (refreshing)"
+if id "$USER_NAME" >/dev/null 2>&1; then
+  echo "  ~ user '$USER_NAME' exists, refreshing"
 else
-  mkdir -p "$HOME_DIR"
-  echo "  + created $HOME_DIR"
+  # Pick the first unused UID >= 700 (above macOS daemon range, below 1000).
+  next_uid=$(dscl . -list /Users UniqueID 2>/dev/null \
+    | awk '{print $2}' | sort -n \
+    | awk 'BEGIN{p=699} $1>=700 && $1<1000 {if ($1>p+1){print p+1; exit} else p=$1} END{if (p<999) print p+1}')
+  : "${next_uid:?$PROG: could not find a free UID in 700-999}"
+
+  dscl . -create "/Users/$USER_NAME"
+  dscl . -create "/Users/$USER_NAME" UserShell    "$SHELL_BIN"
+  dscl . -create "/Users/$USER_NAME" RealName     "Agent ${BARE}"
+  dscl . -create "/Users/$USER_NAME" UniqueID     "$next_uid"
+  dscl . -create "/Users/$USER_NAME" PrimaryGroupID 20         # staff
+  dscl . -create "/Users/$USER_NAME" NFSHomeDirectory "$HOME_DIR"
+  dscl . -create "/Users/$USER_NAME" IsHidden     1            # hide from login window
+  # No password — account is locked. sudoers gates access.
+  dscl . -passwd "/Users/$USER_NAME" '*' 2>/dev/null || true
+
+  echo "  + created user '$USER_NAME' (uid=$next_uid shell=$SHELL_BIN)"
   created=1
 fi
 
-# --- 2) template ----------------------------------------------------------
+# --- 2) home dir ----------------------------------------------------------
+if [[ ! -d "$HOME_DIR" ]]; then
+  mkdir -p "$HOME_DIR"
+fi
+chown -R "$USER_NAME:staff" "$HOME_DIR"
+chmod 750 "$HOME_DIR"
+echo "  + home: $HOME_DIR mode=750 owner=$USER_NAME:staff"
+
+# --- 3) template ----------------------------------------------------------
 copied=0
 ( cd "$TEMPLATE" && find . -mindepth 1 -print0 ) | while IFS= read -r -d '' f; do
   rel="${f#./}"
   src="$TEMPLATE/$rel"
   dest="$HOME_DIR/$rel"
   if [[ -d "$src" ]]; then
-    mkdir -p "$dest"
+    install -m 0755 -d "$dest"
   else
-    if [[ -e "$dest" && "$FORCE" != 1 ]]; then
-      continue
-    fi
+    [[ -e "$dest" ]] && continue
     install -m 0644 "$src" "$dest"
     [[ -x "$src" ]] && chmod 0755 "$dest"
-    echo "    copied $rel"
-    copied=$((copied+1))
   fi
 done
+chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
-# --- 3) install ~/bin/think dispatcher ------------------------------------
+# --- 4) install ~/bin/think dispatcher ------------------------------------
 mkdir -p "$HOME_DIR/bin"
-if [[ -e "$HOME_DIR/bin/think" && "$FORCE" != 1 && "$created" != 1 ]]; then
-  # Only install think if the template didn't ship one (which alice does).
-  # If we copied template's think, leave it alone unless --force.
-  echo "  ~ ~/bin/think already present (use --force to overwrite)"
-else
-  install -m 0755 "$THINK_SRC" "$HOME_DIR/bin/think"
-  echo "  + installed ~/bin/think (backend=$BACKEND from $(basename "$THINK_SRC"))"
-fi
+install -m 0755 "$THINK_SRC" "$HOME_DIR/bin/think"
+chown "$USER_NAME:staff" "$HOME_DIR/bin/think"
+echo "  + ~/bin/think (backend=$BACKEND from $(basename "$THINK_SRC"))"
 
-# --- 4) patch .profile so the backend env vars are right -------------------
+# --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
 if [[ ! -f "$PROFILE" ]]; then
-  cat > "$PROFILE" <<EOF
-# auto-generated by $PROG
-export AGENT_NAME="$BARE"
-EOF
+  printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"
+  chown "$USER_NAME:staff" "$PROFILE"
 fi
-
 set_env() {
   local key="$1" val="$2"
   if grep -qE "^export $key=" "$PROFILE"; then
-    # macOS sed -i requires a backup-extension argument.
     sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$PROFILE" && rm -f "$PROFILE.bak"
   else
     printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
   fi
 }
-
 case "$BACKEND" in
-  pu.sh)
-    set_env AGENT_PROVIDER openai
-    set_env AGENT_MODEL "$MODEL"
-    ;;
-  ollama)
-    set_env BACKEND     ollama
-    set_env LOCAL_MODEL "$MODEL"
-    set_env AGENT_PROVIDER ollama
-    set_env AGENT_MODEL "$MODEL"
-    ;;
-  pi)
-    set_env AGENT_PROVIDER ollama
-    set_env AGENT_MODEL "$MODEL"
-    ;;
+  pu.sh)  set_env AGENT_PROVIDER openai; set_env AGENT_MODEL "$MODEL" ;;
+  ollama) set_env BACKEND ollama; set_env LOCAL_MODEL "$MODEL"
+          set_env AGENT_PROVIDER ollama; set_env AGENT_MODEL "$MODEL" ;;
+  pi)     set_env AGENT_PROVIDER ollama; set_env AGENT_MODEL "$MODEL" ;;
 esac
 echo "  + .profile: AGENT_MODEL=$MODEL  (backend=$BACKEND)"
 
-# --- 5) verify ------------------------------------------------------------
+# --- 6) sudoers -----------------------------------------------------------
+sudoers_path=""
+if [[ "$WRITE_SUDOERS" == 1 ]]; then
+  drop="/etc/sudoers.d/agent-$BARE"
+  tmp="$(mktemp)"
+  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
+  if visudo -cf "$tmp" >/dev/null 2>&1; then
+    install -m 0440 -o root -g wheel "$tmp" "$drop"
+    rm -f "$tmp"
+    sudoers_path="$drop"
+    echo "  + sudoers: $drop  ($OPERATOR -> $USER_NAME, NOPASSWD)"
+  else
+    rm -f "$tmp"
+    echo "  ✗ sudoers: visudo rejected the generated drop-in" >&2
+  fi
+else
+  echo "  ~ sudoers: skipped (--no-sudoers)"
+fi
+
+# --- 7) verify ------------------------------------------------------------
 echo
 verify_ok=1
 verify_msgs=()
@@ -235,44 +250,52 @@ if [[ "$DO_VERIFY" == 0 ]]; then
 else
   SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
   [[ -z "$SUBDO_BIN" ]] && SUBDO_BIN="$REPO_ROOT/bin/subdo"
-  FINGER_BIN="$(command -v subdo-finger 2>/dev/null || true)"
-  [[ -z "$FINGER_BIN" ]] && FINGER_BIN="$REPO_ROOT/bin/subdo-finger"
 
-  if SUBDO_AGENT_DIR="$SUBDO_AGENT_DIR" "$SUBDO_BIN" --list 2>/dev/null \
-       | grep -q "^$USER_NAME\b"; then
+  # 7a. real user exists in passwd db
+  if id "$USER_NAME" >/dev/null 2>&1; then
+    verify_msgs+=("dscl: $USER_NAME is a real user (uid=$(id -u "$USER_NAME"))")
+  else
+    verify_ok=0; verify_msgs+=("dscl: $USER_NAME NOT in passwd")
+  fi
+
+  # 7b. subdo --list sees them (uses /Users scan by default)
+  list_out="$("$SUBDO_BIN" --list 2>/dev/null || true)"
+  if grep -q "^$USER_NAME	" <<<"$list_out"; then
     verify_msgs+=("subdo --list sees $USER_NAME")
   else
-    verify_ok=0
-    verify_msgs+=("subdo --list does NOT see $USER_NAME (check \$SUBDO_AGENT_DIR)")
+    verify_ok=0; verify_msgs+=("subdo --list does NOT see $USER_NAME")
   fi
 
-  if SUBDO_AGENT_DIR="$SUBDO_AGENT_DIR" "$FINGER_BIN" "$USER_NAME" >/dev/null 2>&1; then
-    verify_msgs+=("subdo-finger $USER_NAME works")
+  # 7c. operator can sudo into the agent (real exec, not dry-run) — only
+  # if sudoers is in place and this script was run with sudo (so we have
+  # the privilege to run the test as the operator).
+  if [[ -n "$sudoers_path" ]]; then
+    if sudo -u "$OPERATOR" -n "$SUBDO_BIN" "$USER_NAME" -- bash -lc 'echo AGENT_NAME=$AGENT_NAME' \
+         2>/dev/null | grep -q "AGENT_NAME=$BARE"; then
+      verify_msgs+=("subdo $USER_NAME loads .profile (AGENT_NAME=$BARE)")
+    else
+      verify_ok=0; verify_msgs+=("subdo $USER_NAME exec failed — try manually as $OPERATOR")
+    fi
   else
-    verify_ok=0
-    verify_msgs+=("subdo-finger $USER_NAME failed")
+    verify_msgs+=("real exec test skipped (no sudoers drop-in)")
   fi
 
+  # 7d. backend tooling check
   case "$BACKEND" in
     ollama)
-      if ! command -v ollama >/dev/null 2>&1; then
-        verify_ok=0
-        verify_msgs+=("ollama not on PATH (brew install ollama)")
-      elif ! curl -sf -m 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-        verify_msgs+=("ollama daemon not running — start with: ollama serve &")
-      else
-        verify_msgs+=("ollama daemon reachable on :11434")
-      fi
+      command -v ollama >/dev/null 2>&1 \
+        && verify_msgs+=("ollama: on PATH") \
+        || { verify_ok=0; verify_msgs+=("ollama: NOT on PATH (brew install ollama)"); }
       ;;
     pu.sh)
       command -v pu.sh >/dev/null 2>&1 \
-        && verify_msgs+=("pu.sh found on PATH") \
-        || { verify_ok=0; verify_msgs+=("pu.sh not on PATH"); }
+        && verify_msgs+=("pu.sh: on PATH") \
+        || { verify_ok=0; verify_msgs+=("pu.sh: NOT on PATH"); }
       ;;
     pi)
       command -v pi >/dev/null 2>&1 \
-        && verify_msgs+=("pi found on PATH") \
-        || { verify_ok=0; verify_msgs+=("pi not on PATH (npm i -g @mariozechner/pi-coding-agent)"); }
+        && verify_msgs+=("pi: on PATH") \
+        || { verify_ok=0; verify_msgs+=("pi: NOT on PATH"); }
       ;;
   esac
 fi
@@ -282,28 +305,35 @@ echo
 
 if [[ "$verify_ok" == 1 ]]; then
   cat <<EOF
-✓ macOS eval agent ready: $USER_NAME
+✓ agent ready: $USER_NAME
 
-Try it (in a shell where SUBDO_AGENT_DIR is exported):
-  export SUBDO_AGENT_DIR="$SUBDO_AGENT_DIR"
+Try it (as the operator '$OPERATOR'):
+  subdo $USER_NAME think "hello world"
   subdo-finger $USER_NAME
   subdo-w
-  subdo-id $USER_NAME
-
-Run it (subdo auto-selects the 'local' backend on macOS — no sudo, no
-sudoers, runs as you with the agent's .profile sourced and HOME pointed
-at the agent dir):
-  subdo $USER_NAME think "hello world"
 
 State:
+  user    : $USER_NAME (uid=$(id -u "$USER_NAME"), gid=$(id -g "$USER_NAME"))
   home    : $HOME_DIR
+  shell   : $SHELL_BIN
   backend : $BACKEND ($MODEL)
+  sudoers : ${sudoers_path:-<none>}
   template: $TEMPLATE
 
-For multi-user isolation (real Unix users, sudoers gating), deploy on Linux.
+Tear down with:
+  sudo dscl . -delete /Users/$USER_NAME
+  sudo rm -rf $HOME_DIR
+  sudo rm -f /etc/sudoers.d/agent-$BARE
 EOF
   exit 0
 else
-  echo "✗ agent NOT ready: see messages above" >&2
+  cat <<EOF >&2
+✗ agent NOT ready: $USER_NAME — see messages above
+
+Diagnostics:
+  $SUBDO_BIN --list
+  $REPO_ROOT/bin/subdo-id $USER_NAME
+  sudo -u $OPERATOR $SUBDO_BIN --debug --dry-run $USER_NAME -- env
+EOF
   exit 1
 fi
