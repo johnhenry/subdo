@@ -135,50 +135,50 @@ organised by the literal error string you'll see.
 
 ---
 
-## Install (macOS, no root)
+## Install (macOS)
+
+Same security model as Linux — real Unix users via `dscl`, sudoers-gated
+via `/etc/sudoers.d/`. The only difference is the bootstrap tool.
 
 ```bash
+# 1. Get the source
 git clone https://github.com/johnhenry/subdo.git && cd subdo
 
-brew install bash jq socat                    # bash 4+, plus what tests need
-PREFIX=$HOME/.local ./install.sh              # → 14 shims into ~/.local/bin
+# 2. Prereqs (bash 4+ for the scripts; jq + socat for tests + setup-pi-ollama)
+brew install bash jq socat
 
-# Persistent shell setup (one line — points the shims at a sandbox dir)
-echo 'export SUBDO_AGENT_DIR="$HOME/agents-eval"' >> ~/.zshrc
+# 3. Install (system-wide; copies 14 shims into /usr/local/bin)
+sudo ./install.sh
 
-# Pick a backend:
-#   A) ollama (local, free, offline) — installs nothing else
+# 4. Install pu.sh (the LLM CLI subdo dispatches to)
+sudo curl -sL https://pu.dev/pu.sh -o /usr/local/bin/pu.sh && sudo chmod +x /usr/local/bin/pu.sh
+
+# 5. (Optional) wire pi → local ollama
 brew install --cask ollama && ollama serve &
-ollama pull qwen3:0.6b                        # ~520 MB; smallest sensible model
-scripts/setup-pi-ollama.sh                    # registers ollama as a pi provider
-scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+ollama pull qwen3:0.6b
+scripts/setup-pi-ollama.sh
 
-#   B) pu.sh (any cloud LLM) — needs an API key
-curl -sL https://pu.dev/pu.sh -o ~/.local/bin/pu.sh && chmod +x ~/.local/bin/pu.sh
-scripts/new-agent-macos.sh agent_alice --backend pu.sh
+# 6. Create your first agent — real macOS user, hidden from login window,
+#    sudoers drop-in granting you NOPASSWD subdo into it
+sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
-# Verify
-subdo --list                                  # → agent_alice ...
-subdo-finger agent_alice                      # → identity + plan + project
-
-# Run it — subdo auto-selects the `local` backend when SUBDO_AGENT_DIR is
-# set and the target isn't a real Unix user. No sudo, no sudoers; the agent's
-# .profile is sourced, HOME points at the agent dir, and the command runs
-# as you.
+# 7. First call (subdo defaults to sudo -iu, same as Linux)
 subdo agent_alice think "say hi in five words"
 ```
 
-Two scripts, one per platform:
+Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
+shims only. To run agents without `sudoers`/real users, use the eval-mode
+`local` backend explicitly: `SUBDO_BACKEND=local subdo <name> ...` with
+the agent dir under `$SUBDO_AGENT_DIR`. Useful for quick iteration; not a
+production setup.
 
-- **Linux** — `scripts/new-agent.sh`: real Unix user via `useradd`, sudoers
-  drop-in, `subdo` defaults to `sudo -iu` (kernel-enforced isolation per agent).
-- **macOS** — `scripts/new-agent-macos.sh`: agent dir under
-  `$SUBDO_AGENT_DIR`, no new user. `subdo` auto-selects `backend=local` and
-  runs as you with the agent's `.profile` sourced (no sudo, no sudoers,
-  no kernel isolation between agents).
+Two scripts, one per platform — same security model:
 
-For production multi-tenant isolation, use Linux. For development,
-evaluation, or a single-operator host, the macOS path is fine.
+- **Linux** — `sudo scripts/new-agent.sh agent_alice`: `useradd`, sudoers drop-in.
+- **macOS** — `sudo scripts/new-agent-macos.sh agent_alice`: `dscl` user, sudoers drop-in.
+
+Both end with `subdo agent_alice ...` working via `sudo -iu`. The
+operator-to-agent boundary is kernel-enforced on both platforms.
 
 ---
 

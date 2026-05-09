@@ -144,75 +144,73 @@ target.
 
 ### macOS
 
-No `useradd`, no sudoers, no root. `subdo` auto-selects the `local`
-backend, which runs the agent as you with its `.profile` sourced and
-`HOME` pointed at the agent dir. Single-operator only — there's no
-kernel-level boundary between agents on macOS.
+Same security model as Linux — real Unix users via `dscl`, sudoers
+drop-ins under `/etc/sudoers.d/`, `subdo` defaults to `sudo -iu`. Only
+the bootstrap differs: `dscl` instead of `useradd`.
 
 ```bash
 # 1. Get the source + prereqs
 git clone https://github.com/johnhenry/subdo.git && cd subdo
 brew install bash jq socat                # bash 4+, jq for setup-pi-ollama, socat for tests
 
-# 2. Install (no sudo, drops 14 shims into ~/.local/bin)
-PREFIX=$HOME/.local ./install.sh
+# 2. Install the binaries (system-wide; copies 14 shims into /usr/local/bin)
+sudo ./install.sh
 
 # 3. Confirm
 subdo --version && subdo --help
 bash scripts/check.sh                     # → ✓ all checks passed
 
-# 4. Persistent shell setup — point the shims at a sandbox dir
-echo 'export SUBDO_AGENT_DIR="$HOME/agents-eval"' >> ~/.zshrc
-exec zsh                                  # reload, or open a new terminal
+# 4. Install pu.sh (separate project — the LLM CLI subdo dispatches to)
+sudo curl -sL https://pu.dev/pu.sh -o /usr/local/bin/pu.sh && sudo chmod +x /usr/local/bin/pu.sh
 
-# 5. Pick ONE backend:
-
-#    A) Ollama — local, free, offline, no API key.
+# 5. (Optional) wire pi → local ollama
 brew install --cask ollama && ollama serve &
 ollama pull qwen3:0.6b                    # ~520 MB; smallest sane choice
-scripts/setup-pi-ollama.sh                # also exposes installed models to pi
-scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+scripts/setup-pi-ollama.sh                # registers ollama as a pi provider
 
-#    B) pu.sh — any cloud LLM, requires API key.
-curl -sL https://pu.dev/pu.sh -o ~/.local/bin/pu.sh && chmod +x ~/.local/bin/pu.sh
-scripts/new-agent-macos.sh agent_alice --backend pu.sh
-echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
-chmod 600 ~/agents-eval/agent_alice/.pu.env
+# 6. Create your first agent — real macOS user (UID 700-999, IsHidden=1,
+#    locked password), sudoers drop-in granting you NOPASSWD subdo into it
+sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
-#    C) pi — heavier agent loop with sessions / AGENTS.md awareness.
-npm i -g @mariozechner/pi-coding-agent
-scripts/setup-pi-ollama.sh                # to use local models via pi
-scripts/new-agent-macos.sh agent_alice --backend pi --model ollama/qwen3:0.6b
+# 7. Set the API key (only if backend=pu.sh; ollama needs none)
+sudo -u agent_alice tee /Users/agent_alice/.pu.env <<'EOF'
+OPENAI_API_KEY=sk-your-key-here
+EOF
+sudo chmod 600 /Users/agent_alice/.pu.env
 
-# 6. First call (subdo auto-selects backend=local — no sudo)
+# 8. First call — subdo defaults to sudo -iu, same as Linux
 subdo agent_alice think "say hi in five words"
 ```
 
-**What each new script does:**
+**No-root variant.** If you can't `sudo`, use eval mode:
+```bash
+PREFIX=$HOME/.local ./install.sh
+mkdir -p ~/agents-eval && cp -r agents/. ~/agents-eval/
+SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval subdo alice think "..."
+```
+The `local` backend runs as you with the agent's `.profile` sourced and
+`HOME` pointed at the agent dir. No sudoers, no real Unix user, no
+operator-to-agent boundary. Useful for iterating on dotfiles; not a
+production setup.
 
-- `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`,
-  but creates an agent under `$SUBDO_AGENT_DIR` (default `~/agents-eval/`)
-  instead of via `useradd`. Picks a `~/bin/think` dispatcher per
-  `--backend` and patches `AGENT_MODEL` / `BACKEND` / `LOCAL_MODEL` into
-  the agent's `.profile`. Idempotent; `--force` to overwrite.
+**What each macOS-specific script does:**
+
+- `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`.
+  Creates a real macOS user via `dscl`, mode-750 home under `/Users/<name>/`,
+  picks a `~/bin/think` dispatcher per `--backend`, and writes
+  `/etc/sudoers.d/agent-<bare>`. Idempotent.
 - `scripts/setup-pi-ollama.sh` — discovers your installed ollama models
   via `ollama list` and writes an `ollama` provider entry into pi's
-  `~/.pi/agent/models.json`. Idempotent; backs up before writing;
-  supports `--print` and `--dry-run`.
+  `~/.pi/agent/models.json`. Cross-platform (Linux + macOS).
 
-**What doesn't work on macOS** (and what to use instead):
+**Linux-only features and macOS substitutes:**
 
 | Linux feature | macOS substitute |
 |---|---|
-| `scripts/new-agent.sh` (useradd + sudoers) | `scripts/new-agent-macos.sh` |
-| `subdo` `sudo`/`su` backends | `subdo` `local` backend (auto-selected) |
+| `scripts/new-agent.sh` (useradd) | `scripts/new-agent-macos.sh` (dscl) |
 | `examples/15_systemd_unit.service` | launchd plist (not shipped) |
 | `examples/04_watcher_inotify.sh` | auto-detects `fswatch` (`brew install fswatch`) |
 | `examples/16_mail_inbox.sh` | needs `formail` (`brew install mblaze`) |
-| Per-agent uid sandboxing | None — single operator, no boundary between agents |
-
-For OS-enforced isolation between agents, deploy on Linux. A $5/month VPS
-is enough — the whole stack runs in 32 MB of RAM.
 
 If anything in either path fails, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 

@@ -57,7 +57,7 @@ export AGENT_NAME=localtest
 export FOO_FROM_PROFILE=ok
 EOF
 
-check_contains "auto-selects local backend under SUBDO_AGENT_DIR" "backend=local" \
+check_contains "default backend is sudo (not auto-local)" "backend=sudo" \
   env SUBDO_AGENT_DIR="$AGENT_TMP" $SUBDO agent_localtest --debug --dry-run -- true
 
 check_contains "explicit SUBDO_BACKEND=local works" "backend=local" \

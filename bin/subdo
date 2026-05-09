@@ -16,10 +16,11 @@
 # By default uses `sudo -iu <user>` (sudoers-gated, login env). If already root,
 # uses `su - <user> -c ...` directly. Override with SUBDO_BACKEND=sudo|su|local.
 #
-# The `local` backend runs the command as the *current* user with the agent's
-# .profile sourced and HOME/PATH pointed at the agent dir. No sudo, no real
-# Unix user required — designed for macOS evaluation under SUBDO_AGENT_DIR.
-# Auto-selected when SUBDO_AGENT_DIR is set and the target isn't a real user.
+# The `local` backend (opt-in: SUBDO_BACKEND=local) runs the command as the
+# *current* user with the agent's .profile sourced and HOME pointed at
+# $SUBDO_AGENT_DIR/<name>/. No sudo, no real Unix user required. Useful for
+# quick eval / no-root development; for production isolation use sudo/su
+# with real users (scripts/new-agent.sh on Linux, new-agent-macos.sh on macOS).
 
 set -euo pipefail
 
@@ -46,11 +47,10 @@ OPTIONS
 
 ENVIRONMENT
   SUBDO_BACKEND    sudo (default for non-root) | su (default for root)
-                   | local (auto-selected when SUBDO_AGENT_DIR points at a
-                            directory that isn't a real Unix user — runs as
-                            the current user with the agent's .profile
-                            sourced and HOME/PATH pointed at the agent dir.
-                            No sudoers required. Used for macOS evaluation.)
+                   | local (opt-in; runs as the current user with the agent's
+                            .profile sourced and HOME pointed at the agent
+                            dir under SUBDO_AGENT_DIR. No sudoers required.
+                            Useful for quick eval / no-root dev.)
   SUBDO_AGENT_DIR  Directory listed by --list (default: scan /home and /Users)
 
 EXAMPLES
@@ -171,18 +171,7 @@ fi
 # --- choose backend ------------------------------------------------------
 backend="${SUBDO_BACKEND:-}"
 if [[ -z "$backend" ]]; then
-  # Auto-pick `local` when the target lives under SUBDO_AGENT_DIR and isn't
-  # a real Unix user. This is the macOS evaluation path: no useradd, no
-  # sudoers — just source the agent's .profile and exec.
-  if [[ -n "${SUBDO_AGENT_DIR:-}" \
-        && -d "$SUBDO_AGENT_DIR/$USER_NAME" \
-        ]] && ! id "$USER_NAME" >/dev/null 2>&1; then
-    backend="local"
-  elif [[ "$(id -u)" -eq 0 ]]; then
-    backend="su"
-  else
-    backend="sudo"
-  fi
+  if [[ "$(id -u)" -eq 0 ]]; then backend="su"; else backend="sudo"; fi
 fi
 
 case "$backend" in
