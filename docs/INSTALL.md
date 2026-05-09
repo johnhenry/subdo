@@ -216,6 +216,42 @@ If anything in either path fails, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ---
 
+## ollama Cloud (no code change required)
+
+ollama 0.9+ can route specific tags to ollama's hosted infrastructure
+instead of running locally. Useful when you want frontier models without
+the hardware. The `bin/think` dispatcher doesn't need to know — it's
+still `ollama run <model>` either way; the `:cloud` tag does the routing.
+
+```bash
+# 1. One-time auth (opens browser, links your ollama account)
+ollama signin
+
+# 2. Use a -cloud tag like any other model
+ollama run gpt-oss:20b-cloud "say hi" --hidethinking
+
+# 3. Wire an agent to it (idempotent re-bootstrap, only patches .profile)
+sudo bash scripts/new-agent-macos.sh agent_bob \
+  --backend ollama --model gpt-oss:20b-cloud --template agents/bob
+```
+
+Available cloud tags as of writing:
+
+| Tag | Effective params | Best for |
+|---|---|---|
+| `gpt-oss:20b-cloud` | 20B | fast triage, cheap synthesis |
+| `gpt-oss:120b-cloud` | 120B | strong synthesis |
+| `gemma4:31b-cloud` | 31B | balanced, Google |
+| `deepseek-v3.1:671b-cloud` | 671B | reasoning-heavy |
+| `kimi-k2:1t-cloud` | 1T | top tier |
+
+Mixing local and cloud across agents in one pipeline works — see
+[GUIDE.md § Composition](GUIDE.md#asymmetric-pipelines-cheap-upstream-smart-downstream)
+for the asymmetric pattern (local 2.3B for triage → cloud 20B for synthesis
+got the same final-answer quality as cloud-on-both-ends in our tests).
+
+---
+
 ## Where do API keys go?
 
 This is the single biggest gotcha for first-time users. **Do not put your

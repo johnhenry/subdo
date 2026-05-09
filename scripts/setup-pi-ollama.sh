@@ -29,12 +29,17 @@ usage() {
 $PROG — register an ollama provider in pi's models.json
 
 USAGE
-  $PROG [--print] [--dry-run] [--ollama-url URL]
+  $PROG [--print] [--dry-run] [--ollama-url URL] [--include-cloud]
 
 OPTIONS
   --print          print the new models.json to stdout, don't write
   --dry-run        write nothing, only show what would change
   --ollama-url URL ollama base URL (default: http://127.0.0.1:11434/v1)
+  --include-cloud  also register known ollama Cloud tags (gpt-oss:20b-cloud,
+                   gpt-oss:120b-cloud, gemma4:31b-cloud, deepseek-v3.1:671b-cloud,
+                   kimi-k2:1t-cloud). \`ollama list\` doesn't include these
+                   until you've used them at least once locally, so they're
+                   added from a known list. Requires \`ollama signin\` to use.
   -h, --help
 
 ENVIRONMENT
@@ -48,14 +53,27 @@ EOF
 PRINT_ONLY=0
 DRY_RUN=0
 OLLAMA_URL="http://127.0.0.1:11434/v1"
+INCLUDE_CLOUD=0
+
+# Cloud tags ollama routes to its hosted infrastructure. Maintained by
+# hand because there's no public API to list cloud-only tags. As of
+# 2026-05, these are what ollama.com/library exposes with -cloud suffix.
+CLOUD_TAGS=(
+  gpt-oss:20b-cloud
+  gpt-oss:120b-cloud
+  gemma4:31b-cloud
+  deepseek-v3.1:671b-cloud
+  kimi-k2:1t-cloud
+)
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --print)       PRINT_ONLY=1; shift ;;
-    --dry-run)     DRY_RUN=1;    shift ;;
-    --ollama-url)  OLLAMA_URL="$2"; shift 2 ;;
-    -h|--help)     usage; exit 0 ;;
-    *)             echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    --print)         PRINT_ONLY=1; shift ;;
+    --dry-run)       DRY_RUN=1;    shift ;;
+    --ollama-url)    OLLAMA_URL="$2"; shift 2 ;;
+    --include-cloud) INCLUDE_CLOUD=1; shift ;;
+    -h|--help)       usage; exit 0 ;;
+    *)               echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
 
@@ -84,7 +102,18 @@ if [[ ${#MODELS_LIST[@]} -eq 0 ]]; then
   exit 1
 fi
 
-echo "  found ${#MODELS_LIST[@]} ollama model(s):"
+if [[ "$INCLUDE_CLOUD" == 1 ]]; then
+  # Append cloud tags that aren't already in the local list.
+  for ctag in "${CLOUD_TAGS[@]}"; do
+    seen=0
+    for existing in "${MODELS_LIST[@]}"; do
+      [[ "$existing" == "$ctag" ]] && { seen=1; break; }
+    done
+    [[ $seen == 0 ]] && MODELS_LIST+=("$ctag")
+  done
+fi
+
+echo "  found ${#MODELS_LIST[@]} ollama model(s)$([[ $INCLUDE_CLOUD == 1 ]] && echo ' (incl. cloud)'):"
 for m in "${MODELS_LIST[@]}"; do echo "    - $m"; done
 
 # --- build the ollama provider object as JSON -----------------------------
