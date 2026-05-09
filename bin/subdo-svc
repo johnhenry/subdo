@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# subdo-svc — manage long-lived agent workers via systemd's agent@.service template.
+# subdo-svc — manage long-lived agent workers via the host OS supervisor.
 #
-# This is a thin convenience layer over `systemctl` for the agent@<name>
-# template (examples/15_systemd_unit.service). It is NOT a daemon; it is
-# a CLI that frontends operations you would otherwise type out.
+# A thin convenience layer over `systemctl` (Linux) or `launchctl` (macOS).
+# It is NOT a daemon; it's a CLI that frontends operations you'd otherwise
+# type out. We deliberately don't introduce a new control-plane process —
+# the host's supervisor already handles process lifetime; subdo-svc just
+# unifies the verb names across both platforms.
 #
-# We deliberately do not introduce a new control-plane process. systemd
-# already supervises agent workers; the cognition ABI handles routing.
-# What was missing was a single command for operators to remember.
-#
-# Linux only (systemd). On macOS, prints a clear "use launchctl directly"
-# message and refuses to guess at a translation.
+# Linux: wraps systemctl + journalctl with the `agent@<bare>.service`
+# template (examples/15_systemd_unit.service).
+# macOS: wraps launchctl + `log show` with the
+# `com.subdo.agent.<bare>` label (examples/15b_launchd.plist.example).
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -49,12 +49,26 @@ EXAMPLES
   sudo $PROG pause agent_alice --reason "anomaly under investigation"
 
 WHAT THIS WRAPS
-  systemctl <verb> agent@<bare>.service        # for the action verbs
-  journalctl -u agent@<bare>.service           # for logs
-  systemctl list-units 'agent@*.service'       # for list
+  Linux (systemd):
+    systemctl <verb> agent@<bare>.service        # action verbs
+    journalctl -u agent@<bare>.service           # logs
+    systemctl list-units 'agent@*.service'       # list
+
+  macOS (launchd):
+    launchctl kickstart system/com.subdo.agent.<bare>     # start
+    launchctl kill SIGTERM system/com.subdo.agent.<bare>  # stop
+    launchctl kickstart -k system/com.subdo.agent.<bare>  # restart
+    launchctl bootstrap system <plist>                    # enable
+    launchctl bootout system/com.subdo.agent.<bare>       # disable
+    launchctl print system/com.subdo.agent.<bare>         # status
+    log show --predicate 'subsystem=="com.subdo.agent.<bare>"' \
+        --last 1h                                          # logs
+    log stream --predicate '...'                           # logs -f
 
   Bare name = strip leading "agent_" if present (so 'agent_alice' and
-  'alice' both target agent@alice.service).
+  'alice' both target the same service).
+
+  macOS service plist template lives at examples/15b_launchd.plist.example.
 
 DESIGN NOTE
   This is one of the shim family — same shape as subdo-finger, subdo-w,
@@ -93,41 +107,55 @@ bare() {
   case "$1" in agent_*) echo "${1#agent_}" ;; *) echo "$1" ;; esac
 }
 
-# --- platform checks for non-help verbs ---------------------------------
-case "$(uname -s)" in
-  Linux) ;;
-  Darwin)
-    if (( DRY == 0 )); then
-      cat <<'EOF' >&2
-subdo-svc: macOS detected — this script wraps systemd, which is Linux-only.
-
-For macOS, manage agent workers directly with launchctl:
-
-  sudo launchctl bootstrap system /Library/LaunchDaemons/agent.alice.plist
-  sudo launchctl bootout  system/agent.alice
-  sudo launchctl print    system/agent.alice
-  log show --predicate 'process == "agent_alice"' --last 1h
-
-Or use --dry-run to see what subdo-svc would have run on Linux.
-EOF
-      exit 2
-    fi
-    ;;
-  *)
-    if (( DRY == 0 )); then
-      echo "subdo-svc: unsupported platform '$(uname -s)' — Linux required" >&2
-      exit 2
-    fi
-    ;;
-esac
-
-# --- systemd availability check (skipped under --dry-run) ---------------
-if (( DRY == 0 )); then
-  if ! command -v systemctl >/dev/null 2>&1; then
-    echo "subdo-svc: systemctl not found (install systemd, or use --dry-run)" >&2
-    exit 127
-  fi
+# --- platform detection -------------------------------------------------
+# --dry-run shows what the *current* platform would run, not a hypothetical
+# Linux command. Use SUBDO_SVC_PLATFORM to override (useful for testing
+# the Linux dispatcher's output on a macOS dev box, or vice versa).
+PLATFORM="${SUBDO_SVC_PLATFORM:-}"
+if [[ -z "$PLATFORM" ]]; then
+  case "$(uname -s)" in
+    Linux)  PLATFORM="linux" ;;
+    Darwin) PLATFORM="macos" ;;
+    *)
+      echo "subdo-svc: unsupported platform '$(uname -s)' (set SUBDO_SVC_PLATFORM=linux|macos for --dry-run)" >&2
+      exit 2 ;;
+  esac
 fi
+
+# --- backend availability (skipped under --dry-run) ----------------------
+if (( DRY == 0 )); then
+  case "$PLATFORM" in
+    linux)
+      command -v systemctl >/dev/null 2>&1 || {
+        echo "subdo-svc: systemctl not found (install systemd, or --dry-run)" >&2
+        exit 127
+      }
+      ;;
+    macos)
+      command -v launchctl >/dev/null 2>&1 || {
+        echo "subdo-svc: launchctl not found — wrong macOS?" >&2
+        exit 127
+      }
+      ;;
+  esac
+fi
+
+# launchctl service-target. system/<label> for /Library/LaunchDaemons,
+# gui/<uid>/<label> for ~/Library/LaunchAgents. We default to system but
+# fall back to gui/$UID if the label isn't loaded in system. This matches
+# how operators usually want it: "I bootstrapped it, now find it for me."
+launchd_target() {
+  local label="$1"
+  if launchctl print "system/$label" >/dev/null 2>&1; then
+    echo "system/$label"
+  elif launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
+    echo "gui/$UID/$label"
+  else
+    # Default to system for write-side ops (start/stop) so the right
+    # error message ("not loaded") surfaces on a missing service.
+    echo "system/$label"
+  fi
+}
 
 # --- run -----------------------------------------------------------------
 run() {
@@ -140,19 +168,150 @@ run() {
   fi
 }
 
-case "$VERB" in
-  list)
+# Run, but allow output capture (for verbs that post-process). Returns
+# launchctl's exit code. Used for is-active / logs which need to inspect
+# rather than just exec.
+run_capture() {
+  if (( DRY )); then
+    printf '%s' "would run:"
+    for a in "$@"; do printf ' %q' "$a"; done
+    printf '\n'
+    return 0
+  fi
+  "$@"
+}
+
+# --- dispatch ------------------------------------------------------------
+case "$VERB:$PLATFORM" in
+
+  # ============ list ============
+  list:linux)
     run systemctl ${USER_MODE:+$USER_MODE} list-units 'agent@*.service' --no-pager --all
     ;;
-  status)
+  list:macos)
+    # launchctl list shows label + pid + status for everything in our
+    # domain. Filter to the com.subdo.agent.* prefix.
+    if (( DRY )); then
+      printf 'would run: launchctl list | awk %q\n' "/com.subdo.agent\\./"
+    else
+      launchctl list | awk 'NR==1 || /com\.subdo\.agent\./'
+    fi
+    ;;
+
+  # ============ status ============
+  status:linux)
     [[ -n "$AGENT" ]] || { echo "$PROG: status needs <agent>" >&2; exit 2; }
     run systemctl ${USER_MODE:+$USER_MODE} status "agent@$(bare "$AGENT").service"
     ;;
-  start|stop|restart|enable|disable|is-active)
-    [[ -n "$AGENT" ]] || { echo "$PROG: $VERB needs <agent>" >&2; exit 2; }
-    run systemctl ${USER_MODE:+$USER_MODE} "$VERB" "agent@$(bare "$AGENT").service"
+  status:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: status needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    target=$(launchd_target "$label")
+    run launchctl print "$target"
     ;;
-  logs)
+
+  # ============ start (kickstart on macOS — already-bootstrapped) ============
+  start:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: start needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} start "agent@$(bare "$AGENT").service"
+    ;;
+  start:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: start needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    target=$(launchd_target "$label")
+    run launchctl kickstart "$target"
+    ;;
+
+  # ============ stop (SIGTERM on macOS) ============
+  stop:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: stop needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} stop "agent@$(bare "$AGENT").service"
+    ;;
+  stop:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: stop needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    target=$(launchd_target "$label")
+    run launchctl kill SIGTERM "$target"
+    ;;
+
+  # ============ restart (kickstart -k on macOS) ============
+  restart:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: restart needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} restart "agent@$(bare "$AGENT").service"
+    ;;
+  restart:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: restart needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    target=$(launchd_target "$label")
+    # -k = kill the running instance first, then start a new one.
+    run launchctl kickstart -k "$target"
+    ;;
+
+  # ============ enable / disable ============
+  enable:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: enable needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} enable "agent@$(bare "$AGENT").service"
+    ;;
+  enable:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: enable needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    # Two steps on macOS: bootstrap loads the plist, enable removes any
+    # previous "disabled" override. We assume the plist already lives at
+    # /Library/LaunchDaemons (system) — see examples/15b_launchd.plist.example.
+    plist="/Library/LaunchDaemons/$label.plist"
+    if (( DRY )); then
+      printf 'would run: launchctl bootstrap system %q && launchctl enable system/%s\n' "$plist" "$label"
+    else
+      [[ -f "$plist" ]] || {
+        echo "$PROG: plist not found at $plist" >&2
+        echo "       copy from examples/15b_launchd.plist.example, fill in placeholders" >&2
+        exit 1
+      }
+      launchctl bootstrap system "$plist" 2>/dev/null || true
+      exec launchctl enable "system/$label"
+    fi
+    ;;
+
+  disable:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: disable needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} disable "agent@$(bare "$AGENT").service"
+    ;;
+  disable:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: disable needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    if (( DRY )); then
+      printf 'would run: launchctl disable system/%s && launchctl bootout system/%s\n' "$label" "$label"
+    else
+      launchctl disable "system/$label" 2>/dev/null || true
+      exec launchctl bootout "system/$label"
+    fi
+    ;;
+
+  # ============ is-active ============
+  is-active:linux)
+    [[ -n "$AGENT" ]] || { echo "$PROG: is-active needs <agent>" >&2; exit 2; }
+    run systemctl ${USER_MODE:+$USER_MODE} is-active "agent@$(bare "$AGENT").service"
+    ;;
+  is-active:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: is-active needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    target=$(launchd_target "$label")
+    if (( DRY )); then
+      printf 'would run: launchctl print %s | grep state\n' "$target"
+    else
+      # `launchctl print` includes a "state = running" line for live
+      # services. Exit 0 iff that line says running.
+      out=$(launchctl print "$target" 2>/dev/null) || exit 1
+      if grep -qE "^[[:space:]]*state = running" <<<"$out"; then
+        echo active; exit 0
+      else
+        echo inactive; exit 1
+      fi
+    fi
+    ;;
+
+  # ============ logs ============
+  logs:linux)
     [[ -n "$AGENT" ]] || { echo "$PROG: logs needs <agent>" >&2; exit 2; }
     if (( DRY )); then
       printf 'would run: journalctl -u %q' "agent@$(bare "$AGENT").service"
@@ -162,7 +321,32 @@ case "$VERB" in
       exec journalctl -u "agent@$(bare "$AGENT").service" "${EXTRA[@]}"
     fi
     ;;
-  pause)
+  logs:macos)
+    [[ -n "$AGENT" ]] || { echo "$PROG: logs needs <agent>" >&2; exit 2; }
+    label="com.subdo.agent.$(bare "$AGENT")"
+    # Translate -f to `log stream`, otherwise `log show`. Default last 1h.
+    follow=0
+    n=""
+    args=("${EXTRA[@]:-}")
+    for a in "${args[@]:-}"; do
+      [[ "$a" == "-f" ]] && follow=1
+    done
+    pred="subsystem == \"$label\" OR process CONTAINS \"agent_$(bare "$AGENT")\""
+    if (( DRY )); then
+      if (( follow )); then
+        printf 'would run: log stream --predicate %q\n' "$pred"
+      else
+        printf 'would run: log show --predicate %q --last 1h\n' "$pred"
+      fi
+    elif (( follow )); then
+      exec log stream --predicate "$pred"
+    else
+      exec log show --predicate "$pred" --last 1h
+    fi
+    ;;
+
+  # ============ pause / resume — same on both platforms ============
+  pause:*)
     [[ -n "$AGENT" ]] || { echo "$PROG: pause needs <agent>" >&2; exit 2; }
     if (( DRY )); then
       printf 'would defer to: subdo-pause %s %s\n' "$AGENT" "${EXTRA[*]:-}"
@@ -170,7 +354,7 @@ case "$VERB" in
       exec "$(dirname "$0")/subdo-pause" "$AGENT" "${EXTRA[@]}"
     fi
     ;;
-  resume)
+  resume:*)
     [[ -n "$AGENT" ]] || { echo "$PROG: resume needs <agent>" >&2; exit 2; }
     if (( DRY )); then
       printf 'would defer to: subdo-resume %s\n' "$AGENT"
@@ -178,8 +362,9 @@ case "$VERB" in
       exec "$(dirname "$0")/subdo-resume" "$AGENT"
     fi
     ;;
+
   *)
-    echo "$PROG: unknown verb '$VERB' (try $PROG --help)" >&2
+    echo "$PROG: unknown verb '$VERB' on $PLATFORM (try $PROG --help)" >&2
     exit 2
     ;;
 esac
