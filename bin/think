@@ -143,12 +143,24 @@ case "$backend" in
     # when piped — the bytes survive a pipe, and downstream agents see
     # garbage like "1DK" / "7DK" mid-output. The sed pattern matches
     # CSI sequences (ESC[ ... letter); BSD and GNU sed both accept the
-    # \x1b escape inside an ANSI-C $'...' string. Skip the strip when
-    # output is a tty (preserves the nice streaming UX in interactive use).
+    # \x1b escape inside an ANSI-C $'...' string.
+    #
+    # Three modes:
+    #  1. Interactive (stdout is a tty)   — exec direct, keep streaming UX.
+    #  2. Pipeline (stdout is not a tty)  — strip ANSI from stdout AND
+    #                                        discard ollama's spinner on
+    #                                        stderr (it'd pollute logs and
+    #                                        any 2>&1 merge). Exit code
+    #                                        still propagates.
+    #  3. AGENT_VERBOSE=1                 — keep stderr visible regardless
+    #                                        (debugging, latency hunts).
     if [[ -t 1 ]]; then
       exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
-    else
+    elif [[ "${AGENT_VERBOSE:-0}" == "1" ]]; then
       ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
+        | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
+    else
+      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" 2>/dev/null \
         | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
     fi
     ;;
