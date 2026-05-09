@@ -160,15 +160,24 @@ scripts/new-agent-macos.sh agent_alice --backend pu.sh
 subdo --list                                  # → agent_alice ...
 subdo-finger agent_alice                      # → identity + plan + project
 
-# Run it (subdo proper needs a real Unix user; on macOS source the profile)
-( source ~/agents-eval/agent_alice/.profile \
-  && PATH="$HOME/agents-eval/agent_alice/bin:$PATH" \
-  && think "say hi in five words" )
+# Run it — subdo auto-selects the `local` backend when SUBDO_AGENT_DIR is
+# set and the target isn't a real Unix user. No sudo, no sudoers; the agent's
+# .profile is sourced, HOME points at the agent dir, and the command runs
+# as you.
+subdo agent_alice think "say hi in five words"
 ```
 
-The macOS path skips `useradd` and `/etc/sudoers.d` because `dscl` + SIP make
-them awkward to script. Everything in [`docs/INSTALL.md § macOS`](docs/INSTALL.md#macos--evaluation-only)
-explains the trade-off; for production multi-user isolation, deploy on Linux.
+Two scripts, one per platform:
+
+- **Linux** — `scripts/new-agent.sh`: real Unix user via `useradd`, sudoers
+  drop-in, `subdo` defaults to `sudo -iu` (kernel-enforced isolation per agent).
+- **macOS** — `scripts/new-agent-macos.sh`: agent dir under
+  `$SUBDO_AGENT_DIR`, no new user. `subdo` auto-selects `backend=local` and
+  runs as you with the agent's `.profile` sourced (no sudo, no sudoers,
+  no kernel isolation between agents).
+
+For production multi-tenant isolation, use Linux. For development,
+evaluation, or a single-operator host, the macOS path is fine.
 
 ---
 

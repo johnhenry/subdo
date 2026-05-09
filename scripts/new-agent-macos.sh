@@ -7,10 +7,11 @@
 # Idempotent. Safe to re-run; never destroys files.
 #
 # Why a separate script?
-#   The Linux flow (scripts/new-agent.sh) uses useradd, /etc/sudoers.d, and
-#   chown root:root — none of which port to macOS (SIP, no useradd, dscl
-#   is invasive). On macOS the realistic path is the SUBDO_AGENT_DIR
-#   sandbox documented in docs/INSTALL.md § macOS. This script automates it.
+#   macOS isn't designed for non-interactive system-account creation, and
+#   we don't need it: subdo's `local` backend runs the agent as the current
+#   user with the agent's .profile sourced and HOME pointed at the agent
+#   dir. So this script just creates that dir under $SUBDO_AGENT_DIR — no
+#   user, no sudoers, no root required. Linux users see scripts/new-agent.sh.
 #
 # Usage:
 #   scripts/new-agent-macos.sh agent_alice
@@ -74,10 +75,11 @@ case "$(uname -s)" in
   Darwin) ;;
   Linux)
     cat <<EOF >&2
-$PROG: this is the macOS bootstrap. On Linux, prefer:
+$PROG: this is the macOS bootstrap. On Linux, use:
   sudo scripts/new-agent.sh "$1"
-which creates a real Unix user with sudoers gating. The macOS path skips
-both because dscl + SIP make them awkward to script.
+which creates a real Unix user with sudoers gating (kernel-enforced
+isolation per agent). The macOS path skips both — subdo's `local`
+backend runs the agent as the current user with its profile sourced.
 EOF
     exit 2 ;;
   *)
@@ -288,16 +290,17 @@ Try it (in a shell where SUBDO_AGENT_DIR is exported):
   subdo-w
   subdo-id $USER_NAME
 
-Run it directly (no sudo, no sudoers — current user, agent profile sourced):
-  ( source "$HOME_DIR/.profile" && PATH="$HOME_DIR/bin:\$PATH" think "hello world" )
+Run it (subdo auto-selects the 'local' backend on macOS — no sudo, no
+sudoers, runs as you with the agent's .profile sourced and HOME pointed
+at the agent dir):
+  subdo $USER_NAME think "hello world"
 
 State:
   home    : $HOME_DIR
   backend : $BACKEND ($MODEL)
   template: $TEMPLATE
 
-Note: The full \`subdo $USER_NAME think ...\` invocation needs a real Unix
-user (sudoers-gated). For real exec on macOS, deploy on Linux.
+For multi-user isolation (real Unix users, sudoers gating), deploy on Linux.
 EOF
   exit 0
 else
