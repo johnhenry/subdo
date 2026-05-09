@@ -137,7 +137,20 @@ case "$backend" in
     # at the source. Set AGENT_KEEP_THINK=1 to keep reasoning (debugging).
     flags=()
     [[ "${AGENT_KEEP_THINK:-0}" == "1" ]] || flags+=(--hidethinking)
-    exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+
+    # Strip ANSI escape sequences from ollama's stdout. ollama 0.23.1
+    # emits cursor-control codes (\e[<n>D, \e[K) for streaming UX even
+    # when piped — the bytes survive a pipe, and downstream agents see
+    # garbage like "1DK" / "7DK" mid-output. The sed pattern matches
+    # CSI sequences (ESC[ ... letter); BSD and GNU sed both accept the
+    # \x1b escape inside an ANSI-C $'...' string. Skip the strip when
+    # output is a tty (preserves the nice streaming UX in interactive use).
+    if [[ -t 1 ]]; then
+      exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+    else
+      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
+        | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
+    fi
     ;;
 
   pi)
