@@ -16,8 +16,14 @@ while IFS=$'\t' read -r u home; do
   if [[ ! -f "$hb" ]]; then
     printf 'STALE\t%s\tnever ran\n' "$u"; fail=1; continue
   fi
-  last=$(date -d "$(cat "$hb")" +%s 2>/dev/null || \
-         date -j -f "%Y-%m-%dT%H:%M:%S%z" "$(cat "$hb")" +%s 2>/dev/null) || {
+  ts=$(cat "$hb")
+  # Linux: GNU `date -d` parses ISO-8601 natively, including "-07:00".
+  # macOS BSD `date -j -f "%z"` rejects the colon in the tz offset, so
+  # strip it before parsing on that path. `.profile`'s `date -Iseconds`
+  # writes "2026-05-09T15:28:05-07:00" on both platforms.
+  ts_bsd=$(printf '%s' "$ts" | sed -E 's/([+-][0-9]{2}):([0-9]{2})$/\1\2/')
+  last=$(date -d "$ts" +%s 2>/dev/null || \
+         date -j -f "%Y-%m-%dT%H:%M:%S%z" "$ts_bsd" +%s 2>/dev/null) || {
     printf 'WARN\t%s\tunparseable timestamp\n' "$u"; continue
   }
   age=$((NOW - last))
