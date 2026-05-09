@@ -103,8 +103,13 @@ list_agents() {
     for d in "$root"/*; do
       [[ -d "$d" ]] || continue
       local u; u="$(basename "$d")"
-      # show users that have at least one agent-ish marker
-      if [[ -f "$d/.profile" || -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]]; then
+      # Show users that have agent-specific markers. We deliberately do
+      # NOT count `.profile` (every macOS user has one, including the
+      # operator running subdo) or `.agent_last_run` (any process can
+      # accidentally drop one). The three markers below are written by
+      # the new-agent bootstrap, so at least one being present means
+      # this directory was deliberately set up as an agent home.
+      if [[ -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]]; then
         printf "%s\t%s\n" "$u" "$d"
       fi
     done
