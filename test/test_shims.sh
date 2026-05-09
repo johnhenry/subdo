@@ -168,12 +168,27 @@ echo
 echo "[subdo-svc]"
 run_check "svc --help works"            "subdo-svc"      "$BIN/subdo-svc" --help
 run_status "svc no-args exits 2"        2                "$BIN/subdo-svc"
-run_check "svc --dry-run start composes systemctl" "systemctl start" \
-  "$BIN/subdo-svc" --dry-run start agent_alice
-run_check "svc strips agent_ prefix"    "agent@alice"    "$BIN/subdo-svc" --dry-run start alice
-run_check "svc --dry-run logs uses journalctl" "journalctl"    "$BIN/subdo-svc" --dry-run logs alice -n 50
-run_check "svc --dry-run list uses systemctl"  "systemctl"     "$BIN/subdo-svc" --dry-run list
-run_status "svc unknown verb without --dry-run on macOS rejects" 2 "$BIN/subdo-svc" bogus alice
+# Linux backend (force via SUBDO_SVC_PLATFORM=linux so the test runs on
+# either host).
+run_check "svc linux start uses systemctl" "systemctl start" \
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run start agent_alice"
+run_check "svc linux strips agent_ prefix" "agent@alice" \
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run start alice"
+run_check "svc linux logs uses journalctl" "journalctl" \
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run logs alice -n 50"
+run_check "svc linux list uses systemctl"  "systemctl" \
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run list"
+# macOS backend.
+run_check "svc macos start uses launchctl" "launchctl kickstart" \
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run start agent_alice"
+run_check "svc macos strips agent_ prefix" "com.subdo.agent.alice" \
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run start alice"
+run_check "svc macos logs uses log stream/show" "log " \
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run logs alice"
+run_check "svc macos list filters launchctl" "launchctl list" \
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run list"
+# Cross-platform.
+run_status "svc unknown verb exits 2" 2 "$BIN/subdo-svc" bogus alice
 run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/subdo-svc" --dry-run pause agent_alice
 run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/subdo-svc" --dry-run resume agent_alice
 
