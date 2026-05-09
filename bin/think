@@ -128,7 +128,16 @@ case "$backend" in
 
     # ollama's CLI took a system-prompt flag in some versions; for
     # portability we prefix the system prompt onto the user prompt.
-    exec ollama run "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+    #
+    # Reasoning models (qwen3, deepseek-r1, gpt-oss) leak their chain-of-
+    # thought to stdout by default; in a pipeline that trace becomes the
+    # next agent's input and confuses smaller models downstream. ollama
+    # 0.9+ exposes --hidethinking which suppresses both formats
+    # (<think> XML and qwen3's "Thinking... / ...done thinking." markers)
+    # at the source. Set AGENT_KEEP_THINK=1 to keep reasoning (debugging).
+    flags=()
+    [[ "${AGENT_KEEP_THINK:-0}" == "1" ]] || flags+=(--hidethinking)
+    exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
     ;;
 
   pi)
