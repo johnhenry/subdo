@@ -125,9 +125,10 @@ sudo chmod 600 /home/agent_alice/.pu.env
 subdo agent_alice pu.sh "say hello in five words"
 ```
 
-Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` — note this
-won't include sudoers/agent-creation; for that flow use
-[`SUBDO_AGENT_DIR`](docs/INSTALL.md#per-user-no-root-install).
+No-root variant: `PREFIX=$HOME/.local ./install.sh` puts the shims in
+`~/.local/bin`. Without sudoers you can't run `new-agent.sh` or use the
+`sudo` backend — follow the macOS recipe below instead, which works
+identically on Linux when there's no real `agent_*` user to target.
 
 If anything fails, see **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** —
 organised by the literal error string you'll see.
