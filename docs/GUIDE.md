@@ -411,6 +411,32 @@ This is the payoff for keeping the metaphor disciplined. If you'd built one
 god-object `agentctl` instead, every cross-cut would be a flag combination
 to remember.
 
+#### Asymmetric pipelines — cheap upstream, smart downstream
+
+The default mental model is "every agent has its own backend, configured
+once, used forever." That's right. But the *choice* of backend per agent
+in a multi-stage pipeline is itself a design knob worth using.
+
+A two-stage triage → synthesis pipeline gives the upstream agent
+narrowly-scoped work: take messy input, emit a clean structured list.
+The downstream agent does the actual cognition: synthesize, recommend,
+decide. We A/B-tested this on the alice → bob log-triage pipeline:
+
+| alice (triage) | bob (synthesis) | Final answer quality |
+|---|---|---|
+| `gpt-oss:20b-cloud` | `gpt-oss:120b-cloud` | "Free up RAM and clear disk space to resolve the *ERR: OOM* and *ERR: disk full* errors." |
+| `gemma4:e2b` (local 2.3B) | `gpt-oss:20b-cloud` | "Free up memory and delete or archive files to clear disk space, addressing *ERR: OOM* and *ERR: disk full*." |
+
+Indistinguishable, sometimes the cheaper alice is *more specific*. The
+takeaway: **put the cheap model where the input is messy, the
+expensive model where the judgment lives.** At any real volume, alice
+sees 100% of inputs and bob sees only the pre-classified subset, so a
+small alice multiplies its savings.
+
+The same shape generalizes — small classifiers gating big models is a
+pattern from production ML; here it's just expressed as Unix users with
+different `AGENT_MODEL` values, talking through pipes.
+
 ### Human coexistence — FAQ
 
 The "agents are Unix users" framing implies questions about how humans
