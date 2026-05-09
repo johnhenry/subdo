@@ -482,12 +482,16 @@ EOF
   chmod +x "$HTMP/handler-wrapper"
 
   SOCK="$HTMP/test.sock"
-  socat UNIX-LISTEN:"$SOCK",fork EXEC:"$HTMP/handler-wrapper" >/dev/null 2>&1 &
+  # -t 5: keep the half-closed socket open for up to 5s so the EXEC child
+  # has time to write its response before socat tears the connection down.
+  # Without this the test races on macOS (socat's default 0.5s is too short
+  # when the handler-wrapper has to fork through bash + python).
+  socat -t 5 UNIX-LISTEN:"$SOCK",fork EXEC:"$HTMP/handler-wrapper" >/dev/null 2>&1 &
   SOCAT_PID=$!
   for i in 1 2 3 4 5; do [[ -S "$SOCK" ]] && break; sleep 0.2; done
 
   out="$(echo '{"jsonrpc":"2.0","id":99,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"hi via sock"}]}}}' \
-         | socat - UNIX-CONNECT:"$SOCK" 2>/dev/null)"
+         | socat -t 5 - UNIX-CONNECT:"$SOCK" 2>/dev/null)"
   if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("id")==99 and "result" in r else 1)' 2>/dev/null; then
     ok "handler: round-trips message/send over a real Unix socket"
   else
