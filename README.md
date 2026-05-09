@@ -134,6 +134,44 @@ organised by the literal error string you'll see.
 
 ---
 
+## Install (macOS, no root)
+
+```bash
+git clone https://github.com/johnhenry/subdo.git && cd subdo
+
+brew install bash jq socat                    # bash 4+, plus what tests need
+PREFIX=$HOME/.local ./install.sh              # → 14 shims into ~/.local/bin
+
+# Persistent shell setup (one line — points the shims at a sandbox dir)
+echo 'export SUBDO_AGENT_DIR="$HOME/agents-eval"' >> ~/.zshrc
+
+# Pick a backend:
+#   A) ollama (local, free, offline) — installs nothing else
+brew install --cask ollama && ollama serve &
+ollama pull qwen3:0.6b                        # ~520 MB; smallest sensible model
+scripts/setup-pi-ollama.sh                    # registers ollama as a pi provider
+scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+
+#   B) pu.sh (any cloud LLM) — needs an API key
+curl -sL https://pu.dev/pu.sh -o ~/.local/bin/pu.sh && chmod +x ~/.local/bin/pu.sh
+scripts/new-agent-macos.sh agent_alice --backend pu.sh
+
+# Verify
+subdo --list                                  # → agent_alice ...
+subdo-finger agent_alice                      # → identity + plan + project
+
+# Run it (subdo proper needs a real Unix user; on macOS source the profile)
+( source ~/agents-eval/agent_alice/.profile \
+  && PATH="$HOME/agents-eval/agent_alice/bin:$PATH" \
+  && think "say hi in five words" )
+```
+
+The macOS path skips `useradd` and `/etc/sudoers.d` because `dscl` + SIP make
+them awkward to script. Everything in [`docs/INSTALL.md § macOS`](docs/INSTALL.md#macos--evaluation-only)
+explains the trade-off; for production multi-user isolation, deploy on Linux.
+
+---
+
 ## Where do API keys go?
 
 This is the **single most common first-run blocker.** The sudoers template

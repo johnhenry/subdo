@@ -281,21 +281,62 @@ macOS support is real but limited:
 **Recommended macOS workflow:**
 
 ```bash
-# 1. Install via Homebrew + the no-root install
-brew install bash       # gets you bash 4+
+# 1. Prereqs (bash 4+, jq for setup-pi-ollama, socat for tests)
+brew install bash jq socat
+
+# 2. Per-user install — drops 14 shims into ~/.local/bin
 PREFIX=$HOME/.local ./install.sh
 
-# 2. Use SUBDO_AGENT_DIR for evaluation
-mkdir -p ~/agents-eval
-cp -r agents/. ~/agents-eval/
-echo 'export SUBDO_AGENT_DIR=~/agents-eval' >> ~/.zshrc
+# 3. Persistent shell setup (one line)
+echo 'export SUBDO_AGENT_DIR="$HOME/agents-eval"' >> ~/.zshrc
+exec zsh                # reload, or open a new terminal
 
-# 3. Iterate on agent dotfiles, run the shims, run examples that work
-subdo-finger alice
-SUBDO_AGENT_DIR=~/agents-eval bash bin/subdo-w
+# 4. Pick ONE backend.
 
-# 4. When ready, deploy to Linux for real subdo execution
+#    A) Ollama — local, free, no API key, offline.
+brew install --cask ollama && ollama serve &
+ollama pull qwen3:0.6b                  # ~520 MB; smallest sane choice
+scripts/setup-pi-ollama.sh              # exposes installed models to pi too
+scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+
+#    B) pu.sh — any cloud LLM, requires API key.
+curl -sL https://pu.dev/pu.sh -o ~/.local/bin/pu.sh && chmod +x ~/.local/bin/pu.sh
+scripts/new-agent-macos.sh agent_alice --backend pu.sh
+echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
+chmod 600 ~/agents-eval/agent_alice/.pu.env
+
+#    C) pi — heavier agent loop with sessions / AGENTS.md awareness.
+npm i -g @mariozechner/pi-coding-agent
+scripts/setup-pi-ollama.sh              # if you want to use local models via pi
+scripts/new-agent-macos.sh agent_alice --backend pi --model ollama/qwen3:0.6b
+
+# 5. Verify
+subdo --list                            # → agent_alice ...
+subdo-finger agent_alice                # full identity card
+bash scripts/check.sh                   # 95+ smoke tests
+
+# 6. Run it. `subdo` itself needs a real Unix user (sudoers-gated), which
+#    macOS doesn't make easy. The macOS workaround: source the agent's
+#    profile and exec `think` directly as your own user.
+( source ~/agents-eval/agent_alice/.profile \
+  && PATH="$HOME/agents-eval/agent_alice/bin:$PATH" \
+  && think "say hi in five words" )
+
+# 7. When ready, deploy to Linux for real `subdo agent_alice ...` exec.
 ```
+
+**What each new script does:**
+
+- `scripts/new-agent-macos.sh` — counterpart to `scripts/new-agent.sh`,
+  but creates an agent under `$SUBDO_AGENT_DIR` (default `~/agents-eval/`)
+  instead of `useradd`. Picks a `~/bin/think` dispatcher per `--backend`
+  and patches the agent's `.profile` so `AGENT_MODEL` / `BACKEND` /
+  `LOCAL_MODEL` match. Idempotent; `--force` to overwrite.
+- `scripts/setup-pi-ollama.sh` — discovers your installed ollama models
+  via `ollama list` and writes an `ollama` provider entry into pi's
+  `~/.pi/agent/models.json`. After running, `pi --provider ollama --model
+  <name>` routes to the local daemon. Idempotent; backs up `models.json`
+  before writing; supports `--print` and `--dry-run`.
 
 If you need a Linux box for serious testing, a $5/month VPS is fine — the
 whole stack runs in 32 MB of RAM.

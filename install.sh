@@ -75,10 +75,37 @@ if [[ "$fail" -gt 0 ]]; then
   exit 1
 fi
 
-cat <<EOF
-✓ install complete
+echo "✓ install complete"
+echo
 
-Next steps:
+case "$(uname -s)" in
+  Darwin)
+    cat <<EOF
+Next steps (macOS — no useradd / no sudoers):
+  1. Verify              : subdo --version && subdo --help
+  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_shims.sh
+  3. Persistent agent dir: echo 'export SUBDO_AGENT_DIR="\$HOME/agents-eval"' >> ~/.zshrc
+  4. Pick a backend:
+     • ollama (local)    : brew install --cask ollama && ollama serve &
+                           ollama pull qwen3:0.6b
+                           scripts/setup-pi-ollama.sh
+                           scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+     • pu.sh (cloud)     : curl -sL pu.dev/pu.sh -o $PREFIX/bin/pu.sh && chmod +x $PREFIX/bin/pu.sh
+                           scripts/new-agent-macos.sh agent_alice --backend pu.sh
+                           echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
+                           chmod 600 ~/agents-eval/agent_alice/.pu.env
+  5. First call          : ( source ~/agents-eval/agent_alice/.profile \\
+                             && PATH="\$HOME/agents-eval/agent_alice/bin:\$PATH" \\
+                             && think "hello" )
+
+  Note: \`subdo agent_alice ...\` itself needs a real Unix user (sudoers-gated);
+  macOS makes that awkward. The source-profile pattern above is the macOS path.
+  For real \`subdo\` exec, deploy on Linux.
+EOF
+    ;;
+  *)
+    cat <<EOF
+Next steps (Linux):
   1. Verify              : subdo --version && subdo --help
   2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_shims.sh
   3. Install sudoers     : sudo install -m 0440 -o root -g root \\
@@ -87,6 +114,11 @@ Next steps:
   4. Install pu.sh       : curl -sL pu.dev/pu.sh -o $PREFIX/bin/pu.sh && chmod +x $PREFIX/bin/pu.sh
   5. Create first agent  : sudo scripts/new-agent.sh agent_alice
   6. First call          : subdo agent_alice pu.sh "hello"
+EOF
+    ;;
+esac
+
+cat <<EOF
 
 Documentation:
   README.md          — overview + 60-second tour
