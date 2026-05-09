@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# subdo-talk — agent-aware `talk(1)` replacement: synchronous req/resp.
+#
+# In old Unix, `talk user` opened a split-screen synchronous chat between
+# two logged-in users: one types, the other sees it; the other types,
+# the first sees it. Both parties are present; the conversation is
+# bidirectional and roughly real-time.
+#
+# `subdo-talk` keeps that *shape* for talking to an agent: you send a
+# message, the agent processes it (cognition runs), the agent replies,
+# you see the answer. Synchronous, request/response, blocking until the
+# agent is done.
+#
+# This program used to be called `subdo-write`, but write(1)'s actual
+# semantics are fire-and-forget — the recipient never has to reply.
+# `subdo-write` now does that (appends to an inbox); `subdo-talk` is the
+# synchronous chat. Picking the right one matters: in pipelines, you
+# almost always want `subdo agent_X think ...` directly (which is what
+# `subdo-talk` reduces to). Use `subdo-write` when you want to leave a
+# note for an agent that processes its inbox on its own schedule.
+#
+# Examples:
+#   echo "summarise yesterday's syslog" | subdo-talk agent_alice
+#   subdo-talk agent_alice <<< "explain this stack trace"
+#   cat task.txt | subdo-talk agent_alice
+#   subdo-talk agent_alice                  # interactive: type, ^D
+#
+# Internally execs:  subdo <agent_user> think "[extra-args...]"
+# (The system-wide /usr/local/bin/think decides which backend handles it,
+# based on the agent's AGENT_BACKEND env in .profile.)
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — talk(1) for agents: send a message and get the agent's response
+
+USAGE
+  echo "msg" | $PROG <agent_user> [extra-think-args...]
+  $PROG <agent_user> <<< "msg"
+  $PROG <agent_user>                # interactive: type, ^D
+
+OPTIONS
+  -h, --help    show this help
+
+Synchronous — blocks until the agent has finished its reply. For
+fire-and-forget delivery, use \`subdo-write\` (true write(1) semantics).
+
+Internally execs:  subdo <agent_user> think "[extra-args...]"
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  '')        usage >&2; exit 2 ;;
+esac
+
+AGENT="$1"; shift
+
+# If stdin is a TTY, mimic talk(1)'s behaviour: print a small prompt.
+if [[ -t 0 ]]; then
+  printf '%s: type message, end with ^D\n' "$PROG" >&2
+fi
+
+# Dispatch through `think` so the agent's chosen cognition backend handles
+# this. `think` is responsible for combining stdin + argv per the
+# cognition ABI (docs/COGNITION-ABI.md).
+exec subdo "$AGENT" think "$@"
