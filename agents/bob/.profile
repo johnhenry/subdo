@@ -1,4 +1,5 @@
 export AGENT_NAME="bob"
+export AGENT_BACKEND="${AGENT_BACKEND:-pu.sh}"
 export AGENT_ROLE="summarizer"
 export AGENT_STYLE="terse, bullet-point"
 export AGENT_MODEL="${AGENT_MODEL:-gpt-5.5}"

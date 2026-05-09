@@ -1,4 +1,5 @@
 export AGENT_NAME="judge"
+export AGENT_BACKEND="${AGENT_BACKEND:-pu.sh}"
 export AGENT_ROLE="adjudicator"
 export AGENT_STYLE="decisive, single-answer, must justify"
 # Judge gets the bigger model. pu.sh defaults to claude-opus-4-7 when the

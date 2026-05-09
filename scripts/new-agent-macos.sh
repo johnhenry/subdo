@@ -44,11 +44,16 @@ OPTIONS
   --shell SHELL     login shell for the agent     (default: /bin/bash)
                     Note: macOS sudo -i honors UserShell, so /bin/bash or
                     /bin/zsh is required for `subdo agent_*` to work.
-  --backend NAME    cognition backend             (default: pu.sh)
-                    pu.sh   — examples/think/think-pu     (cloud LLM, needs API key)
-                    ollama  — examples/think/think-local  (local, BACKEND=ollama)
-                    pi      — examples/think/think-pi     (heavier agent loop)
-  --model MODEL     AGENT_MODEL (or LOCAL_MODEL for ollama backend)
+  --backend NAME    cognition backend (default: pu.sh)
+                    pu.sh   — cloud LLM via pu.sh (needs API key)
+                    ollama  — local model via ollama (needs ollama daemon)
+                    pi      — heavier agent loop via pi
+                    Sets AGENT_BACKEND in the agent's .profile; the
+                    system-wide /usr/local/bin/think reads it at exec
+                    time. To use a backend not in this list, drop a
+                    custom ~/bin/think in the agent's home — it shadows
+                    the system one.
+  --model MODEL     AGENT_MODEL — backend-specific model name
   --no-sudoers      skip /etc/sudoers.d/agent-<bare>
   --no-verify       skip post-install verification
   -h, --help
@@ -135,11 +140,9 @@ if [[ -z "$MODEL" ]]; then
 fi
 
 case "$BACKEND" in
-  pu.sh)  THINK_SRC="$REPO_ROOT/examples/think/think-pu"    ;;
-  ollama) THINK_SRC="$REPO_ROOT/examples/think/think-local" ;;
-  pi)     THINK_SRC="$REPO_ROOT/examples/think/think-pi"    ;;
+  pu.sh|ollama|pi) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi)" >&2; exit 2 ;;
 esac
-[[ -f "$THINK_SRC" ]] || { echo "$PROG: missing $THINK_SRC" >&2; exit 1; }
 
 HOME_DIR="/Users/$USER_NAME"
 
@@ -161,8 +164,11 @@ else
   dscl . -create "/Users/$USER_NAME" PrimaryGroupID 20         # staff
   dscl . -create "/Users/$USER_NAME" NFSHomeDirectory "$HOME_DIR"
   dscl . -create "/Users/$USER_NAME" IsHidden     1            # hide from login window
-  # No password — account is locked. sudoers gates access.
-  dscl . -passwd "/Users/$USER_NAME" '*' 2>/dev/null || true
+  # No password set — account is unable to authenticate via password.
+  # sudoers gates access from the operator. We deliberately don't run
+  # `dscl . -passwd ... '*'` because macOS's password-quality check
+  # rejects literal '*' and prints a scary DS error; an unset password
+  # is functionally equivalent (no auth method = no auth path).
 
   echo "  + created user '$USER_NAME' (uid=$next_uid shell=$SHELL_BIN)"
   created=1
@@ -187,17 +193,16 @@ copied=0
   else
     [[ -e "$dest" ]] && continue
     install -m 0644 "$src" "$dest"
-    [[ -x "$src" ]] && chmod 0755 "$dest"
+    # `&& cmd` returns nonzero when the test fails; under set -e that
+    # would abort the script. The trailing || true is the canonical fix.
+    [[ -x "$src" ]] && chmod 0755 "$dest" || true
   fi
 done
 chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
-# --- 4) install ~/bin/think dispatcher ------------------------------------
-mkdir -p "$HOME_DIR/bin"
-install -m 0755 "$THINK_SRC" "$HOME_DIR/bin/think"
-chown "$USER_NAME:staff" "$HOME_DIR/bin/think"
-echo "  + ~/bin/think (backend=$BACKEND from $(basename "$THINK_SRC"))"
+# --- 4) (no per-agent think — system-wide /usr/local/bin/think reads
+#         AGENT_BACKEND from the .profile we patch in step 5) ----------
 
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
@@ -213,13 +218,14 @@ set_env() {
     printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
   fi
 }
+set_env AGENT_BACKEND "$BACKEND"
+set_env AGENT_MODEL   "$MODEL"
 case "$BACKEND" in
-  pu.sh)  set_env AGENT_PROVIDER openai; set_env AGENT_MODEL "$MODEL" ;;
-  ollama) set_env BACKEND ollama; set_env LOCAL_MODEL "$MODEL"
-          set_env AGENT_PROVIDER ollama; set_env AGENT_MODEL "$MODEL" ;;
-  pi)     set_env AGENT_PROVIDER ollama; set_env AGENT_MODEL "$MODEL" ;;
+  pu.sh)  set_env AGENT_PROVIDER openai ;;
+  ollama) set_env AGENT_PROVIDER ollama ;;
+  pi)     set_env AGENT_PROVIDER ollama ;;
 esac
-echo "  + .profile: AGENT_MODEL=$MODEL  (backend=$BACKEND)"
+echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 6) sudoers -----------------------------------------------------------
 sudoers_path=""

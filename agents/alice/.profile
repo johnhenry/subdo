@@ -4,6 +4,7 @@
 
 # --- identity ---------------------------------------------------------------
 export AGENT_NAME="alice"
+export AGENT_BACKEND="${AGENT_BACKEND:-pu.sh}"
 export AGENT_ROLE="log-analyst"
 export AGENT_STYLE="concise, structured, evidence-first"
 

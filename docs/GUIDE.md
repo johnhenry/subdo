@@ -503,17 +503,30 @@ same for all three.
 
 ### Reference implementations
 
-Five wrappers in [`examples/think/`](../examples/think/), all ABI-compliant:
+The default `/usr/local/bin/think` is a system-wide dispatcher that reads
+`AGENT_BACKEND` from each agent's `.profile` and forwards to `pu.sh`,
+`ollama`, or `pi`. So picking a backend per agent is just:
 
-| `think-pu` | Tier 1 | `pu.sh --pipe` | default; cheap filter work |
-| `think-pi` | Tier 2 | `pi -p` | AGENTS.md context, light tool use |
+```bash
+# alice does triage on cheap models
+sudo sed -i 's/AGENT_BACKEND=.*/AGENT_BACKEND=pu.sh/' ~agent_alice/.profile
+# judge runs synthesis on a heavier loop
+sudo sed -i 's/AGENT_BACKEND=.*/AGENT_BACKEND=pi/'    ~agent_judge/.profile
+```
+
+(Or pass `--backend` to `new-agent.sh` / `new-agent-macos.sh` at create time.)
+
+For agents that want a **different shape of cognition** — not just a
+different backend — drop a custom `~/bin/think` to shadow the system
+one. [`examples/think/`](../examples/think/) ships ready-to-use variants:
+
+| `think-pu` | Tier 1 | `pu.sh --pipe` | hardcoded pu.sh (matches system default for AGENT_BACKEND=pu.sh) |
+| `think-pi` | Tier 2 | `pi -p` | hardcoded pi (matches system default for AGENT_BACKEND=pi) |
+| `think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive (matches system default for AGENT_BACKEND=ollama, plus llama-cli/llamafile) |
 | `think-claude` | Tier 3 | Claude Code (`claude`) | multi-file refactor, test loops |
-| `think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive |
 | `think-human` | — | a real person at the terminal | high-stakes, kill-switch |
 
-Plus two **decorators** that wrap any other think and adjust how exit
-code 4 (`uncertain`) is handled — useful in pipelines that need to
-either refuse or visibly mark low-confidence answers:
+Plus **decorators** that wrap any other think and adjust behavior:
 
 | `think-strict` | promote exit 4 → exit 1 (refuse uncertain) |
 | `think-lenient` | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
@@ -521,12 +534,10 @@ either refuse or visibly mark low-confidence answers:
 | `think-redacted` | regex-strip API keys / tokens / JWTs / (opt) PII from the answer |
 | `think-a2a` | dispatch via JSON-RPC to a remote [A2A](https://a2a-protocol.org/) agent (the cognition happens on someone else's box) |
 
-Install one per agent. Alice does triage → `think-pu`. Judge does
-synthesis → `think-pi`. Carla does refactoring → `think-claude`.
-
 ```bash
-sudo install -m 0755 examples/think/think-pu     ~agent_alice/bin/think
-sudo install -m 0755 examples/think/think-pi     ~agent_judge/bin/think
+# Alice gets the budget decorator wrapping the system default
+sudo install -m 0755 examples/think/think-budgeted ~agent_alice/bin/think
+# Carla gets the heavier Claude Code backend
 sudo install -m 0755 examples/think/think-claude ~agent_carla/bin/think
 ```
 
