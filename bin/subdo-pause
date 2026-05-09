@@ -77,17 +77,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 # --- platform / preflight -----------------------------------------------
+# /etc/sudoers.d/ is writable by root on both Linux and macOS. The earlier
+# macOS refusal here was folklore (a misreading of SIP's scope; SIP
+# protects /System/, /usr/ except /usr/local, and a few other paths, but
+# does NOT cover /etc/sudoers.d). Both platforms work the same way.
 case "$(uname -s)" in
-  Linux) ;;
-  Darwin)
-    cat <<EOF >&2
-$PROG: macOS detected — pause/resume relies on /etc/sudoers.d which is
-SIP-protected on recent macOS. This pattern is Linux-only.
-
-For ad-hoc disable on macOS, edit /etc/sudoers.d/agent-* manually with
-visudo or just chmod 000 the relevant drop-in.
-EOF
-    exit 2 ;;
+  Linux|Darwin) ;;
   *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
 esac
 
