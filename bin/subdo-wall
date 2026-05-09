@@ -75,7 +75,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 printf '%s\n' "${agents[@]}" \
   | xargs -P "$JOBS" -I{} -- bash -c '
-      "'"$DIR"'/subdo" "$1" pu.sh "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
+      "'"$DIR"'/subdo" "$1" think "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
     ' _ {} "$PROMPT"
 
 for a in "${agents[@]}"; do

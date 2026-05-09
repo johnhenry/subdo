@@ -187,18 +187,12 @@ run_status "resume no-args exits 2"     2              "$BIN/subdo-resume"
 run_check "pause --list works (read-only, any platform)" "" \
   bash -c "$BIN/subdo-pause --list >/dev/null 2>&1"
 
-# Platform-specific exit codes:
-case "$(uname -s)" in
-  Darwin)
-    run_status "pause refuses on macOS (exit 2)"   2  "$BIN/subdo-pause"  agent_alice
-    run_status "resume refuses on macOS (exit 2)"  2  "$BIN/subdo-resume" agent_alice
-    ;;
-  Linux)
-    # Without root: should refuse (exit 1).
-    run_status "pause as non-root exits 1"         1  "$BIN/subdo-pause"  agent_alice
-    run_status "resume as non-root exits 1"        1  "$BIN/subdo-resume" agent_alice
-    ;;
-esac
+# Without root: pause/resume require EUID 0 to manipulate
+# /etc/sudoers.d/agent-*. Same on both platforms now (earlier the macOS
+# branch refused outright, citing SIP — that was folklore; SIP doesn't
+# protect /etc/sudoers.d).
+run_status "pause as non-root exits 1"   1  "$BIN/subdo-pause"  agent_alice
+run_status "resume as non-root exits 1"  1  "$BIN/subdo-resume" agent_alice
 
 # -- think-redacted -------------------------------------------------------
 echo

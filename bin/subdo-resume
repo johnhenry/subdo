@@ -27,9 +27,12 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
 USER="$1"
 
 case "$(uname -s)" in
-  Linux) ;;
-  Darwin) echo "$PROG: macOS not supported (see subdo-pause --help)" >&2; exit 2 ;;
-  *)      echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+  # /etc/sudoers.d/ is writable by root on both Linux and macOS — the
+  # earlier macOS refusal was based on the same SIP folklore that
+  # subdo-pause inherited. Removing the gate here keeps pause/resume
+  # symmetric across platforms.
+  Linux|Darwin) ;;
+  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
 esac
 
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }

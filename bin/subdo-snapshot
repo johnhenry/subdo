@@ -184,13 +184,26 @@ cd - >/dev/null
 
 # --- pack -----------------------------------------------------------------
 # Add the manifest at the top level, then the captured files preserving
-# their relative-to-home paths.
-cp "$manifest" "$home/.subdo-snapshot.manifest.json"
-trap 'rm -f "$home/.subdo-snapshot.manifest.json"; rm -rf "$WORK"' EXIT
+# their relative-to-home paths. The manifest used to be cp'd into the
+# agent's home (so tar -C "$home" could pick it up at "./.subdo-...json"),
+# but that requires write access to the agent's mode-750 home from the
+# operator — which fails when the operator isn't the agent. Instead we
+# tar from $WORK using --transform to give the manifest its top-level
+# name without ever touching the agent's home directory.
+trap 'rm -rf "$WORK"' EXIT
 
-tar -C "$home" -czf "$OUT" \
-  ".subdo-snapshot.manifest.json" \
-  "${files[@]}"
+# Tar the manifest from $WORK with a clean basename, then add the
+# captured files relative to $home. -s/--transform handles the rename
+# portably (BSD tar uses -s, GNU tar uses --transform).
+tar_xform_flag=""
+if tar --version 2>/dev/null | grep -q "GNU\|gnu"; then
+  tar_xform_flag="--transform=s|^manifest.json$|.subdo-snapshot.manifest.json|"
+else
+  tar_xform_flag="-s|^manifest.json$|.subdo-snapshot.manifest.json|"
+fi
+tar -czf "$OUT" $tar_xform_flag \
+  -C "$WORK" "manifest.json" \
+  -C "$home" "${files[@]}"
 
 # --- summary --------------------------------------------------------------
 size="$(wc -c < "$OUT" | tr -d ' ')"
