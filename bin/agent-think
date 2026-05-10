@@ -278,7 +278,7 @@ case "$backend" in
       [[ -n "${AGENT_APFEL_TOKEN:-}" ]] && auth_hdr=(-H "Authorization: Bearer $AGENT_APFEL_TOKEN")
       resp=$(curl -fsS -X POST "${AGENT_APFEL_SERVER%/}/chat/completions" \
         -H "Content-Type: application/json" \
-        "${auth_hdr[@]}" -d "$payload") || {
+        ${auth_hdr[@]+"${auth_hdr[@]}"} -d "$payload") || {
           echo "$PROG: apfel server unreachable at $AGENT_APFEL_SERVER (is 'apfel --serve' running?)" >&2
           exit 1
       }
