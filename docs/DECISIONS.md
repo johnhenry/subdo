@@ -555,6 +555,42 @@ on the same host (`agents-prod` vs `agents-eval`), promote
 
 ---
 
+## D23 — `agnt`: a git-style dispatcher, not a monolithic CLI
+
+**Decision.** `agnt <sub>` looks up `agent-<sub>` on `PATH` and execs
+it. That's the entire program. No internal subcommand registry, no
+generated help except a listing of every `agent-*` on `PATH`. Mirrors
+how `git foo` dispatches to `git-foo`.
+
+**Why a dispatcher and not a single binary with internal subcommands.**
+Folding `agent-talk`, `agent-finger`, `agent-think`, etc. into one
+binary breaks the cognition-ABI override surface (D15/D18/D19): an
+agent could no longer drop a custom `~/bin/agent-think` to shadow the
+system implementation. That override is the entire point of the
+per-agent extension model and is what makes "AI-agnostic by design"
+hold. The dispatcher pattern preserves it for free — `~/bin` is still
+first on `PATH` at agent login, so `agnt think` still resolves to the
+agent's override when one exists.
+
+**Why the name `agnt` instead of `agent`.** Conflict with at least one
+other CLI in common use (cursor-agent ships a `~/.local/bin/agent`
+symlink). `agnt` is unambiguous, four characters, and easy to type.
+
+**Why not fold into `subdo`.** `subdo` is a general "run as another
+user with their login env" tool that pre-existed the agent layer and
+has uses beyond agents (eval flows, sandbox shells). Keeping `agnt`
+separate preserves `subdo`'s generality.
+
+**Trade-offs.**
+- The listing in `agnt --list` and `agnt --help` includes any foreign
+  `agent-*` on `PATH` (e.g. cursor-agent's `agent-browser`). This is
+  honest — `PATH` is shared — and also a feature, not a bug: if a
+  user ships their own `agent-mything`, `agnt` discovers it.
+- One extra binary in `install.sh` (17 instead of 16). The shims stay;
+  `agnt` is purely additive.
+
+---
+
 ## Decisions deferred
 
 These were considered and explicitly **postponed** rather than rejected:

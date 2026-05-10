@@ -17,7 +17,7 @@ PURGE=0
 
 removed=0
 for shim in \
-    subdo \
+    subdo agnt \
     agent-finger agent-id agent-w agent-talk agent-wall agent-last \
     agent-dump agent-restore agent-svc agent-card agent-a2a-handler \
     subdo-pause subdo-resume \

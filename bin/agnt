@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# agnt — git-style dispatcher for the agent-* shim family.
+#
+# `agnt foo a b c` looks up `agent-foo` on PATH and execs it with the
+# remaining argv. Nothing more. That mirrors how `git` dispatches
+# `git foo` to `git-foo` and preserves the load-bearing property of
+# the existing layout: a per-agent `~/bin/agent-*` shadows the system
+# install because subdo puts `~/bin` first on PATH. In particular, the
+# cognition ABI's `~/bin/agent-think` override (DECISIONS D15/D18/D19)
+# keeps working without changes.
+#
+# Why a dispatcher and not a single binary with internal subcommands:
+# folding everything into one binary breaks the override surface — an
+# agent could no longer drop a custom `~/bin/agent-think` to shadow
+# the system dispatcher. That's the entire point of the per-agent
+# extension model.
+#
+# Why the name `agnt` and not `agent`: `agent` collides with at least
+# one other CLI in common use (cursor-agent's `~/.local/bin/agent`
+# symlink). `agnt` is unambiguous and short.
+
+set -euo pipefail
+PROG="${0##*/}"
+VERSION="1.0"
+
+usage() {
+  cat <<EOF
+$PROG — git-style dispatcher for agent-* shims
+
+USAGE
+  $PROG <subcommand> [args...]        execs agent-<subcommand> with args
+  $PROG help [<subcommand>]           this help, or <subcommand> --help
+  $PROG --list                        list available subcommands
+  $PROG --version
+
+EXAMPLES
+  $PROG talk alice                    # → agent-talk alice
+  $PROG finger alice                  # → agent-finger alice
+  $PROG think "summarize logs"        # → agent-think "summarize logs"
+  $PROG think-session sess-1 "..."    # → agent-think-session sess-1 "..."
+
+How dispatch works (git-style):
+  $PROG looks up 'agent-<subcommand>' on PATH and execs it. Per-agent
+  overrides at ~/bin/agent-* shadow the system installs because subdo
+  puts ~/bin first on PATH at login. To see what would resolve, run
+  '$PROG --list'.
+EOF
+}
+
+# List every agent-* binary discoverable on PATH, with the first
+# documentation line (skipping the shebang) as a one-line summary.
+# PATH order wins on duplicates — same precedence as the dispatch.
+list_subcommands() {
+  local -a seen=()
+  local -a paths
+  IFS=':' read -ra paths <<<"$PATH"
+  shopt -s nullglob
+  local d f name desc dup s
+  for d in "${paths[@]}"; do
+    [[ -d "$d" ]] || continue
+    for f in "$d"/agent-*; do
+      [[ -x "$f" && ! -d "$f" ]] || continue
+      name="${f##*/agent-}"
+      dup=0
+      for s in ${seen[@]+"${seen[@]}"}; do
+        [[ "$s" == "$name" ]] && { dup=1; break; }
+      done
+      # Avoid `(( dup ))` under set -e: when dup=0 the arithmetic
+      # exits non-zero and would abort the whole script.
+      [[ "$dup" == 1 ]] && continue
+      seen+=("$name")
+      # First non-shebang `# ...` line. Each agent-* in this repo opens
+      # with a "# <name> — <one-line summary>" comment; we trim that
+      # prefix when present so the listing reads like a help index.
+      # Skip non-text files (foreign Mach-O binaries that happen to start
+      # with `agent-` will pollute the listing and can crash awk on
+      # arbitrary bytes). Only read what looks like a text file.
+      if file -b "$f" 2>/dev/null | grep -qi 'text\|script'; then
+        desc="$(awk '
+          /^#!/ { next }
+          /^# / {
+            sub(/^# */, "")
+            sub(/^[A-Za-z0-9_-]+ — /, "")
+            print; exit
+          }' "$f" 2>/dev/null || true)"
+      else
+        desc=""
+      fi
+      printf '  %-22s  %s\n' "$name" "${desc:-}"
+    done
+  done
+  shopt -u nullglob
+}
+
+case "${1:-}" in
+  ''|-h|--help)
+    usage
+    echo
+    echo "Available subcommands:"
+    list_subcommands
+    exit 0 ;;
+  --list)
+    list_subcommands
+    exit 0 ;;
+  --version)
+    echo "$PROG $VERSION"
+    exit 0 ;;
+  help)
+    if [[ $# -ge 2 ]]; then
+      target="agent-$2"
+      if command -v "$target" >/dev/null 2>&1; then
+        exec "$target" --help
+      fi
+      echo "$PROG: '$2' is not an $PROG subcommand" >&2
+      exit 127
+    fi
+    usage
+    echo
+    echo "Available subcommands:"
+    list_subcommands
+    exit 0 ;;
+esac
+
+sub="$1"; shift
+target="agent-$sub"
+
+if ! command -v "$target" >/dev/null 2>&1; then
+  cat >&2 <<EOF
+$PROG: '$sub' is not an $PROG subcommand.
+Run '$PROG --list' to see what's available, or '$PROG help' for usage.
+EOF
+  exit 127
+fi
+
+exec "$target" "$@"
