@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# subdo-last — last(1) for agents.
+# agent-last — last(1) for agents.
 #
 # Reads the audit JSONL produced by examples/22_audit_wrap.sh and prints
-# recent invocation history, newest-first. Pairs with `subdo-w` (which
+# recent invocation history, newest-first. Pairs with `agent-w` (which
 # answers "what is each agent doing now?") to answer "what did each agent
 # do recently?".
 #
 # Usage:
-#   subdo-last                        # last 20 invocations across all agents
-#   subdo-last -n 100                 # last 100
-#   subdo-last agent_alice            # only alice's history
-#   subdo-last --since 1h             # last hour
-#   subdo-last --failed               # only non-zero exits
+#   agent-last                        # last 20 invocations across all agents
+#   agent-last -n 100                 # last 100
+#   agent-last agent_alice            # only alice's history
+#   agent-last --since 1h             # last hour
+#   agent-last --failed               # only non-zero exits
 
 set -euo pipefail
 PROG="${0##*/}"

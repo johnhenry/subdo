@@ -22,7 +22,7 @@
 #   4. install ~/bin/think matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
 #   6. write /etc/sudoers.d/agent-<bare>; visudo -c
-#   7. verify subdo --list, subdo-finger, and a real `sudo -iu <user> id`
+#   7. verify subdo --list, agent-finger, and a real `sudo -iu <user> id`
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -324,8 +324,8 @@ if [[ "$verify_ok" == 1 ]]; then
 
 Try it (as the operator '$OPERATOR'):
   subdo $USER_NAME think "hello world"
-  subdo-finger $USER_NAME
-  subdo-w
+  agent-finger $USER_NAME
+  agent-w
 
 State:
   user    : $USER_NAME (uid=$(id -u "$USER_NAME"), gid=$(id -g "$USER_NAME"))
@@ -347,7 +347,7 @@ else
 
 Diagnostics:
   $SUBDO_BIN --list
-  $REPO_ROOT/bin/subdo-id $USER_NAME
+  $REPO_ROOT/bin/agent-id $USER_NAME
   sudo -u $OPERATOR $SUBDO_BIN --debug --dry-run $USER_NAME -- env
 EOF
   exit 1

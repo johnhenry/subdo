@@ -3,7 +3,7 @@
 #
 # Designed to run without root or a real /home/agent_* setup. We point
 # SUBDO_AGENT_DIR at a temp dir of fake agent homes, and SUBDO_AUDIT at a
-# temp JSONL file for subdo-last.
+# temp JSONL file for agent-last.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -16,7 +16,7 @@ export SUBDO_AUDIT="$TMP/audit.jsonl"
 mkdir -p "$SUBDO_AGENT_DIR"
 cp -r agents/. "$SUBDO_AGENT_DIR/"
 
-# Backdate alice's heartbeat so subdo-w shows a useful idle value.
+# Backdate alice's heartbeat so agent-w shows a useful idle value.
 echo "$(date -u -v-2H +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null \
        || date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%S%z)" \
   > "$SUBDO_AGENT_DIR/alice/.agent_last_run"
@@ -51,63 +51,63 @@ echo "  agent dir: $SUBDO_AGENT_DIR"
 echo "  audit:     $SUBDO_AUDIT"
 echo
 
-# -- subdo-finger -----------------------------------------------------------
-run_check "finger shows Login: header"      "Login:"      "$BIN/subdo-finger" alice
-run_check "finger surfaces .plan"           "anomaly"     "$BIN/subdo-finger" alice
-run_check "finger surfaces .pu_prompt"      "Alice"       "$BIN/subdo-finger" alice
-run_status "finger no-arg exits 2"          2             "$BIN/subdo-finger"
-run_check "finger --all walks every agent"  "Login:"      "$BIN/subdo-finger" --all
+# -- agent-finger -----------------------------------------------------------
+run_check "finger shows Login: header"      "Login:"      "$BIN/agent-finger" alice
+run_check "finger surfaces .plan"           "anomaly"     "$BIN/agent-finger" alice
+run_check "finger surfaces .pu_prompt"      "Alice"       "$BIN/agent-finger" alice
+run_status "finger no-arg exits 2"          2             "$BIN/agent-finger"
+run_check "finger --all walks every agent"  "Login:"      "$BIN/agent-finger" --all
 
-# -- subdo-write ------------------------------------------------------------
+# -- agent-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
 # by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
-# subdo-talk is the synchronous req/resp wrapper. Async/fire-and-forget
+# agent-talk is the synchronous req/resp wrapper. Async/fire-and-forget
 # notes to an agent now use plain mail(1) — agent users have /var/mail/<name>
 # like any other Unix account, and `subdo agent_X -- mail` reads it. We
-# removed subdo-write because it was just a worse `mail`.
-run_check "talk --help exits 0"             "talk(1)"      "$BIN/subdo-talk" --help
-run_check "talk requires an agent"          "USAGE"        "$BIN/subdo-talk"
-run_check "finger --help exits 0"           "finger(1)"    "$BIN/subdo-finger" --help
-run_check "id --help exits 0"               "id(1)"        "$BIN/subdo-id" --help
+# removed agent-write because it was just a worse `mail`.
+run_check "talk --help exits 0"             "talk(1)"      "$BIN/agent-talk" --help
+run_check "talk requires an agent"          "USAGE"        "$BIN/agent-talk"
+run_check "finger --help exits 0"           "finger(1)"    "$BIN/agent-finger" --help
+run_check "id --help exits 0"               "id(1)"        "$BIN/agent-id" --help
 # The script ends with `exec subdo agent_alice pu.sh --pipe "$@"`. Verifying
 # the help-on-no-args path is enough at this layer; real pu.sh is exercised
 # only in actual runs.
 
-# -- subdo-wall -------------------------------------------------------------
-run_check "wall shows usage when bare"      "broadcast"    "$BIN/subdo-wall"
-run_check "wall accepts --only"             "broadcast"    "$BIN/subdo-wall" --help
+# -- agent-wall -------------------------------------------------------------
+run_check "wall shows usage when bare"      "broadcast"    "$BIN/agent-wall"
+run_check "wall accepts --only"             "broadcast"    "$BIN/agent-wall" --help
 
-# -- subdo-w ----------------------------------------------------------------
-run_check "w prints USER header"            "USER"         "$BIN/subdo-w"
-run_check "w shows alice"                   "alice"        "$BIN/subdo-w"
-run_check "w --quiet drops headers"         ""             bash -c "'$BIN/subdo-w' --quiet | grep -v USER >/dev/null"
-run_check "w --since filters by age"        ""             bash -c "'$BIN/subdo-w' --since 30m | grep -q alice && exit 1; exit 0"
+# -- agent-w ----------------------------------------------------------------
+run_check "w prints USER header"            "USER"         "$BIN/agent-w"
+run_check "w shows alice"                   "alice"        "$BIN/agent-w"
+run_check "w --quiet drops headers"         ""             bash -c "'$BIN/agent-w' --quiet | grep -v USER >/dev/null"
+run_check "w --since filters by age"        ""             bash -c "'$BIN/agent-w' --since 30m | grep -q alice && exit 1; exit 0"
 
-# -- subdo-id ---------------------------------------------------------------
-# subdo-id needs a real OS user to look up uid/gid. Use the running user.
+# -- agent-id ---------------------------------------------------------------
+# agent-id needs a real OS user to look up uid/gid. Use the running user.
 ME="$(id -un)"
-run_check "id full-mode shows Agent header" "Agent:"        "$BIN/subdo-id" "$ME"
-run_check "id --short is one-liner"         "uid="          "$BIN/subdo-id" --short "$ME"
-run_check "id --json emits braces"          '"agent":'      "$BIN/subdo-id" --json "$ME"
-run_status "id rejects unknown agent"       1               "$BIN/subdo-id" __no_such_user__
-run_status "id with no args exits 2"        2               "$BIN/subdo-id"
-run_check "id --short before name works"    "uid="          "$BIN/subdo-id" --short "$ME"
-run_check "id --json after name works"      '"agent":'      "$BIN/subdo-id" "$ME" --json
+run_check "id full-mode shows Agent header" "Agent:"        "$BIN/agent-id" "$ME"
+run_check "id --short is one-liner"         "uid="          "$BIN/agent-id" --short "$ME"
+run_check "id --json emits braces"          '"agent":'      "$BIN/agent-id" --json "$ME"
+run_status "id rejects unknown agent"       1               "$BIN/agent-id" __no_such_user__
+run_status "id with no args exits 2"        2               "$BIN/agent-id"
+run_check "id --short before name works"    "uid="          "$BIN/agent-id" --short "$ME"
+run_check "id --json after name works"      '"agent":'      "$BIN/agent-id" "$ME" --json
 
-# -- subdo-last -------------------------------------------------------------
-run_check "last shows recent agent column"  "alice"        "$BIN/subdo-last"
-run_check "last -n limits output"           ""             bash -c "test \"\$('$BIN/subdo-last' -n 1 | wc -l)\" -eq 1"
-run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN/subdo-last' --failed); echo \"\$out\" | grep -q 'rc=1' && ! echo \"\$out\" | grep -q 'rc=0'"
-run_check "last AGENT filters by agent"     "bob"          "$BIN/subdo-last" bob
-SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/subdo-last"
+# -- agent-last -------------------------------------------------------------
+run_check "last shows recent agent column"  "alice"        "$BIN/agent-last"
+run_check "last -n limits output"           ""             bash -c "test \"\$('$BIN/agent-last' -n 1 | wc -l)\" -eq 1"
+run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN/agent-last' --failed); echo \"\$out\" | grep -q 'rc=1' && ! echo \"\$out\" | grep -q 'rc=0'"
+run_check "last AGENT filters by agent"     "bob"          "$BIN/agent-last" bob
+SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/agent-last"
 
-# -- subdo-dump / subdo-restore round-trip ----------------------------
-run_check "snapshot --help works"          "snapshot"     "$BIN/subdo-dump" --help
-run_check "restore --help works"           "restore"      "$BIN/subdo-restore" --help
-run_status "snapshot rejects unknown agent"  1            "$BIN/subdo-dump" __no_such_user__
+# -- agent-dump / agent-restore round-trip ----------------------------
+run_check "snapshot --help works"          "snapshot"     "$BIN/agent-dump" --help
+run_check "restore --help works"           "restore"      "$BIN/agent-restore" --help
+run_status "snapshot rejects unknown agent"  1            "$BIN/agent-dump" __no_such_user__
 
 SNAP_TMP="$(mktemp -d)"
-"$BIN/subdo-dump" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
+"$BIN/agent-dump" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
 if [[ $rc == 0 && -s "$SNAP_TMP/alice.tar.gz" ]]; then ok "snapshot creates tarball"; else bad "snapshot creates tarball" "rc=$rc, file=$([[ -e $SNAP_TMP/alice.tar.gz ]] && wc -c < $SNAP_TMP/alice.tar.gz)"; fi
 
 # Tarball contains the manifest + key files.
@@ -121,11 +121,11 @@ if [[ "$mft" == *"bin/grep-errors"* ]]; then ok "tarball includes ~/bin/ tools";
 
 # Verify-only path.
 run_check "restore --verify-only confirms hashes" "snapshot verifies" \
-  "$BIN/subdo-restore" alice "$SNAP_TMP/alice.tar.gz" --verify-only
+  "$BIN/agent-restore" alice "$SNAP_TMP/alice.tar.gz" --verify-only
 
 # Round-trip: restore into a fresh dir, diff source.
 mkdir -p "$SNAP_TMP/r/alice"
-SUBDO_AGENT_DIR="$SNAP_TMP/r" "$BIN/subdo-restore" alice "$SNAP_TMP/alice.tar.gz" --force >/dev/null 2>&1
+SUBDO_AGENT_DIR="$SNAP_TMP/r" "$BIN/agent-restore" alice "$SNAP_TMP/alice.tar.gz" --force >/dev/null 2>&1
 diff_out="$(diff -rq "$SUBDO_AGENT_DIR/alice" "$SNAP_TMP/r/alice" 2>&1 | grep -v '\.subdo-snapshot\.last-restored\.json' | grep -v '\.agent_last_run' | head)"
 if [[ -z "$diff_out" ]]; then
   ok "snapshot/restore round-trip is a faithful copy"
@@ -167,34 +167,34 @@ fi
 
 rm -rf "$BTMP"
 
-# -- subdo-svc ------------------------------------------------------------
+# -- agent-svc ------------------------------------------------------------
 echo
-echo "[subdo-svc]"
-run_check "svc --help works"            "subdo-svc"      "$BIN/subdo-svc" --help
-run_status "svc no-args exits 2"        2                "$BIN/subdo-svc"
+echo "[agent-svc]"
+run_check "svc --help works"            "agent-svc"      "$BIN/agent-svc" --help
+run_status "svc no-args exits 2"        2                "$BIN/agent-svc"
 # Linux backend (force via SUBDO_SVC_PLATFORM=linux so the test runs on
 # either host).
 run_check "svc linux start uses systemctl" "systemctl start" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run start agent_alice"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run start agent_alice"
 run_check "svc linux strips agent_ prefix" "agent@alice" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run start alice"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run start alice"
 run_check "svc linux logs uses journalctl" "journalctl" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run logs alice -n 50"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run logs alice -n 50"
 run_check "svc linux list uses systemctl"  "systemctl" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/subdo-svc' --dry-run list"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run list"
 # macOS backend.
 run_check "svc macos start uses launchctl" "launchctl kickstart" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run start agent_alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run start agent_alice"
 run_check "svc macos strips agent_ prefix" "com.subdo.agent.alice" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run start alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run start alice"
 run_check "svc macos logs uses log stream/show" "log " \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run logs alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run logs alice"
 run_check "svc macos list filters launchctl" "launchctl list" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/subdo-svc' --dry-run list"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run list"
 # Cross-platform.
-run_status "svc unknown verb exits 2" 2 "$BIN/subdo-svc" bogus alice
-run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/subdo-svc" --dry-run pause agent_alice
-run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/subdo-svc" --dry-run resume agent_alice
+run_status "svc unknown verb exits 2" 2 "$BIN/agent-svc" bogus alice
+run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/agent-svc" --dry-run pause agent_alice
+run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/agent-svc" --dry-run resume agent_alice
 
 # -- subdo-pause / subdo-resume -------------------------------------------
 echo
@@ -255,14 +255,14 @@ THINK_REAL="$RTMP/think-fail" bash examples/think/think-redacted "x" </dev/null 
 
 rm -rf "$RTMP"
 
-# -- subdo-card -----------------------------------------------------------
+# -- agent-card -----------------------------------------------------------
 echo
-echo "[subdo-card]"
-run_check "card --help works"        "agent card"  "$BIN/subdo-card" --help
-run_status "card no-args exits 2"    2             "$BIN/subdo-card"
+echo "[agent-card]"
+run_check "card --help works"        "agent card"  "$BIN/agent-card" --help
+run_status "card no-args exits 2"    2             "$BIN/agent-card"
 
 # Emit a card and parse it as JSON.
-card_json="$("$BIN/subdo-card" alice 2>/dev/null)"
+card_json="$("$BIN/agent-card" alice 2>/dev/null)"
 if [[ -n "$card_json" ]] \
    && echo "$card_json" | python3 -c 'import sys,json; json.load(sys.stdin)' 2>/dev/null; then
   ok "card emits valid JSON"
@@ -287,7 +287,7 @@ else
 fi
 
 # --endpoint sets the url field.
-ep_card="$("$BIN/subdo-card" alice --endpoint "https://example.com/x" 2>/dev/null)"
+ep_card="$("$BIN/agent-card" alice --endpoint "https://example.com/x" 2>/dev/null)"
 if echo "$ep_card" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin)["url"]=="https://example.com/x" else 1)' 2>/dev/null; then
   ok "card --endpoint populates url"
 else
@@ -295,7 +295,7 @@ else
 fi
 
 # --all emits NDJSON, one valid card per line.
-all_count="$("$BIN/subdo-card" --all 2>/dev/null | while IFS= read -r line; do
+all_count="$("$BIN/agent-card" --all 2>/dev/null | while IFS= read -r line; do
   echo "$line" | python3 -c 'import sys,json; json.load(sys.stdin)' 2>/dev/null && echo OK
 done | wc -l | tr -d ' ')"
 if [[ "$all_count" == 3 ]]; then
@@ -306,7 +306,7 @@ fi
 
 # --publish writes /agent/.well-known/agent-card.json files.
 PTMP="$(mktemp -d)"
-"$BIN/subdo-card" --publish "$PTMP" >/dev/null 2>&1
+"$BIN/agent-card" --publish "$PTMP" >/dev/null 2>&1
 if [[ -f "$PTMP/alice/.well-known/agent-card.json" ]] \
    && python3 -c "import json; json.load(open('$PTMP/alice/.well-known/agent-card.json'))" 2>/dev/null; then
   ok "--publish creates RFC-8615 well-known layout with valid JSON"
@@ -385,14 +385,14 @@ else
   echo "  ~ skipped round-trip tests (python3 not available)"
 fi
 
-# -- subdo-a2a-handler (Unix-socket inbound) ------------------------------
+# -- agent-a2a-handler (Unix-socket inbound) ------------------------------
 echo
-echo "[subdo-a2a-handler]"
+echo "[agent-a2a-handler]"
 
-run_check "handler --help works"  "A2A"  "$BIN/subdo-a2a-handler" --help
+run_check "handler --help works"  "A2A"  "$BIN/agent-a2a-handler" --help
 
 # Empty body → -32600.
-out="$(echo "" | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+out="$(echo "" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32600 else 1)' 2>/dev/null; then
   ok "handler: empty body → -32600"
 else
@@ -400,7 +400,7 @@ else
 fi
 
 # Invalid JSON → -32700.
-out="$(echo "{not json" | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+out="$(echo "{not json" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32700 else 1)' 2>/dev/null; then
   ok "handler: invalid JSON → -32700"
 else
@@ -408,7 +408,7 @@ else
 fi
 
 # Unknown method → -32601.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32601 else 1)' 2>/dev/null; then
   ok "handler: unknown method → -32601"
 else
@@ -416,7 +416,7 @@ else
 fi
 
 # tasks/get politely declined.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'tasks/get not supported'* ]]; then
   ok "handler: tasks/get declined with explanation"
 else
@@ -424,7 +424,7 @@ else
 fi
 
 # message/stream politely declined (no daemon → no SSE).
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'message/stream not supported'* ]]; then
   ok "handler: message/stream declined (no daemon)"
 else
@@ -441,7 +441,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":42,"method":"message/send","params":{"message":{"role":"user","messageId":"m1","parts":[{"type":"text","text":"ping"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c '
 import sys,json
 r = json.loads(sys.stdin.read())
@@ -464,7 +464,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":7,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"x"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32001 else 1)' 2>/dev/null; then
   ok "handler: rc=3 from agent → -32001 policy_denied"
 else
@@ -473,7 +473,7 @@ fi
 
 # Missing text part → -32602.
 out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"parts":[{"type":"file","name":"f"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/subdo-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32602 else 1)' 2>/dev/null; then
   ok "handler: missing text part → -32602"
 else
@@ -493,7 +493,7 @@ F
   # Wrapper script so socat EXEC: doesn't have to shell-parse complex env.
   cat > "$HTMP/handler-wrapper" <<EOF
 #!/usr/bin/env bash
-exec env PATH="$HTMP:\$PATH" "$BIN/subdo-a2a-handler" alice
+exec env PATH="$HTMP:\$PATH" "$BIN/agent-a2a-handler" alice
 EOF
   chmod +x "$HTMP/handler-wrapper"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-subdo-a2a-handler — minimal A2A v1.0 JSON-RPC 2.0 handler.
+agent-a2a-handler — minimal A2A v1.0 JSON-RPC 2.0 handler.
 
 Per-connection invocation. Reads ONE JSON-RPC request from stdin,
 dispatches to `subdo <agent> think`, writes ONE JSON-RPC response to
@@ -79,7 +79,7 @@ def run_message_send(agent, req_id, params, timeout):
                 skipped.append(p.get("type") or "<unknown>")
     if skipped:
         sys.stderr.write(
-            "subdo-a2a-handler: skipped non-text part types: {}\n".format(",".join(skipped))
+            "agent-a2a-handler: skipped non-text part types: {}\n".format(",".join(skipped))
         )
     if not texts:
         return make_error(req_id, -32602, "no text part in message")

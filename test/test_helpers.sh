@@ -31,7 +31,7 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-dump subdo-restore subdo-svc subdo-pause subdo-resume subdo-card subdo-a2a-handler; do
+for s in subdo agent-finger agent-write agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 
@@ -52,7 +52,7 @@ PREFIX="/nonexistent-readonly-dir-$$" bash install.sh >/dev/null 2>&1; rc=$?
 PREFIX="$TMP/inst-bad"
 mkdir -p "$ROOT/bin-bad"
 cp -r "$ROOT/bin/." "$ROOT/bin-bad/"
-echo "exit 99" > "$ROOT/bin-bad/subdo-id"  # break --help
+echo "exit 99" > "$ROOT/bin-bad/agent-id"  # break --help
 out3="$(cd "$ROOT" && PREFIX="$PREFIX" SRC=bin-bad bash -c '
   PREFIX="$PREFIX"
   cd "'"$ROOT"'"
@@ -63,11 +63,11 @@ out3="$(cd "$ROOT" && PREFIX="$PREFIX" SRC=bin-bad bash -c '
 # Construct the failure scenario differently: install good, then break and re-run.
 PREFIX="$TMP/inst-bad"
 PREFIX="$PREFIX" bash install.sh >/dev/null 2>&1
-echo "exit 99" > "$PREFIX/bin/subdo-id"
-chmod +x "$PREFIX/bin/subdo-id"
+echo "exit 99" > "$PREFIX/bin/agent-id"
+chmod +x "$PREFIX/bin/agent-id"
 # Re-run install — it overwrites with the good copy, so the test instead just verifies
 # that calling --help on a broken binary exits non-zero (the verification path inside install).
-"$PREFIX/bin/subdo-id" --help >/dev/null 2>&1; rc=$?
+"$PREFIX/bin/agent-id" --help >/dev/null 2>&1; rc=$?
 [[ "$rc" == 99 ]] && ok "verification can detect a broken shim (--help would fail)" \
                   || bad "broken-shim detection" "rc=$rc"
 rm -rf "$ROOT/bin-bad"
@@ -163,8 +163,8 @@ if [[ "${SUBDO_IN_CHECK:-0}" != 1 ]]; then
   ISO="$TMP/iso-repo"
   mkdir -p "$ISO"
   cp -R bin scripts test examples agents docs install.sh uninstall.sh README.md "$ISO/" 2>/dev/null
-  echo 'exit 99' > "$ISO/bin/subdo-id"
-  chmod +x "$ISO/bin/subdo-id"
+  echo 'exit 99' > "$ISO/bin/agent-id"
+  chmod +x "$ISO/bin/agent-id"
   ( cd "$ISO" && SUBDO_IN_CHECK=1 bash scripts/check.sh --quick --quiet ) >/dev/null 2>&1; rc=$?
   [[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
 fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-card — emit an A2A-shaped agent card for an agent.
+# agent-card — emit an A2A-shaped agent card for an agent.
 #
 # Reads the agent's home dir (.profile, .pu_prompt, .plan, .project,
 # AGENTS.md, ~/bin/) and emits a JSON document conforming to the A2A
@@ -10,7 +10,7 @@
 # implement the A2A JSON-RPC server (we don't yet, see DECISIONS D9/D20).
 # Publishing cards is cheap, costs nothing architecturally, and gives us
 # free interop with anyone running an A2A client. The card formalises
-# what subdo-finger has always shown informally.
+# what agent-finger has always shown informally.
 #
 # Output goes to stdout. Use --out FILE to write to a file. Use --all
 # to emit cards for every agent on the host.
@@ -48,11 +48,11 @@ OUTPUT
   Default: compact JSON (one line). --pretty: 2-space indented.
 
 EXAMPLES
-  subdo-card alice
-  subdo-card alice --pretty
-  subdo-card alice --endpoint https://host.example.com/agents/alice/a2a
-  subdo-card --all --out /var/www/agents/
-  subdo-card --publish /var/www/html/   # creates .well-known/agent-card.json per agent
+  agent-card alice
+  agent-card alice --pretty
+  agent-card alice --endpoint https://host.example.com/agents/alice/a2a
+  agent-card --all --out /var/www/agents/
+  agent-card --publish /var/www/html/   # creates .well-known/agent-card.json per agent
 
 NOTES
   - Read-only. Does not modify any agent state.
@@ -186,7 +186,7 @@ emit_card() {
   skills_json+=("$(printf '{"id":"think","name":"think","description":"%s","tags":["cognition-abi"]}' \
     "$(json_esc "Cognition-ABI entry point. Sends a task as text; receives the agent's answer.${role:+ Role: $role}")")")
 
-  # Build JSON. We keep this hand-rolled (no jq dep) so subdo-card runs
+  # Build JSON. We keep this hand-rolled (no jq dep) so agent-card runs
   # on a fresh box with just bash + sed + awk.
   local skills_array="["
   local i=0

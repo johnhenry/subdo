@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-finger — true natural extension of finger(1) for agents.
+# agent-finger — true natural extension of finger(1) for agents.
 #
 # Calls real `finger <user>` for the canonical view (login, name, dir,
 # shell, last login, .plan, .project), then appends agent-specific
@@ -12,8 +12,8 @@
 # identical to what finger would have shown.
 #
 # Usage:
-#   subdo-finger <user>
-#   subdo-finger --all          (every agent under /home or SUBDO_AGENT_DIR)
+#   agent-finger <user>
+#   agent-finger --all          (every agent under /home or SUBDO_AGENT_DIR)
 
 set -euo pipefail
 
@@ -49,7 +49,7 @@ render_finger_fallback() {
 show_one() {
   local user="$1" home
   home="$(resolve_home "$user")" || {
-    echo "subdo-finger: no home dir for '$user'" >&2; return 1
+    echo "agent-finger: no home dir for '$user'" >&2; return 1
   }
 
   # Canonical finger view first (the real tool if present, fallback otherwise).
@@ -78,12 +78,12 @@ show_one() {
 
 usage() {
   cat <<EOF
-subdo-finger — finger(1) for agents
+agent-finger — finger(1) for agents
 
 USAGE
-  subdo-finger <user>     show one agent's identity, plan, project, prompt
-  subdo-finger --all      walk every agent under /home or \$SUBDO_AGENT_DIR
-  subdo-finger -h|--help
+  agent-finger <user>     show one agent's identity, plan, project, prompt
+  agent-finger --all      walk every agent under /home or \$SUBDO_AGENT_DIR
+  agent-finger -h|--help
 
 Reads ~user/.plan, ~user/.project, ~user/.pu_prompt, ~user/AGENTS.md, and
 ~user/.agent_last_run for a one-screen agent introspection view.

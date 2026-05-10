@@ -272,7 +272,7 @@ if [[ "$verify_ok" == 1 ]]; then
 ✓ agent ready: $USER
 
 Try it:
-  sudo -u $OPERATOR subdo-finger $USER
+  sudo -u $OPERATOR agent-finger $USER
   sudo -u $OPERATOR subdo $USER pu.sh "hello"
 
 State:
@@ -286,7 +286,7 @@ else
 ✗ agent NOT ready: $USER  — see messages above
 
 Diagnostics:
-  $REPO_ROOT/bin/subdo-id $USER
+  $REPO_ROOT/bin/agent-id $USER
   $REPO_ROOT/bin/subdo --list
 
 Common fixes are in docs/TROUBLESHOOTING.md.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-wall — broadcast(1) for agents.
+# agent-wall — broadcast(1) for agents.
 #
 # `wall` writes a message to every logged-in user's terminal. The agent
 # analogue: send the same prompt to every agent and collect the answers.
@@ -7,10 +7,10 @@
 # fan-out script.
 #
 # Usage:
-#   subdo-wall "What's the most likely cause of the 3am latency spike?"
-#   subdo-wall --only alice,bob "ping"
-#   subdo-wall --jobs 8 "scan recent logs for anything suspicious"
-#   echo "explain this stack trace" | subdo-wall --pipe
+#   agent-wall "What's the most likely cause of the 3am latency spike?"
+#   agent-wall --only alice,bob "ping"
+#   agent-wall --jobs 8 "scan recent logs for anything suspicious"
+#   echo "explain this stack trace" | agent-wall --pipe
 
 set -euo pipefail
 PROG="${0##*/}"

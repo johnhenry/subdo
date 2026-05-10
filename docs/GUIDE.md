@@ -115,7 +115,7 @@ edit a template and want to ship the diff to all running agents.
 |---|---|
 | `.profile` | identity: env vars (`AGENT_NAME`, `AGENT_MODEL`, `AGENT_SYSTEM`, `PATH`) |
 | `.pu_prompt` | system prompt (loaded into `AGENT_SYSTEM` at login — see below) |
-| `.plan` | one-line "what am I doing" — surfaced by `finger`/`subdo-finger` |
+| `.plan` | one-line "what am I doing" — surfaced by `finger`/`agent-finger` |
 | `.project` | longer-running role description |
 | `AGENTS.md` | structured doc (read by `pi`; not by `pu.sh`) |
 | `bin/` | per-agent toolbox; `.profile` puts it on `$PATH` |
@@ -132,7 +132,7 @@ path flag. Long prompts in env vars are awkward, so the convention here is:
 ```
 
 This keeps the prompt in a normal text file (editable, version-controllable,
-viewable with `subdo-finger`), while still satisfying pu.sh's env-var contract.
+viewable with `agent-finger`), while still satisfying pu.sh's env-var contract.
 The same trick works for any future config knob pu.sh adds.
 
 `pi` follows a different convention — it reads `AGENTS.md` and per-repo
@@ -201,8 +201,8 @@ subdo agent_alice --debug pwd               # show the resolved sudo command
 subdo agent_alice which pu.sh               # is her ~/bin shadowing system pu.sh?
 subdo agent_alice --env TASK="x" pu.sh "$TASK"  # ephemeral task injection
 subdo --list                                # all agents on this box
-subdo-finger agent_alice                    # introspect identity + plan
-echo "summarise this" | subdo-talk agent_alice   # synchronous: get her reply
+agent-finger agent_alice                    # introspect identity + plan
+echo "summarise this" | agent-talk agent_alice   # synchronous: get her reply
 echo "look at the 3am logs" | mail agent_alice   # async: drop a note in her mailbox
 ```
 
@@ -210,7 +210,7 @@ echo "look at the 3am logs" | mail agent_alice   # async: drop a note in her mai
 
 Because each agent has a real Unix UID and a real `~/.plan` file,
 `finger agent_alice` from the system's own `finger` command Just Works —
-no `subdo-finger` needed. The conversation called this "Trick 1": the
+no `agent-finger` needed. The conversation called this "Trick 1": the
 existing tool reads the existing file. The only setup is making sure the
 agent's `~/.plan` exists, which the template already does.
 
@@ -240,17 +240,17 @@ already type when investigating a problem.
 | Shim | Mirrors | Asks |
 |---|---|---|
 | `subdo`            | `sudo` / `su -` | "run a command as this agent" |
-| `subdo-finger`     | `finger(1)`     | "who is this agent and what is it doing?" |
-| `subdo-talk`       | `talk(1)`       | "ask this agent something and wait for the reply" |
-| `subdo-wall`       | `wall(1)`       | "broadcast this prompt to every agent" |
-| `subdo-w`          | `w(1)`          | "what is each agent doing right now?" |
-| `subdo-id`         | `id(1)`         | "what does this agent see — uid, env, tools, callers?" |
-| `subdo-last`       | `last(1)`       | "what did each agent recently run?" |
+| `agent-finger`     | `finger(1)`     | "who is this agent and what is it doing?" |
+| `agent-talk`       | `talk(1)`       | "ask this agent something and wait for the reply" |
+| `agent-wall`       | `wall(1)`       | "broadcast this prompt to every agent" |
+| `agent-w`          | `w(1)`          | "what is each agent doing right now?" |
+| `agent-id`         | `id(1)`         | "what does this agent see — uid, env, tools, callers?" |
+| `agent-last`       | `last(1)`       | "what did each agent recently run?" |
 
 For "drop a note in this agent's inbox, no reply expected", just use plain
 `mail(1)` — agent users have `/var/mail/<name>` like any Unix account.
 Send: `echo "msg" | mail agent_alice`. Read (as the agent): `subdo
-agent_alice -- mail`. We removed an earlier `subdo-write` because it was
+agent_alice -- mail`. We removed an earlier `agent-write` because it was
 just a worse version of `mail`.
 
 ### Read-only by convention
@@ -263,10 +263,10 @@ edits.
 
 ### Worked examples
 
-`subdo-finger` — what's the equivalent of `finger alice` for an agent?
+`agent-finger` — what's the equivalent of `finger alice` for an agent?
 
 ```text
-$ subdo-finger agent_alice
+$ agent-finger agent_alice
 Login:   agent_alice
 Home:    /home/agent_alice
 Last:    2026-05-05T18:42:11-07:00
@@ -286,17 +286,17 @@ System prompt (~/.pu_prompt):
 ```
 
 Bonus: because each agent's `~/.plan` is a real file, the system's *own*
-`finger agent_alice` works too. `subdo-finger` adds the agent-specific
+`finger agent_alice` works too. `agent-finger` adds the agent-specific
 sections (system prompt, AGENTS.md preview); `finger` gives you the classic
 view.
 
-`subdo-talk` — `talk user` for synchronous one-shot prompts (you ask,
+`agent-talk` — `talk user` for synchronous one-shot prompts (you ask,
 agent processes, agent's reply prints on stdout):
 
 ```bash
-echo "explain this stack trace" | subdo-talk agent_alice
-subdo-talk agent_alice <<< "what went wrong with deploy 4f3a?"
-cat task.txt | subdo-talk agent_alice "format the answer as JSON"
+echo "explain this stack trace" | agent-talk agent_alice
+agent-talk agent_alice <<< "what went wrong with deploy 4f3a?"
+cat task.txt | agent-talk agent_alice "format the answer as JSON"
 ```
 
 For async drop-a-note, use plain `mail` — no wrapper needed:
@@ -310,10 +310,10 @@ Internally it's `subdo agent_alice think` — the agent's `~/bin/think`
 handles the backend. Having a tool literally named `write` keeps the
 metaphor whole: admins reach for the tool whose name describes the act.
 
-`subdo-wall` — broadcast (the conversation's "send a task to all agents"):
+`agent-wall` — broadcast (the conversation's "send a task to all agents"):
 
 ```bash
-$ subdo-wall "What's the most likely cause of the 3am latency spike?"
+$ agent-wall "What's the most likely cause of the 3am latency spike?"
 
 === agent_alice ===
 … alice's answer …
@@ -326,14 +326,14 @@ $ subdo-wall "What's the most likely cause of the 3am latency spike?"
 ```
 
 Same shape as `02_fanout_vote.sh` but with no `agent_*` literals in the
-caller — `subdo-wall` discovers the agent set itself. With `--only` you
+caller — `agent-wall` discovers the agent set itself. With `--only` you
 restrict, with `--jobs` you control concurrency, with `--pipe` you read the
 prompt from stdin.
 
-`subdo-w` — the live status board:
+`agent-w` — the live status board:
 
 ```text
-$ subdo-w
+$ agent-w
 USER               LAST                 IDLE     PLAN
 agent_alice        2026-05-05T18:42:11  3m       Watching /var/log/syslog for anomaly patterns.
   last task: {"t":"2026-05-05T18:42:11-07:00","caller":"deploy","agent":"agent_alice","rc":0,"dur":4,"argv":[...]}
@@ -346,10 +346,10 @@ first line of `~/.plan`, and — if `examples/22_audit_wrap.sh` is installed
 as `subdo` — the most recent invocation from the audit log. `--since 1h`
 filters; `--quiet` gives one line per agent for piping.
 
-`subdo-id` — the debugger's first stop:
+`agent-id` — the debugger's first stop:
 
 ```text
-$ subdo-id agent_alice
+$ agent-id agent_alice
 Agent:   agent_alice
 Home:    /home/agent_alice
 UID/GID: 2001/2001
@@ -373,14 +373,14 @@ Callers permitted to `subdo agent_alice` (from /etc/sudoers.d):
 
 Every "why doesn't this agent see X?" question gets answered by one of those
 four blocks. Use `--short` for one-line scripts, `--json` for programmatic
-inspection. **Note:** `subdo-id` is read-only by design — it inspects via
+inspection. **Note:** `agent-id` is read-only by design — it inspects via
 `getent` and filesystem reads, never `exec`s anything as the agent (so it
 doesn't show up in audit logs and won't run `.profile` side-effects).
 
-`subdo-last` — invocation history (requires `examples/22_audit_wrap.sh`):
+`agent-last` — invocation history (requires `examples/22_audit_wrap.sh`):
 
 ```text
-$ subdo-last -n 5
+$ agent-last -n 5
 2026-05-05T18:42:11-07:00 agent_alice    deploy       rc=0    4s  agent_alice pu.sh --pipe ext...
 2026-05-05T18:30:01-07:00 agent_bob      deploy       rc=0    2s  agent_bob pu.sh --pipe summ...
 2026-05-05T18:15:00-07:00 agent_alice    cron         rc=0    3s  agent_alice pu.sh check the...
@@ -388,7 +388,7 @@ $ subdo-last -n 5
 2026-05-05T18:00:00-07:00 agent_alice    cron         rc=0    3s  agent_alice pu.sh check the...
 ```
 
-`subdo-last --failed` shows only non-zero exits; `subdo-last --since 1h
+`agent-last --failed` shows only non-zero exits; `agent-last --since 1h
 agent_alice` filters to one agent and one window. If you haven't installed
 the audit wrapper, it tells you which file to install instead of failing
 silently.
@@ -397,27 +397,27 @@ silently.
 
 For honesty about scope:
 
-- **`subdo-talk`** — full-duplex chat. `17_tmux_panes.sh` already gives you
+- **`agent-talk`** — full-duplex chat. `17_tmux_panes.sh` already gives you
   this with a real terminal multiplexer; a shim would be inferior.
 - **`subdo-mail`** — `examples/16_mail_inbox.sh` shows the dispatch pattern
   in 30 lines; wrapping it adds nothing.
 - **`subdo-ps` / `subdo-top`** — would need a daemon to do well.
   `journalctl -f -u 'agent@*.service'` is the right answer when you're using
   the systemd template (`15_systemd_unit.service`); for cron-driven agents,
-  `subdo-w` plus tailing `/var/log/agents/` gives you the same view.
+  `agent-w` plus tailing `/var/log/agents/` gives you the same view.
 
 ### Composition
 
 The shims compose like the system tools they mirror:
 
 ```bash
-subdo-w --quiet | awk '$3 ~ /h|d/ {print $1}' \
-  | xargs -n1 subdo-finger        # introspect every long-idle agent
+agent-w --quiet | awk '$3 ~ /h|d/ {print $1}' \
+  | xargs -n1 agent-finger        # introspect every long-idle agent
 
-subdo-last --failed --since 1h | awk '{print $2}' | sort -u \
-  | xargs -n1 subdo-id            # who recently failed, what do they see?
+agent-last --failed --since 1h | awk '{print $2}' | sort -u \
+  | xargs -n1 agent-id            # who recently failed, what do they see?
 
-subdo-wall --jobs 8 "$URGENT_QUESTION" \
+agent-wall --jobs 8 "$URGENT_QUESTION" \
   | tee broadcast.log \
   | subdo agent_judge think "pick the best answer"
 ```
@@ -465,7 +465,7 @@ identity for the duration of the call.
 **Q: Do agents appear in `who(1)` / `w(1)` / `utmp`?**
 **A: No.** They have `nologin` shells, so they're never "logged in" in
 the traditional sense. The system's `who` won't see them. Use
-`subdo --list` and `subdo-w` instead — those *do* surface agents,
+`subdo --list` and `agent-w` instead — those *do* surface agents,
 because we wrote them to.
 
 **Q: Can agents own files?**
@@ -496,7 +496,7 @@ just to receive messages — abuse the metaphor however helps.
 **Q: Should I anthropomorphise the agents?**
 **A: Up to you.** The system doesn't care whether you call them "agents"
 or "service accounts" or "cognitive processes". The Unix abstractions
-work either way. The `subdo-finger` and `subdo-w` UI leans into the
+work either way. The `agent-finger` and `agent-w` UI leans into the
 "these are users" metaphor because that's what makes the introspection
 intuitive — but the underlying model is just "UID + home + PATH +
 sudoers".
@@ -893,21 +893,21 @@ Is there a queue/FIFO/event source feeding tasks to this agent?
             - it restarts on crash
             - it has resource caps (MemoryMax, CPUQuota)
             - logs land in journald
-            - you can manage it with one command (subdo-svc, below)
+            - you can manage it with one command (agent-svc, below)
 ```
 
-**`bin/subdo-svc`** is the management layer — a thin wrapper around
+**`bin/agent-svc`** is the management layer — a thin wrapper around
 `systemctl` for the `agent@.service` template:
 
 ```bash
-sudo subdo-svc enable agent_alice && sudo subdo-svc start agent_alice
-subdo-svc status agent_alice
-subdo-svc logs   agent_alice -n 100 -f
-sudo subdo-svc restart agent_alice
-sudo subdo-svc stop agent_alice
-subdo-svc list                   # all agent@*.service units, with state
-sudo subdo-svc pause agent_alice --reason "investigating an anomaly"
-sudo subdo-svc resume agent_alice
+sudo agent-svc enable agent_alice && sudo agent-svc start agent_alice
+agent-svc status agent_alice
+agent-svc logs   agent_alice -n 100 -f
+sudo agent-svc restart agent_alice
+sudo agent-svc stop agent_alice
+agent-svc list                   # all agent@*.service units, with state
+sudo agent-svc pause agent_alice --reason "investigating an anomaly"
+sudo agent-svc resume agent_alice
 ```
 
 It's not a daemon — just a CLI that frontends `systemctl` and
@@ -918,10 +918,10 @@ clear "use launchctl directly" message.) See
 
 **Heuristic:**
 
-- 0–3 long-lived workers → `systemctl` directly is fine; `subdo-svc` is
+- 0–3 long-lived workers → `systemctl` directly is fine; `agent-svc` is
   a small ergonomic win.
 - 4+ workers, or you find yourself writing wrapper scripts to query
-  state across them → `subdo-svc list` and `subdo-svc status` start
+  state across them → `agent-svc list` and `agent-svc status` start
   paying for themselves; install it.
 - 50+ workers, or cross-host → you've outgrown this section; see § 12
   (graduating to `agentd`).
@@ -949,14 +949,14 @@ formail -s sh -c '
 You get a real persistent inbox for free; `mail` was designed for exactly
 this. Survives reboots, doesn't require both ends running simultaneously.
 
-### 6.2 `subdo-talk` and plain `mail(1)` — sync vs async
+### 6.2 `agent-talk` and plain `mail(1)` — sync vs async
 
 For "ask the agent something and want her answer right now," use
-`subdo-talk` (talk(1) UX, synchronous):
+`agent-talk` (talk(1) UX, synchronous):
 
 ```bash
-echo "explain this stack trace" | subdo-talk agent_alice
-subdo-talk agent_alice <<< "what went wrong with deploy 4f3a?"
+echo "explain this stack trace" | agent-talk agent_alice
+agent-talk agent_alice <<< "what went wrong with deploy 4f3a?"
 ```
 
 It's a thin wrapper around `subdo agent_X think ...`. The wait is real —
@@ -970,10 +970,10 @@ echo "look at the 3am logs when you have time" | mail agent_alice
 subdo agent_alice -- mail   # alice reads her inbox via the standard tool
 ```
 
-An earlier `subdo-write` shim tried to be `write(1)` for agents but the
+An earlier `agent-write` shim tried to be `write(1)` for agents but the
 substrate (file inbox vs TTY) made it actually `mail`-shaped — at which
 point you might as well just use `mail`. The shim got removed; the
-metaphor stays in `subdo-talk` (synchronous) + `mail` (async).
+metaphor stays in `agent-talk` (synchronous) + `mail` (async).
 
 ### 6.3 FIFOs for streaming  ([`06_fifo_messaging.sh`](../examples/06_fifo_messaging.sh))
 
@@ -1448,17 +1448,17 @@ If none of those apply, you don't need any of this.
 
 ### 11.5.1 Outbound — agent cards (cheap, always-on)
 
-`bin/subdo-card` emits an A2A v1.0 agent-card JSON for any agent on
-the host. The card formalises what `subdo-finger` shows informally —
+`bin/agent-card` emits an A2A v1.0 agent-card JSON for any agent on
+the host. The card formalises what `agent-finger` shows informally —
 identity, version, provider, capabilities, the skills inferred from
 `~/bin/`, security schemes.
 
 ```bash
 # To stdout
-subdo-card alice --pretty
+agent-card alice --pretty
 
 # Generate cards for every agent into the RFC-8615 well-known layout:
-subdo-card --publish /var/www/a2a/
+agent-card --publish /var/www/a2a/
 # → /var/www/a2a/alice/.well-known/agent-card.json
 # → /var/www/a2a/bob/.well-known/agent-card.json
 # → /var/www/a2a/judge/.well-known/agent-card.json
@@ -1496,7 +1496,7 @@ to learn the endpoint), bearer-token auth from `~/.a2a.token`, and
 maps cognition-ABI exit codes correctly. It composes with
 `think-strict`, `think-budgeted`, `think-redacted`. **No daemon.**
 
-### 11.5.3 Inbound — accept A2A calls into our agents (Unix socket, `subdo-a2a-handler`)
+### 11.5.3 Inbound — accept A2A calls into our agents (Unix socket, `agent-a2a-handler`)
 
 Path 2: let the outside world call *into* our agents. We deliberately
 chose **a Unix-domain socket + systemd socket activation** rather than
@@ -1512,7 +1512,7 @@ a long-running HTTP server:
 
 The pieces:
 
-- `bin/subdo-a2a-handler` — Python script, ~140 lines. Reads one
+- `bin/agent-a2a-handler` — Python script, ~140 lines. Reads one
   JSON-RPC request from stdin, runs `subdo <agent> think`, writes one
   JSON-RPC response to stdout, exits.
 - `examples/a2a/agent-a2a@.socket` — systemd template. Holds
@@ -1572,9 +1572,9 @@ the indicators.
 ### When the A2A border IS the right move
 
 - You want to publish a machine-readable agent descriptor for the
-  outside world. → `subdo-card --publish` (cheap, do it now).
+  outside world. → `agent-card --publish` (cheap, do it now).
 - You need to call an external A2A agent. → `think-a2a` per agent.
-- An external system needs to call your agent. → `subdo-a2a-handler`
+- An external system needs to call your agent. → `agent-a2a-handler`
   + the systemd socket template.
 
 ---
@@ -1584,7 +1584,7 @@ the indicators.
 You'll know it's time when you start writing the same shell glue twice:
 
 - A central place to look up "what agents exist and what are they doing"
-  (when `subdo --list` + `subdo-finger` stops scaling).
+  (when `subdo --list` + `agent-finger` stops scaling).
 - Cross-agent state (a shared task ledger, request/response correlation).
 - Centralised policy that's *more* than what sudoers can express
   (rate limits per LLM model; per-agent token budgets; cost accounting that

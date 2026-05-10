@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-restore — restore an agent snapshot produced by subdo-snapshot.
+# agent-restore — restore an agent snapshot produced by subdo-snapshot.
 #
 # Verifies the manifest's sha256 hashes before restoring. By default,
 # refuses to overwrite existing files; use --force to overwrite.
@@ -164,5 +164,5 @@ echo
 echo "✓ restored $restored files (skipped $skipped) to $home"
 echo "  manifest preserved at $home/.subdo-snapshot.last-restored.json"
 echo
-echo "Verify:  subdo-finger $AGENT"
+echo "Verify:  agent-finger $AGENT"
 echo "         subdo $AGENT env | grep AGENT_"

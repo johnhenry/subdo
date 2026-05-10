@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-w — w(1) for agents.
+# agent-w — w(1) for agents.
 #
 # `w` shows who is logged in and what they're doing. The agent analogue:
 # every agent on this box, with its current .plan line, last-run time, and
@@ -9,9 +9,9 @@
 # still scannable by humans.
 #
 # Usage:
-#   subdo-w                       # all agents
-#   subdo-w --only alice,bob      # subset
-#   subdo-w --since 1h            # filter to agents active in the last hour
+#   agent-w                       # all agents
+#   agent-w --only alice,bob      # subset
+#   agent-w --since 1h            # filter to agents active in the last hour
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -60,7 +60,7 @@ if [[ -n "$SINCE" ]]; then
 fi
 NOW="$(date +%s)"
 
-# Resolve target list (mirrors subdo-wall).
+# Resolve target list (mirrors agent-wall).
 agents=()
 if [[ -n "$ONLY" ]]; then
   IFS=',' read -r -a bares <<<"$ONLY"
