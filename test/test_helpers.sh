@@ -31,7 +31,7 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-snapshot subdo-restore subdo-svc subdo-pause subdo-resume subdo-card subdo-a2a-handler; do
+for s in subdo subdo-finger subdo-write subdo-wall subdo-w subdo-id subdo-last subdo-dump subdo-restore subdo-svc subdo-pause subdo-resume subdo-card subdo-a2a-handler; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 

@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
-# subdo-snapshot — capture an agent's identity into a portable tarball.
+# subdo-dump — capture an agent's identity into a portable tarball.
+#
+# Pairs with subdo-restore, mirroring the classic Unix dump(8)/restore(8)
+# idiom: dump a tree to an archive, restore it later. We use tar+gzip
+# instead of dump's native ufs format because (a) it's portable across
+# filesystems and (b) anyone can `tar -tzf foo.tar.gz` to peek inside.
+#
+# (Renamed from subdo-snapshot for tighter family naming. The old name
+#  is still installed as a symlink so existing scripts keep working.)
 #
 # Records:
 #   ~/.profile, ~/.pu_prompt, ~/.pi_prompt (if present), ~/.claude_prompt
@@ -196,6 +204,12 @@ trap 'rm -rf "$WORK"' EXIT
 # captured files relative to $home. -s/--transform handles the rename
 # portably (BSD tar uses -s, GNU tar uses --transform).
 tar_xform_flag=""
+# Note: the program was renamed subdo-snapshot -> subdo-dump for tighter
+# Unix-family naming (dump/restore pair), but the on-disk manifest
+# filename is deliberately left as .subdo-snapshot.manifest.json so
+# existing tarballs from the old name still round-trip. The binary name
+# is the user surface; the file format is the data surface; only the
+# user surface changed.
 if tar --version 2>/dev/null | grep -q "GNU\|gnu"; then
   tar_xform_flag="--transform=s|^manifest.json$|.subdo-snapshot.manifest.json|"
 else
