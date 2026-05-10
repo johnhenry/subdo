@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# agent-last — last(1) for agents.
+# agent-log — show an agent's recent activity (in the spirit of last(1)).
 #
 # Reads the audit JSONL produced by examples/22_audit_wrap.sh and prints
-# recent invocation history, newest-first. Pairs with `agent-w` (which
+# recent invocation history, newest-first. Pairs with `agent-list` (which
 # answers "what is each agent doing now?") to answer "what did each agent
 # do recently?".
 #
 # Usage:
-#   agent-last                        # last 20 invocations across all agents
-#   agent-last -n 100                 # last 100
-#   agent-last agent_alice            # only alice's history
-#   agent-last --since 1h             # last hour
-#   agent-last --failed               # only non-zero exits
+#   agent-log                        # last 20 invocations across all agents
+#   agent-log -n 100                 # last 100
+#   agent-log agent_alice            # only alice's history
+#   agent-log --since 1h             # last hour
+#   agent-log --failed               # only non-zero exits
 
 set -euo pipefail
 PROG="${0##*/}"

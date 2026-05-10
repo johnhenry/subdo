@@ -8,15 +8,15 @@
 on "agents-as-Unix-users"](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md):
 
 ```bash
-subdo agent_alice agent-think "summarize /var/log/syslog"           # cheap filter
-subdo agent_carla agent-think "refactor src/ to remove duplication" # multi-file work
+subdo agent_alice agent-ask "summarize /var/log/syslog"           # cheap filter
+subdo agent_carla agent-ask "refactor src/ to remove duplication" # multi-file work
 ```
 
 In each line:
 
 - `agent_alice` / `agent_carla` — real Unix users. Their **identity, prompt,
   model, tools, and memory** live in `~agent_*/`.
-- `agent-think` — the cognition-ABI entry point in each agent's `~/bin/`. It
+- `agent-ask` — the cognition-ABI entry point in each agent's `~/bin/`. It
   dispatches to whichever backend the agent uses (`pu.sh`, `pi`, Claude
   Code, `ollama`, `apfel`, `ds4`, a local model, a human at the terminal)
   without callers needing
@@ -61,7 +61,7 @@ for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 # Walk the included sample agents (no /home/agent_*, no sudo, nothing installed):
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-w
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-list
 
 # Run the full smoke test (32 tests, 0 deps beyond bash):
 bash scripts/check.sh
@@ -164,7 +164,7 @@ scripts/setup-pi-ollama.sh
 sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
 # 7. First call (subdo defaults to sudo -iu, same as Linux)
-subdo agent_alice agent-think "say hi in five words"
+subdo agent_alice agent-ask "say hi in five words"
 ```
 
 Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
@@ -210,22 +210,22 @@ Full discussion in [docs/INSTALL.md § Where do API keys go?](docs/INSTALL.md#wh
 finger agent_alice                 # system finger reads ~/.plan
 agent-finger agent_alice           # adds .pu_prompt + AGENTS.md preview
 agent-id agent_alice               # uid, env, tools, callers — debug view
-agent-w                            # status board: every agent + last task
+agent-list                            # status board: every agent + last task
 
 # Run a one-shot filter — caller doesn't name a specific LLM CLI
-echo "explain this stack trace" | subdo agent_alice agent-think
+echo "explain this stack trace" | subdo agent_alice agent-ask
 
 # Compose three agents into a pipeline
 cat /var/log/syslog \
-  | subdo agent_alice agent-think "extract anomalies" \
-  | subdo agent_bob   agent-think "summarize"          \
-  | subdo agent_judge agent-think "decide if this pages an SRE"
+  | subdo agent_alice agent-ask "extract anomalies" \
+  | subdo agent_bob   agent-ask "summarize"          \
+  | subdo agent_judge agent-ask "decide if this pages an SRE"
 
-# Use an agent whose `agent-think` is a Tier-3 backend (Claude Code, pi sessions, ...)
-subdo agent_carla agent-think "refactor src/ to extract the duplicated retry logic"
+# Use an agent whose `agent-ask` is a Tier-3 backend (Claude Code, pi sessions, ...)
+subdo agent_carla agent-ask "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
-agent-wall "what's the most likely cause of the 3am latency spike?"
+agnt-broadcast "what's the most likely cause of the 3am latency spike?"
 ```
 
 ---
@@ -237,19 +237,19 @@ subdo/
 ├── bin/                 # the shim family — see docs/GUIDE.md § 2.5
 │   ├── subdo            # sudo / su -            run as agent w/ login env
 │   ├── agent-finger     # finger(1)              who is this agent, what's its plan
-│   ├── agent-talk       # talk(1)                ask agent, wait for reply (sync)
+│   ├── agnt-chat       # talk(1)                ask agent, wait for reply (sync)
 │   │   # for async: just use plain mail(1)       echo msg | mail agent_alice
-│   ├── agent-wall       # wall(1)                broadcast a prompt to all agents
-│   ├── agent-w          # w(1)                   live status board (last run + plan)
+│   ├── agnt-broadcast       # wall(1)                broadcast a prompt to all agents
+│   ├── agent-list          # w(1)                   live status board (last run + plan)
 │   ├── agent-id         # id(1)                  agent's view of itself (env, tools, callers)
-│   ├── agent-last       # last(1)                invocation history (needs audit log)
-│   ├── agent-dump   # tar(1)-shaped          capture agent identity to .tar.gz
-│   ├── agent-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
-│   ├── agent-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
+│   ├── agent-log       # last(1)                invocation history (needs audit log)
+│   ├── agent-export   # tar(1)-shaped          capture agent identity to .tar.gz
+│   ├── agent-import    # tar(1)-shaped          restore from snapshot, sha256-verified
+│   ├── agent-service        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
 │   ├── subdo-resume     # sudoers kill switch    lift the pause
 │   ├── agent-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
-│   └── agent-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
+│   └── agnt-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

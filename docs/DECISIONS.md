@@ -126,15 +126,15 @@ state is what you can't get from `pu.sh` filters.
 **Original decision:** install both `pu.sh` (filter) and `pi` (interactive),
 default to `pu.sh`, escalate to `pi`.
 
-**Superseded by D18 (cognition ABI) and D19 (`agent-think` indirection).**
+**Superseded by D18 (cognition ABI) and D19 (`agent-ask` indirection).**
 The original framing leaked the backend choice into every caller. Current
-position: any number of cognition backends sit behind a uniform `agent-think`
+position: any number of cognition backends sit behind a uniform `agent-ask`
 wrapper in each agent's `~/bin`. Three tiers (filter / interactive /
 agentic) describe the *shape* of the work, not which binary handles it.
 
 The original D6 reasoning (don't pick "just pi" or "just pu.sh") still
 holds — but the right way to honour it is now: pick the right tier per
-*agent*, install the matching `agent-think-*` wrapper, and let callers stay
+*agent*, install the matching `agent-ask-*` wrapper, and let callers stay
 uniform.
 
 See [`docs/COGNITION-ABI.md`](COGNITION-ABI.md) and § 3 of GUIDE.md.
@@ -201,8 +201,8 @@ transition.
 ## D10 — Separate scripts, not `subdo` subcommands
 
 **Decision:** the shim family is seven separate executables (`subdo`,
-`agent-finger`, `agent-write`, `agent-wall`, `agent-w`, `agent-id`,
-`agent-last`), not a single `subdo` binary with `subdo finger`,
+`agent-finger`, `agent-write`, `agnt-broadcast`, `agent-list`, `agent-id`,
+`agent-log`), not a single `subdo` binary with `subdo finger`,
 `subdo write`, etc.
 
 **Rejected:** the `git`/`docker`/`kubectl` subcommand pattern.
@@ -251,7 +251,7 @@ That's it.
 
 - *OpenTelemetry / structured logging library.* Belongs in a daemon, not
   a wrapper script. Adds a Python or Go dependency to a bash tool.
-- *Just syslog.* Fine for streaming to an SIEM, terrible for `agent-last`
+- *Just syslog.* Fine for streaming to an SIEM, terrible for `agent-log`
   (D8) which needs to filter, sort, and tail by agent. JSONL gives both
   for free (`logger` *and* a queryable file).
 
@@ -349,11 +349,11 @@ fresh login).
 
 **Why:** zero infrastructure; works whether the agent is invoked from
 cron, FIFO, queue, or directly. [`25_heartbeat.sh`](../examples/25_heartbeat.sh)
-turns it into a stale-agent report; `agent-w` surfaces it interactively.
+turns it into a stale-agent report; `agent-list` surfaces it interactively.
 
 **What this measures:** "agent has been invoked." Not "agent is healthy"
 (LLM API errors don't show up here). For health you also want
-`agent-last --failed --since 1h`. The two together are "are we trying?
+`agent-log --failed --since 1h`. The two together are "are we trying?
 are we succeeding?" — different questions, deliberately separate signals.
 
 ---
@@ -391,15 +391,15 @@ This decision **supersedes D6** and is the parent of D19.
 
 ---
 
-## D19 — `agent-think` indirection, not direct CLI invocation
+## D19 — `agent-ask` indirection, not direct CLI invocation
 
-**Decision:** every agent has a `~/bin/agent-think` (an executable on its
+**Decision:** every agent has a `~/bin/agent-ask` (an executable on its
 `$PATH`) that satisfies the cognition ABI by exec'ing some specific
-backend. Callers always write `subdo <agent> agent-think "..."` — never
+backend. Callers always write `subdo <agent> agent-ask "..."` — never
 `subdo <agent> pu.sh ...` or `subdo <agent> pi -p ...`.
 
-**Reference implementations** in [`examples/agent-think/`](../examples/agent-think/):
-`agent-think-pu`, `agent-think-pi`, `agent-think-claude`, `agent-think-local`, `agent-think-human`.
+**Reference implementations** in [`examples/agent-ask/`](../examples/agent-ask/):
+`agent-ask-pu`, `agent-ask-pi`, `agent-ask-claude`, `agent-ask-local`, `agent-ask-human`.
 Operators install the right one into each agent.
 
 **Rejected:**
@@ -408,20 +408,20 @@ Operators install the right one into each agent.
   cron line, and pipeline. When the agent's identity should drive the
   choice (it should — the agent is the policy boundary), the caller
   shouldn't.
-- *A symlink farm (`/usr/local/bin/agent-think → /usr/local/bin/pu.sh`).*
-  Global, not per-agent. Doesn't allow alice to use `agent-think-pu` while
-  carla uses `agent-think-claude` in the same DAG.
+- *A symlink farm (`/usr/local/bin/agent-ask → /usr/local/bin/pu.sh`).*
+  Global, not per-agent. Doesn't allow alice to use `agent-ask-pu` while
+  carla uses `agent-ask-claude` in the same DAG.
 - *An env var (`COGNITION_BACKEND=pu.sh`).* Fragile — easy to forget,
   invisible in process listing, and doesn't compose with sudoers'
   `env_reset`.
 
 **Why files-on-PATH:** the agent's `.profile` already puts `~/bin` first.
-`which agent-think` and `ls ~/bin/` are the introspection commands. Both `pu.sh`
+`which agent-ask` and `ls ~/bin/` are the introspection commands. Both `pu.sh`
 and `pi` resolve their internal `bash` tools through the same `$PATH`,
 so per-agent shadowing is enforcement everywhere.
 
-**Side effect:** the same agent identity can carry `agent-think`, `think-deep`,
-`agent-think-act`, etc. — variants in `~/bin/` map to different cognition
+**Side effect:** the same agent identity can carry `agent-ask`, `think-deep`,
+`agent-ask-act`, etc. — variants in `~/bin/` map to different cognition
 tiers without spawning new agents. See § 11 of GUIDE.md.
 
 ---
@@ -442,7 +442,7 @@ not a runtime that owns LLM cognition.
 | Policy enforcement & quotas | Hide subdo behind RPC |
 | Multi-agent workflows | "AI Kubernetes" |
 
-The invariant from D7 holds: `subdo <agent> agent-think` remains the only
+The invariant from D7 holds: `subdo <agent> agent-ask` remains the only
 thing that actually *executes* as an agent. `agentd` decides which
 `subdo` to call next; it doesn't replace it.
 
@@ -497,7 +497,7 @@ considered alternatives:
   alternatives are cleaner but harder to think with.
 - The risk of overpromising is mitigated by the rest of the docs being
   honest about what's actually underneath: a Unix UID, a `~/.profile`,
-  a `~/bin/agent-think`, and sudoers. Anyone who reads
+  a `~/bin/agent-ask`, and sudoers. Anyone who reads
   [GUIDE.md § 0–2](GUIDE.md#0-mental-model) sees the mechanism in 20
   minutes.
 - The naming question matters because "naming shapes architecture" — true.
@@ -531,7 +531,7 @@ counterpart) joins the `agents` Unix group as a *secondary* membership.
 A shared workspace lives at `/var/lib/agents/shared`, mode `2770`,
 owned `root:agents` — the setgid bit ensures new files inherit the
 group. Each agent's `.profile` exports `AGENT_SHARED_DIR=...` so
-patterns and `~/bin/agent-think` overrides find it without hard-coding.
+patterns and `~/bin/agent-ask` overrides find it without hard-coding.
 
 **Why default-on.** Inter-agent coordination is common enough
 (drop-files, shared caches, common audit) that opt-in re-invents the
@@ -563,9 +563,9 @@ generated help except a listing of every `agent-*` on `PATH`. Mirrors
 how `git foo` dispatches to `git-foo`.
 
 **Why a dispatcher and not a single binary with internal subcommands.**
-Folding `agent-talk`, `agent-finger`, `agent-think`, etc. into one
+Folding `agnt-chat`, `agent-finger`, `agent-ask`, etc. into one
 binary breaks the cognition-ABI override surface (D15/D18/D19): an
-agent could no longer drop a custom `~/bin/agent-think` to shadow the
+agent could no longer drop a custom `~/bin/agent-ask` to shadow the
 system implementation. That override is the entire point of the
 per-agent extension model and is what makes "AI-agnostic by design"
 hold. The dispatcher pattern preserves it for free — `~/bin` is still
@@ -591,6 +591,57 @@ separate preserves `subdo`'s generality.
 
 ---
 
+## D24 — `agnt` subcommands vs `agnt-*` sister binaries: subdo-coupling is the boundary
+
+**Decision.** Anything that's *independent of subdo* lives under `agnt
+<sub>` (dispatched via PATH lookup of `agent-<sub>`). Anything that
+*depends on subdo* — i.e. the wrapper does the user-switching dance —
+lives as a top-level sister binary `agnt-<verb>`.
+
+So:
+
+- `agnt finger`, `agnt id`, `agnt list`, `agnt log`, `agnt export`,
+  `agnt import`, `agnt service`, `agnt card`, `agnt ask` — independent
+  of subdo (read filesystem, decorate Unix tools, or run AS the agent).
+- `agnt-ask`, `agnt-chat`, `agnt-broadcast`, `agnt-a2a-handler` —
+  subdo-coupled (each does `subdo $AGENT agent-* "$@"`).
+
+**Why a hard naming split, not a convention.** The boundary makes the
+*dependency* visible. A reader knows from the binary name alone whether
+this thing needs subdo to function. That makes:
+
+- **Extraction** real, not aspirational. Ship `agnt` + the subdo-free
+  subcommands on a host without subdo (eval flows, dev laptop, cloud
+  function). The subdo-dependents don't come along by accident.
+- **Conditional install** straightforward. `install.sh` could skip the
+  `agnt-*` sister binaries when subdo isn't on PATH.
+- **Layered testing** clean. The independent layer always tests; the
+  subdo layer can be skipped on hosts without sudoers.
+
+**Trade-offs accepted.**
+
+- **UX bifurcation.** Users learn that `agnt foo` and `agnt-foo` have
+  different shapes. Mitigated by `agnt --list` showing both sections
+  (with a "Sister tools (subdo-coupled)" footer).
+- **Discovery cost.** Tab completion needs to handle both. We don't
+  ship a completion script today; when we do, it'll handle both.
+- **Migration risk.** If a verb crosses the boundary later (today
+  independent, tomorrow needs subdo for new functionality), it's a
+  breaking rename. We accept that — the split is the point.
+
+**Concrete consequences.**
+
+- The cognition ABI primitive is `agent-ask` (renamed from
+  `agent-think`, same contract). Per-agent overrides at
+  `~/bin/agent-ask` shadow the system one — D15/D18/D19 still hold.
+- The user-facing one-shot wrapper is `agnt-ask <agent> "task"`, which
+  does `subdo "$agent" agent-ask "$@"`. Two names, two layers.
+- `agent-think-session` is removed; `agent-ask --session <id>` (a
+  flag, not a separate binary) is the new sugar — same env-var
+  contract underneath.
+
+---
+
 ## Decisions deferred
 
 These were considered and explicitly **postponed** rather than rejected:
@@ -607,7 +658,7 @@ These were considered and explicitly **postponed** rather than rejected:
 - **Resource accounting.** `AGENT_BUDGET_USD`, `AGENT_MAX_TOKENS` are in
   the ABI as optional but no enforcement layer. Cron-based wrappers can
   cap; daemon-level enforcement waits for D9.
-- **Federated cognition.** `ssh agenthost subdo alice agent-think` works today
+- **Federated cognition.** `ssh agenthost subdo alice agent-ask` works today
   in principle (it's just SSH). A real federation protocol — capability
   delegation, identity assertion, cross-host trust — is much bigger and
   not on the path.

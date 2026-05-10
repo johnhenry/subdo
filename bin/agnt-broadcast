@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-wall — broadcast(1) for agents.
+# agnt-broadcast — fan out a prompt to multiple agents (was: wall(1) flavor).
 #
 # `wall` writes a message to every logged-in user's terminal. The agent
 # analogue: send the same prompt to every agent and collect the answers.
@@ -7,10 +7,10 @@
 # fan-out script.
 #
 # Usage:
-#   agent-wall "What's the most likely cause of the 3am latency spike?"
-#   agent-wall --only alice,bob "ping"
-#   agent-wall --jobs 8 "scan recent logs for anything suspicious"
-#   echo "explain this stack trace" | agent-wall --pipe
+#   agnt-broadcast "What's the most likely cause of the 3am latency spike?"
+#   agnt-broadcast --only alice,bob "ping"
+#   agnt-broadcast --jobs 8 "scan recent logs for anything suspicious"
+#   echo "explain this stack trace" | agnt-broadcast --pipe
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -75,7 +75,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 printf '%s\n' "${agents[@]}" \
   | xargs -P "$JOBS" -I{} -- bash -c '
-      "'"$DIR"'/subdo" "$1" agent-think "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
+      "'"$DIR"'/subdo" "$1" agent-ask "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
     ' _ {} "$PROMPT"
 
 for a in "${agents[@]}"; do

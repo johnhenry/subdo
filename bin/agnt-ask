@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# agnt-ask — user-facing one-shot cognition: send a prompt to an agent
+# and print the model's response. Subdo-coupled sister tool to `agnt`'s
+# subcommand layer (see DECISIONS D24).
+#
+# Shape:
+#   agnt-ask <agent> [task...]
+#   echo "ctx" | agnt-ask <agent> [task...]
+#   agnt-ask <agent> --session <id> [task...]   # stateful (resumable)
+#
+# Internally execs:  subdo <agent> agent-ask [--session <id>] [task...]
+#
+# Why this is a sister tool, not an `agnt` subcommand: it runs subdo to
+# switch to the target agent's UID, source their .profile, then invoke
+# the cognition ABI primitive (agent-ask). The primitive ITSELF is
+# subdo-independent — it expects to already be running as the agent.
+# `agnt` (the dispatcher) stays subdo-free; subdo-coupled wrappers like
+# this one live as `agnt-*` so the boundary is legible.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — one-shot cognition: ask an agent something and print the answer
+
+USAGE
+  $PROG <agent> [task...]                   # task as argv
+  echo "context" | $PROG <agent> [task...]  # stdin context + optional task
+  $PROG <agent> --session <id> [task...]    # stateful (backend-native session)
+  $PROG -h | --help
+
+OPTIONS
+  --session <id>   resume / start a named session. Backend handles storage
+                   natively (pi/claude --resume, pu.sh AGENT_HISTORY,
+                   ds4 --kv-disk-dir). Backends without sessions
+                   (ollama, apfel, llama-cli) refuse with exit 2.
+
+For interactive multi-turn use \`agnt-chat\`. For fan-out across many
+agents use \`agnt-broadcast\`. For one-shot, this is the right tool.
+
+Internally execs:  subdo <agent> agent-ask [--session <id>] [task...]
+EOF
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  '')        usage >&2; exit 2 ;;
+esac
+
+AGENT="$1"; shift
+exec subdo "$AGENT" agent-ask "$@"

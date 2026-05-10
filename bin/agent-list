@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-w — w(1) for agents.
+# agent-list — list active agents (in the spirit of w(1)).
 #
 # `w` shows who is logged in and what they're doing. The agent analogue:
 # every agent on this box, with its current .plan line, last-run time, and
@@ -9,9 +9,9 @@
 # still scannable by humans.
 #
 # Usage:
-#   agent-w                       # all agents
-#   agent-w --only alice,bob      # subset
-#   agent-w --since 1h            # filter to agents active in the last hour
+#   agent-list                       # all agents
+#   agent-list --only alice,bob      # subset
+#   agent-list --since 1h            # filter to agents active in the last hour
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -60,7 +60,7 @@ if [[ -n "$SINCE" ]]; then
 fi
 NOW="$(date +%s)"
 
-# Resolve target list (mirrors agent-wall).
+# Resolve target list (mirrors agnt-broadcast).
 agents=()
 if [[ -n "$ONLY" ]]; then
   IFS=',' read -r -a bares <<<"$ONLY"

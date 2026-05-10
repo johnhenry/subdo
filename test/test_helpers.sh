@@ -31,7 +31,7 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo agnt agent-finger agent-talk agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler agent-think agent-think-session; do
+for s in subdo agnt agent-finger agnt-chat agnt-broadcast agent-list agent-id agent-log agent-export agent-import agent-service subdo-pause subdo-resume agent-card agnt-a2a-handler agent-ask agent-ask; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 

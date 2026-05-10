@@ -7,7 +7,7 @@
 This directory contains the bits to expose your `subdo` agents as A2A
 servers — **without standing up a long-running daemon**. systemd's
 socket activation does the listening; a per-connection Python script
-(`bin/agent-a2a-handler`) does the dispatching.
+(`bin/agnt-a2a-handler`) does the dispatching.
 
 ## What you get
 
@@ -25,17 +25,17 @@ external A2A client                    local A2A peer agent
                         agent-a2a@alice.service
                               │ (one instance per request, dies after)
                               ▼
-                        agent-a2a-handler alice
+                        agnt-a2a-handler alice
                               │
                               ▼ (reads JSON-RPC from stdin)
-                        subdo agent_alice agent-think
+                        subdo agent_alice agent-ask
                               │
                               ▼
-                        ~agent_alice/bin/agent-think
+                        ~agent_alice/bin/agent-ask
                               │
                               ▼
                         whichever cognition backend
-                        (agent-think-pu / agent-think-pi / agent-think-claude / ...)
+                        (agent-ask-pu / agent-ask-pi / agent-ask-claude / ...)
 ```
 
 There is no daemon. The handler process exists for the duration of one
@@ -69,7 +69,7 @@ socket. The handler doesn't change.
 
 ```bash
 # 1. Install the handler
-sudo install -m 0755 bin/agent-a2a-handler /usr/local/bin/
+sudo install -m 0755 bin/agnt-a2a-handler /usr/local/bin/
 
 # 2. Install the systemd templates
 sudo install -m 0644 examples/a2a/agent-a2a@.socket  /etc/systemd/system/
@@ -108,7 +108,7 @@ sudo usermod -aG agents agent_bob
 ```
 
 The handler runs as `agent_alice` (the owner of the socket). Its
-internal `subdo agent_alice agent-think` will need sudoers permission for
+internal `subdo agent_alice agent-ask` will need sudoers permission for
 the *handler's* identity to subdo into alice — by default that's alice
 itself, which sudo always permits.
 
@@ -197,7 +197,7 @@ for local testing with `curl --unix-socket` or bare TCP clients.
 
 2. **The handler runs as the agent's UID.** Anything an agent can do
    (write to its own home, run its own ~/bin tools), the handler can
-   do. The blast radius is the same as a `subdo agent_alice agent-think`
+   do. The blast radius is the same as a `subdo agent_alice agent-ask`
    call from any operator who has sudoers.
 
 3. **Always combine with `subdo-pause` for a kill switch.** If you

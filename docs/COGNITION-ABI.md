@@ -14,10 +14,10 @@ local model, or a human, every caller has to change.
 The right shape is one level of indirection:
 
 ```bash
-subdo agent_alice agent-think "task"
+subdo agent_alice agent-ask "task"
 ```
 
-Where each agent's `~/bin/agent-think` is a thin wrapper around whichever
+Where each agent's `~/bin/agent-ask` is a thin wrapper around whichever
 cognition backend that agent uses. **Callers don't know or care which
 backend is in play.** That's the cognition ABI: a stable execution
 contract for cognition, regardless of who's doing the cognising.
@@ -28,7 +28,7 @@ This document is the formal spec.
 
 ## The contract
 
-Any executable named `agent-think` (or its descendants — see § Variants) MUST:
+Any executable named `agent-ask` (or its descendants — see § Variants) MUST:
 
 | Channel | Direction | Meaning |
 |---|---|---|
@@ -44,11 +44,11 @@ Any executable named `agent-think` (or its descendants — see § Variants) MUST
 ### Invocation forms
 
 ```bash
-agent-think                     # prompt comes from stdin
-agent-think "task"              # prompt as positional arg
-cat input | agent-think "task"  # both — task describes what to do with stdin
-agent-think --json              # structured I/O (optional, see § Optional)
-agent-think --stream            # token streaming (optional)
+agent-ask                     # prompt comes from stdin
+agent-ask "task"              # prompt as positional arg
+cat input | agent-ask "task"  # both — task describes what to do with stdin
+agent-ask --json              # structured I/O (optional, see § Optional)
+agent-ask --stream            # token streaming (optional)
 ```
 
 ### Required environment variables
@@ -77,7 +77,7 @@ documents support.
 | `AGENT_TEMPERATURE` | sampling temperature, 0.0–2.0 |
 | `AGENT_MAX_TOKENS` | hard cap on response length |
 | `AGENT_BUDGET_USD` | cost ceiling for this invocation |
-| `AGENT_SESSION` | resumable session id; backend translates natively (pi/claude → `--resume`, pu.sh → `AGENT_HISTORY` file, ds4 → `--kv-disk-dir`); ollama/apfel/llama-cli refuse with exit 2. Set by `agent-think-session <id>` (which is just sugar for `AGENT_SESSION=<id> exec agent-think`). |
+| `AGENT_SESSION` | resumable session id; backend translates natively (pi/claude → `--resume`, pu.sh → `AGENT_HISTORY` file, ds4 → `--kv-disk-dir`); ollama/apfel/llama-cli refuse with exit 2. Set by `agent-ask <id>` (which is just sugar for `AGENT_SESSION=<id> exec agent-ask`). |
 | `AGENT_SHARED_DIR` | shared workspace for inter-agent coordination (default: `/var/lib/agents/shared`, mode `2770`, group `agents`). Set by `new-agent.sh`. |
 
 ### Exit codes
@@ -90,7 +90,7 @@ documents support.
 4   uncertain — best-effort answer on stdout, low confidence (advisory)
 5   incoherent — backend produced output but it didn't pass coherence checks
 126 invocation error — bad arguments, malformed env, etc.
-127 backend not installed — `agent-think` exists but the underlying CLI doesn't
+127 backend not installed — `agent-ask` exists but the underlying CLI doesn't
 ```
 
 Code 4 (`uncertain`) is unusual: the answer is still on stdout and the
@@ -102,7 +102,7 @@ for orchestrators that want a `--strict` mode that treats 4 as failure.
 ## The three cognition tiers
 
 Different backends fit different points on this spectrum. The ABI is the
-same for all three — only the implementation behind `agent-think` differs.
+same for all three — only the implementation behind `agent-ask` differs.
 
 ### Tier 1 — Filter cognition
 
@@ -116,7 +116,7 @@ formatting, "is this interesting? yes/no". Anything a smart human could do
 in one read.
 
 ```bash
-cat logs.txt | subdo agent_alice agent-think "extract anomalies"
+cat logs.txt | subdo agent_alice agent-ask "extract anomalies"
 ```
 
 ### Tier 2 — Interactive cognition
@@ -130,7 +130,7 @@ When to use: multi-file lookups, sessions that benefit from a few tool
 calls but don't need a true agent loop, lightweight automation.
 
 ```bash
-subdo agent_alice agent-think "summarise yesterday's incident from /var/log/audit"
+subdo agent_alice agent-ask "summarise yesterday's incident from /var/log/audit"
 ```
 
 ### Tier 3 — Agentic cognition
@@ -145,70 +145,70 @@ When to use: refactoring, debugging across many files, tasks that need
 the loop "try, observe, adjust" to converge.
 
 ```bash
-subdo agent_alice agent-think "investigate today's auth failures and propose a patch"
+subdo agent_alice agent-ask "investigate today's auth failures and propose a patch"
 ```
 
-The same `agent-think` invocation can dispatch to any tier — alice's
-`~/bin/agent-think` is simply different from bob's. Callers stay clean.
+The same `agent-ask` invocation can dispatch to any tier — alice's
+`~/bin/agent-ask` is simply different from bob's. Callers stay clean.
 
 ---
 
 ## Reference implementations
 
-Canonical wrappers in [`examples/agent-think/`](../examples/agent-think/):
+Canonical wrappers in [`examples/agent-ask/`](../examples/agent-ask/):
 
 | File | Tier | Backend | Sessions |
 |---|---|---|---|
-| [`agent-think-pu`](../examples/agent-think/agent-think-pu) | 1 (filter) | `pu.sh --pipe` | yes (`AGENT_HISTORY`) |
-| [`agent-think-pi`](../examples/agent-think/agent-think-pi) | 2 (interactive) | `pi -p` | yes (`--resume <id>`) |
-| [`agent-think-claude`](../examples/agent-think/agent-think-claude) | 3 (agentic) | Claude Code (`claude`) | yes (`--resume <id>`) |
-| [`agent-think-apfel`](../examples/agent-think/agent-think-apfel) | 1 (filter) | `apfel` — Apple on-device 3B (macOS 26 + Apple Silicon) | no |
-| [`agent-think-ds4`](../examples/agent-think/agent-think-ds4) | 1 (filter) | `ds4` — DeepSeek V4 Flash via antirez's Metal engine, 1M context | yes (`--kv-disk-dir`) |
-| [`agent-think-local`](../examples/agent-think/agent-think-local) | 1 (filter) | `llama-cli` (or any local CLI) | no |
-| [`agent-think-human`](../examples/agent-think/agent-think-human) | — | a real person at the terminal | n/a |
+| [`agent-ask-pu`](../examples/agent-ask/agent-ask-pu) | 1 (filter) | `pu.sh --pipe` | yes (`AGENT_HISTORY`) |
+| [`agent-ask-pi`](../examples/agent-ask/agent-ask-pi) | 2 (interactive) | `pi -p` | yes (`--resume <id>`) |
+| [`agent-ask-claude`](../examples/agent-ask/agent-ask-claude) | 3 (agentic) | Claude Code (`claude`) | yes (`--resume <id>`) |
+| [`agent-ask-apfel`](../examples/agent-ask/agent-ask-apfel) | 1 (filter) | `apfel` — Apple on-device 3B (macOS 26 + Apple Silicon) | no |
+| [`agent-ask-ds4`](../examples/agent-ask/agent-ask-ds4) | 1 (filter) | `ds4` — DeepSeek V4 Flash via antirez's Metal engine, 1M context | yes (`--kv-disk-dir`) |
+| [`agent-ask-local`](../examples/agent-ask/agent-ask-local) | 1 (filter) | `llama-cli` (or any local CLI) | no |
+| [`agent-ask-human`](../examples/agent-ask/agent-ask-human) | — | a real person at the terminal | n/a |
 
-Plus two **decorators** that wrap any other agent-think and adjust how exit
+Plus two **decorators** that wrap any other agent-ask and adjust how exit
 code 4 (`uncertain`) is handled:
 
 | File | What it does |
 |---|---|
-| [`agent-think-strict`](../examples/agent-think/agent-think-strict) | promote exit 4 → exit 1 (refuse uncertain answers) |
-| [`agent-think-lenient`](../examples/agent-think/agent-think-lenient) | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
-| [`agent-think-budgeted`](../examples/agent-think/agent-think-budgeted) | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
-| [`agent-think-redacted`](../examples/agent-think/agent-think-redacted) | regex-strip API keys / tokens / JWTs / (opt) PII from the answer before emitting |
-| [`agent-think-a2a`](../examples/agent-think/agent-think-a2a) | dispatch the call to a remote [A2A v1.0](https://a2a-protocol.org/) agent over JSON-RPC; reads the target's `/.well-known/agent-card.json` for endpoint discovery |
+| [`agent-ask-strict`](../examples/agent-ask/agent-ask-strict) | promote exit 4 → exit 1 (refuse uncertain answers) |
+| [`agent-ask-lenient`](../examples/agent-ask/agent-ask-lenient) | accept exit 4, prefix stdout with `[UNCERTAIN] ` |
+| [`agent-ask-budgeted`](../examples/agent-ask/agent-ask-budgeted) | enforce per-day call/USD budget from `~/.budget`; exit 3 when exhausted |
+| [`agent-ask-redacted`](../examples/agent-ask/agent-ask-redacted) | regex-strip API keys / tokens / JWTs / (opt) PII from the answer before emitting |
+| [`agent-ask-a2a`](../examples/agent-ask/agent-ask-a2a) | dispatch the call to a remote [A2A v1.0](https://a2a-protocol.org/) agent over JSON-RPC; reads the target's `/.well-known/agent-card.json` for endpoint discovery |
 
 ```bash
 # An orchestrator that should never act on a low-confidence answer:
-THINK_REAL=$HOME/bin/agent-think-pu  agent-think-strict "$TASK"
+THINK_REAL=$HOME/bin/agent-ask-pu  agent-ask-strict "$TASK"
 
 # A pipeline that should keep flowing but mark uncertainty visibly:
-THINK_REAL=$HOME/bin/agent-think-pu  agent-think-lenient "$TASK" | downstream-tool
+THINK_REAL=$HOME/bin/agent-ask-pu  agent-ask-lenient "$TASK" | downstream-tool
 ```
 
-Decorators compose: `agent-think-strict` of `agent-think-budgeted` of `agent-think-pu` is a
+Decorators compose: `agent-ask-strict` of `agent-ask-budgeted` of `agent-ask-pu` is a
 totally legitimate stack. Each layer obeys the ABI; together they are
 still ABI-compliant.
 
-Install the right one into each agent's `~/bin/agent-think`:
+Install the right one into each agent's `~/bin/agent-ask`:
 
 ```bash
 # Alice does cheap filter work
-sudo install -m 0755 examples/agent-think/agent-think-pu ~agent_alice/bin/agent-think
+sudo install -m 0755 examples/agent-ask/agent-ask-pu ~agent_alice/bin/agent-ask
 
 # Judge does heavier synthesis
-sudo install -m 0755 examples/agent-think/agent-think-pi ~agent_judge/bin/agent-think
+sudo install -m 0755 examples/agent-ask/agent-ask-pi ~agent_judge/bin/agent-ask
 
 # Carla does multi-file refactors
-sudo install -m 0755 examples/agent-think/agent-think-claude ~agent_carla/bin/agent-think
+sudo install -m 0755 examples/agent-ask/agent-ask-claude ~agent_carla/bin/agent-ask
 ```
 
 Now:
 
 ```bash
-subdo agent_alice agent-think "extract anomalies"   # → runs pu.sh --pipe
-subdo agent_judge agent-think "synthesise findings" # → runs pi -p
-subdo agent_carla agent-think "refactor src/"       # → runs claude
+subdo agent_alice agent-ask "extract anomalies"   # → runs pu.sh --pipe
+subdo agent_judge agent-ask "synthesise findings" # → runs pi -p
+subdo agent_carla agent-ask "refactor src/"       # → runs claude
 ```
 
 …all three lines are the same shape. The agent's identity decides the
@@ -219,18 +219,18 @@ backend, not the caller.
 ## Variants
 
 The ABI permits variant binaries with the same contract but different
-opinions. Convention: `agent-think-<flavour>`.
+opinions. Convention: `agent-ask-<flavour>`.
 
 ```bash
-agent-think-filter       # explicit Tier 1
-agent-think-chat         # explicit Tier 2
-agent-think-agent        # explicit Tier 3
-agent-think-strict       # treats exit 4 (uncertain) as failure
-agent-think-cached       # wraps think with content-addressed caching
-agent-think-budgeted     # wraps think with AGENT_BUDGET_USD enforcement
+agent-ask-filter       # explicit Tier 1
+agent-ask-chat         # explicit Tier 2
+agent-ask-agent        # explicit Tier 3
+agent-ask-strict       # treats exit 4 (uncertain) as failure
+agent-ask-cached       # wraps think with content-addressed caching
+agent-ask-budgeted     # wraps think with AGENT_BUDGET_USD enforcement
 ```
 
-A wrapper is itself ABI-compliant — `agent-think-cached` reads the same env,
+A wrapper is itself ABI-compliant — `agent-ask-cached` reads the same env,
 takes the same input, emits the same output. They compose.
 
 ---
@@ -257,8 +257,8 @@ Output:
 `stderr` may carry an event stream when `--stream` is set. The exact
 schema is backend-specific; use `--json --schema` to introspect.
 
-This is genuinely optional. A pure-filter `agent-think-pu` need not implement
-it; a `agent-think-claude` driven by an orchestrator probably should.
+This is genuinely optional. A pure-filter `agent-ask-pu` need not implement
+it; a `agent-ask-claude` driven by an orchestrator probably should.
 
 ---
 
@@ -301,7 +301,7 @@ prove insufficient:
 }
 ```
 
-A wrapper (`agent-think-capped`?) would parse this on each invocation, refuse
+A wrapper (`agent-ask-capped`?) would parse this on each invocation, refuse
 operations outside the manifest with exit 3 (`policy_denied`), and emit
 a structured stderr line per refusal so the audit log captures it.
 
@@ -348,7 +348,7 @@ cognition to any particular implementation.
 
 | Unix | Cognition |
 |---|---|
-| shell | `agent-think` |
+| shell | `agent-ask` |
 | executable | tool in `~/bin` |
 | user | agent |
 | stdin/stdout | cognition stream |
@@ -365,5 +365,5 @@ from it.
 
 - [`docs/GUIDE.md` § 3](GUIDE.md#3-the-cognition-abi-pu-sh-vs-pi-vs-claude-code) — pick a tier
 - [`docs/DECISIONS.md` D18, D19](DECISIONS.md) — design rationale
-- [`examples/agent-think/`](../examples/agent-think/) — reference implementations
-- [`examples/agent-think/README.md`](../examples/agent-think/README.md) — install guide
+- [`examples/agent-ask/`](../examples/agent-ask/) — reference implementations
+- [`examples/agent-ask/README.md`](../examples/agent-ask/README.md) — install guide

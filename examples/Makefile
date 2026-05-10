@@ -1,7 +1,7 @@
 # Pattern — declarative orchestration with make.
 #
 # `make report` only re-runs stages whose inputs changed. Each stage is a
-# `subdo <agent> agent-think` call — the agent's identity decides which cognition
+# `subdo <agent> agent-ask` call — the agent's identity decides which cognition
 # tier (filter / interactive / agentic) handles that step. The Makefile
 # itself is AI-agnostic.
 #
@@ -12,17 +12,17 @@
 LOG ?= /var/log/syslog
 
 # Final synthesis is the expensive, judgment-heavy step. judge's
-# ~/bin/agent-think is agent-think-pi (Tier 2) by default; install agent-think-claude
+# ~/bin/agent-ask is agent-ask-pi (Tier 2) by default; install agent-ask-claude
 # instead if you want it to also propose remediation patches.
 report.txt: summary.txt
-	subdo agent_judge agent-think "Read $< and produce an exec-ready incident report"
+	subdo agent_judge agent-ask "Read $< and produce an exec-ready incident report"
 
-# Filter steps. Bob's ~/bin/agent-think is agent-think-pu (Tier 1, cheap).
+# Filter steps. Bob's ~/bin/agent-ask is agent-ask-pu (Tier 1, cheap).
 summary.txt: anomalies.txt
-	subdo agent_bob agent-think "Summarize the anomalies in <= 10 bullets" < $< > $@
+	subdo agent_bob agent-ask "Summarize the anomalies in <= 10 bullets" < $< > $@
 
 anomalies.txt: $(LOG)
-	subdo agent_alice agent-think "Extract anomalies, one per line, with timestamp" < $< > $@
+	subdo agent_alice agent-ask "Extract anomalies, one per line, with timestamp" < $< > $@
 
 .PHONY: report clean
 report: report.txt

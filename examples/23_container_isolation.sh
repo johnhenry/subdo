@@ -26,19 +26,19 @@ case "$MODE" in
       --uid="$AGENT" --setenv=HOME="$(getent passwd "$AGENT" | cut -d: -f6)" \
       -p MemoryMax=512M -p CPUQuota=50% -p PrivateTmp=yes -p ProtectHome=yes \
       -p ProtectSystem=strict -p NoNewPrivileges=yes \
-      -- /usr/local/bin/subdo "$AGENT" agent-think "$@" ;;
+      -- /usr/local/bin/subdo "$AGENT" agent-ask "$@" ;;
 
   nspawn)
     # Full container; the agent's home dir becomes the rootfs overlay.
     # Requires preparing /var/lib/machines/$AGENT once (debootstrap, etc).
-    # The agent's ~/bin/agent-think (and the cognition backend it points at) must
+    # The agent's ~/bin/agent-ask (and the cognition backend it points at) must
     # exist inside the container's rootfs.
     exec systemd-nspawn -q -M "$AGENT" \
       --bind-ro=/usr/local/bin/subdo \
-      -- /usr/local/bin/subdo "$AGENT" agent-think "$@" ;;
+      -- /usr/local/bin/subdo "$AGENT" agent-ask "$@" ;;
 
   docker|podman)
-    # Image must contain the agent's ~/bin/agent-think + its backend (pu.sh, pi,
+    # Image must contain the agent's ~/bin/agent-ask + its backend (pu.sh, pi,
     # claude, llama-cli...) baked in (or volume-mounted).
     exec "$MODE" run --rm -i \
       --user "$(id -u "$AGENT"):$(id -g "$AGENT")" \
@@ -46,7 +46,7 @@ case "$MODE" in
       --read-only --tmpfs /tmp \
       -v "/home/$AGENT:/home/$AGENT:ro" \
       "agent-runtime:latest" \
-      bash -lc "/home/$AGENT/bin/agent-think $*" ;;
+      bash -lc "/home/$AGENT/bin/agent-ask $*" ;;
 
   *) echo "unknown SUBDO_ISO=$MODE" >&2; exit 2 ;;
 esac

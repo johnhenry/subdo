@@ -3,7 +3,7 @@
 #
 # Mirrors scripts/new-agent.sh (Linux) but uses dscl + macOS sudoers instead
 # of useradd. Same end state: a real Unix user with $HOME, .profile,
-# ~/bin/agent-think dispatcher, and a /etc/sudoers.d drop-in that lets one named
+# ~/bin/agent-ask dispatcher, and a /etc/sudoers.d drop-in that lets one named
 # operator `subdo` into the agent. After this runs, `subdo agent_alice ...`
 # uses the standard sudo backend — same security model as Linux.
 #
@@ -18,8 +18,8 @@
 # What it does:
 #   1. dscl: create user (UID auto-picked 700-999, GID 20=staff, hidden)
 #   2. mkdir + chown $HOME, mode 750
-#   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/agent-think)
-#   4. install ~/bin/agent-think matching --backend (pu.sh|ollama|pi)
+#   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/agent-ask)
+#   4. install ~/bin/agent-ask matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
 #   6. write /etc/sudoers.d/agent-<bare>; visudo -c
 #   7. verify subdo --list, agent-finger, and a real `sudo -iu <user> id`
@@ -52,9 +52,9 @@ OPTIONS
                     ds4     — DeepSeek V4 Flash via antirez's Metal engine
                               (1M context, disk-persistent KV cache for sessions)
                     Sets AGENT_BACKEND in the agent's .profile; the
-                    system-wide /usr/local/bin/agent-think reads it at exec
+                    system-wide /usr/local/bin/agent-ask reads it at exec
                     time. To use a backend not in this list, drop a
-                    custom ~/bin/agent-think in the agent's home — it shadows
+                    custom ~/bin/agent-ask in the agent's home — it shadows
                     the system one.
   --model MODEL     AGENT_MODEL — backend-specific model name
   --no-sudoers      skip /etc/sudoers.d/agent-<bare>
@@ -242,15 +242,15 @@ chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
-# Earlier versions of this bootstrap installed examples/agent-think/agent-think-* into
-# ~agent_*/bin/agent-think. Now `agent-think` is system-wide (/usr/local/bin/agent-think) and
-# reads AGENT_BACKEND from .profile. A stale ~/bin/agent-think shadows the
+# Earlier versions of this bootstrap installed examples/agent-ask/agent-ask-* into
+# ~agent_*/bin/agent-ask. Now `agent-ask` is system-wide (/usr/local/bin/agent-ask) and
+# reads AGENT_BACKEND from .profile. A stale ~/bin/agent-ask shadows the
 # system one, leaving the agent stuck on the old dispatcher and missing
 # fixes (--hidethinking, new backends, ...). Remove it; users who *want*
 # a custom override can re-add their own after.
-if [[ -f "$HOME_DIR/bin/agent-think" ]]; then
-  rm -f "$HOME_DIR/bin/agent-think"
-  echo "  - removed legacy ~/bin/agent-think (system-wide /usr/local/bin/agent-think now in use)"
+if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then
+  rm -f "$HOME_DIR/bin/agent-ask"
+  echo "  - removed legacy ~/bin/agent-ask (system-wide /usr/local/bin/agent-ask now in use)"
 fi
 
 # --- 5) patch .profile -----------------------------------------------------
@@ -365,9 +365,9 @@ if [[ "$verify_ok" == 1 ]]; then
 ✓ agent ready: $USER_NAME
 
 Try it (as the operator '$OPERATOR'):
-  subdo $USER_NAME agent-think "hello world"
+  subdo $USER_NAME agent-ask "hello world"
   agent-finger $USER_NAME
-  agent-w
+  agent-list
 
 State:
   user    : $USER_NAME (uid=$(id -u "$USER_NAME"), gid=$(id -g "$USER_NAME"))

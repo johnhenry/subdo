@@ -17,11 +17,10 @@ PURGE=0
 
 removed=0
 for shim in \
-    subdo agnt \
-    agent-finger agent-id agent-w agent-talk agent-wall agent-last \
-    agent-dump agent-restore agent-svc agent-card agent-a2a-handler \
-    subdo-pause subdo-resume \
-    agent-think agent-think-session; do
+    subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler \
+    agent-finger agent-id agent-list agent-log \
+    agent-export agent-import agent-service agent-card agent-ask \
+    subdo-pause subdo-resume; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
     rm -f "$f" && echo "removed: $f" && removed=$((removed+1))
