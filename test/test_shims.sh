@@ -52,11 +52,25 @@ echo "  audit:     $SUBDO_AUDIT"
 echo
 
 # -- agent-finger -----------------------------------------------------------
-run_check "finger shows Login: header"      "Login:"      "$BIN/agent-finger" alice
-run_check "finger surfaces .plan"           "anomaly"     "$BIN/agent-finger" alice
-run_check "finger surfaces .pu_prompt"      "Alice"       "$BIN/agent-finger" alice
-run_status "finger no-arg exits 2"          2             "$BIN/agent-finger"
-run_check "finger --all walks every agent"  "Login:"      "$BIN/agent-finger" --all
+# agent-finger calls real finger(1) (or its self-rendered fallback when
+# finger is missing or has no record of the user — eval-mode agents under
+# SUBDO_AGENT_DIR), then APPENDS agent-specific sections finger doesn't
+# know about. The tests below split into:
+#   - canonical layout assertions ("Login:" header, .plan content) —
+#     mostly to catch the fallback-not-firing regression we just fixed
+#   - agent-specific extension assertions — these are what agent-finger
+#     uniquely contributes and must always be present
+run_check "finger shows Login: header"           "Login:"               "$BIN/agent-finger" alice
+run_check "finger surfaces .plan"                "anomaly"              "$BIN/agent-finger" alice
+run_check "finger appends ~/.pu_prompt section"  "System prompt"        "$BIN/agent-finger" alice
+run_check "finger ~/.pu_prompt content present"  "Alice"                "$BIN/agent-finger" alice
+run_check "finger appends AGENTS.md section"     "AGENTS.md"            "$BIN/agent-finger" alice
+run_status "finger no-arg exits 2"               2                      "$BIN/agent-finger"
+run_check "finger --all walks every agent"       "Login:"               "$BIN/agent-finger" --all
+# Critical: the fallback must fire when finger(1) has no record of the
+# user (the eval-mode case). Regression bait — without this we'd ship
+# the empty-output bug again.
+run_check "finger falls back when no Unix user"  "Directory:"           "$BIN/agent-finger" alice
 
 # -- agent-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
