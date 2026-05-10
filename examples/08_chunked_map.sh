@@ -17,7 +17,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 split -l 1000 "$FILE" "$TMP/chunk_"
 ls "$TMP"/chunk_* | xargs -P 4 -I{} bash -c '
-  agent-ask agent_bob "summarize this chunk in <= 5 bullets" < "$1" > "$1.sum"
+  subdo agent_bob agent-ask "summarize this chunk in <= 5 bullets" < "$1" > "$1.sum"
 ' _ {}
 
-cat "$TMP"/chunk_*.sum | agent-ask agent_judge "Merge these chunk summaries into one coherent report."
+cat "$TMP"/chunk_*.sum | subdo agent_judge agent-ask "Merge these chunk summaries into one coherent report."

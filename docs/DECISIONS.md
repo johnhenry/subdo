@@ -626,7 +626,7 @@ subdo internally and fails with a clear error when subdo is absent.
 - A wrapper would have meant two binaries with overlapping names —
   the user couldn't know whether `agent-ask` was the primitive or the
   wrapper. Confusing.
-- The shorthand it would have given (`agent-ask agent_alice "task"`)
+- The shorthand it would have given (`subdo agent_alice agent-ask "task"`)
   saves three tokens over `subdo agent_alice agent-ask "task"`. Not
   worth a second binary.
 - `subdo` already has a clean role as "switch user, run X." Reusing

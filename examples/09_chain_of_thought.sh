@@ -10,13 +10,13 @@ PROBLEM="${1:?usage: $0 PROBLEM}"
 WORK="${WORK:-./cot-$(date +%s)}"
 mkdir -p "$WORK"
 
-agent-ask agent_alice "Break this problem into ordered steps:\n$PROBLEM" \
+subdo agent_alice agent-ask "Break this problem into ordered steps:\n$PROBLEM" \
   > "$WORK/01-steps.txt"
 
-agent-ask agent_alice "Solve each step. Show work." < "$WORK/01-steps.txt" \
+subdo agent_alice agent-ask "Solve each step. Show work." < "$WORK/01-steps.txt" \
   > "$WORK/02-solutions.txt"
 
-agent-ask agent_judge "Synthesise into a final answer with confidence score." \
+subdo agent_judge agent-ask "Synthesise into a final answer with confidence score." \
   < "$WORK/02-solutions.txt" \
   > "$WORK/03-final.txt"
 
