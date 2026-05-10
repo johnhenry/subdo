@@ -45,6 +45,9 @@ ENV (set in the agent's .profile, sourced by subdo)
                    pi      → ollama/qwen3:0.6b, anthropic/claude-..., ...
   AGENT_SYSTEM   system prompt (passed to backend)
   AGENT_NAME     agent's identity (used for log lines, audit)
+  AGENT_SESSION  optional session id (resumable). Translated to the
+                 backend's native session mechanism. Backends without
+                 native sessions refuse with exit 2 — see think-session.
 
 Per-backend extras:
   pu.sh   → AGENT_LOG, AGENT_HISTORY, AGENT_TEMPERATURE, AGENT_MAX_TOKENS
@@ -88,6 +91,25 @@ EOF
 fi
 
 # --------------------------------------------------------------------------
+# Session support — refuse early if the chosen backend has no native
+# session mechanism. Each backend translates AGENT_SESSION below.
+# --------------------------------------------------------------------------
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  case "$backend" in
+    pi|pu.sh) : ;;  # native session support, handled below
+    *)
+      cat >&2 <<EOF
+$PROG: AGENT_SESSION='$AGENT_SESSION' set, but backend '$backend' has no
+native session mechanism. Either:
+  - switch the agent to a backend with sessions (pi, pu.sh)
+  - drop a custom ~/bin/think that implements sessions for '$backend'
+  - call \`think\` directly (stateless) instead of \`think-session\`
+EOF
+      exit 2 ;;
+  esac
+fi
+
+# --------------------------------------------------------------------------
 # Dispatch
 # --------------------------------------------------------------------------
 case "$backend" in
@@ -100,6 +122,14 @@ case "$backend" in
     # pu.sh reads AGENT_SYSTEM, AGENT_MODEL, AGENT_LOG, AGENT_HISTORY,
     # AGENT_TEMPERATURE, AGENT_MAX_TOKENS, etc. directly from env. We
     # just need to forward stdin (--pipe) and argv (the task).
+    #
+    # AGENT_SESSION → AGENT_HISTORY: pu.sh's persistent history file is
+    # its native session mechanism. One file per session id. We don't
+    # clobber an explicit AGENT_HISTORY the agent already set.
+    if [[ -n "${AGENT_SESSION:-}" && -z "${AGENT_HISTORY:-}" ]]; then
+      mkdir -p "$HOME/.agent-sessions"
+      export AGENT_HISTORY="$HOME/.agent-sessions/${AGENT_SESSION}.jsonl"
+    fi
     exec pu.sh --pipe "$@"
     ;;
 
@@ -186,6 +216,16 @@ case "$backend" in
         *)  break ;;
       esac
     done
+    # AGENT_SESSION → --resume <id>. Honors caller's explicit --resume
+    # in argv (don't clobber). pi treats --resume as the resumable
+    # session pointer; storage lives in PI_CODING_AGENT_SESSION_DIR.
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      has_resume=0
+      for f in "${forward[@]}"; do
+        [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1
+      done
+      (( has_resume )) || forward+=(--resume "$AGENT_SESSION")
+    fi
 
     # `${forward[@]+"${forward[@]}"}` expands to nothing when empty —
     # required under set -u (bash <4.4 errors on bare "${x[@]}" empty).
