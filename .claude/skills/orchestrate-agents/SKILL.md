@@ -80,7 +80,7 @@ In order:
 
 ## Where the docs live
 
-- `docs/COGNITION-ABI.md` — the formal ABI contract (`agent-ask`'s stdin/argv/env/stdout/exit codes)
+- `docs/COGNITION-ABI.md` — the formal ABI contract (`agent-think`'s stdin/argv/env/stdout/exit codes)
 - `docs/GUIDE.md` — long-form patterns and recipes
 - `docs/DECISIONS.md` — why each architectural choice was made (especially D15, D18, D19, D22, D24)
 - `docs/INSTALL.md` — install, per-platform
