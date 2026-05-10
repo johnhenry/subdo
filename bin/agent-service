@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# agent-svc — manage long-lived agent workers via the host OS supervisor.
+# agent-service — manage long-lived agent workers via the host OS supervisor.
 #
 # A thin convenience layer over `systemctl` (Linux) or `launchctl` (macOS).
 # It is NOT a daemon; it's a CLI that frontends operations you'd otherwise
 # type out. We deliberately don't introduce a new control-plane process —
-# the host's supervisor already handles process lifetime; agent-svc just
+# the host's supervisor already handles process lifetime; agent-service just
 # unifies the verb names across both platforms.
 #
 # Linux: wraps systemctl + journalctl with the `agent@<bare>.service`
@@ -71,7 +71,7 @@ WHAT THIS WRAPS
   macOS service plist template lives at examples/15b_launchd.plist.example.
 
 DESIGN NOTE
-  This is one of the shim family — same shape as agent-finger, agent-w,
+  This is one of the shim family — same shape as agent-finger, agent-list,
   etc.: read-mostly CLI that wraps an existing system tool. It is NOT a
   daemon and does not maintain any state of its own. See DECISIONS D9 / D20
   for why we don't build agentd, and §5.5 of GUIDE.md for when to reach
@@ -117,7 +117,7 @@ if [[ -z "$PLATFORM" ]]; then
     Linux)  PLATFORM="linux" ;;
     Darwin) PLATFORM="macos" ;;
     *)
-      echo "agent-svc: unsupported platform '$(uname -s)' (set SUBDO_SVC_PLATFORM=linux|macos for --dry-run)" >&2
+      echo "agent-service: unsupported platform '$(uname -s)' (set SUBDO_SVC_PLATFORM=linux|macos for --dry-run)" >&2
       exit 2 ;;
   esac
 fi
@@ -127,13 +127,13 @@ if (( DRY == 0 )); then
   case "$PLATFORM" in
     linux)
       command -v systemctl >/dev/null 2>&1 || {
-        echo "agent-svc: systemctl not found (install systemd, or --dry-run)" >&2
+        echo "agent-service: systemctl not found (install systemd, or --dry-run)" >&2
         exit 127
       }
       ;;
     macos)
       command -v launchctl >/dev/null 2>&1 || {
-        echo "agent-svc: launchctl not found — wrong macOS?" >&2
+        echo "agent-service: launchctl not found — wrong macOS?" >&2
         exit 127
       }
       ;;

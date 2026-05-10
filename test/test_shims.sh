@@ -3,7 +3,7 @@
 #
 # Designed to run without root or a real /home/agent_* setup. We point
 # SUBDO_AGENT_DIR at a temp dir of fake agent homes, and SUBDO_AUDIT at a
-# temp JSONL file for agent-last.
+# temp JSONL file for agent-log.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -16,7 +16,7 @@ export SUBDO_AUDIT="$TMP/audit.jsonl"
 mkdir -p "$SUBDO_AGENT_DIR"
 cp -r agents/. "$SUBDO_AGENT_DIR/"
 
-# Backdate alice's heartbeat so agent-w shows a useful idle value.
+# Backdate alice's heartbeat so agent-list shows a useful idle value.
 echo "$(date -u -v-2H +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null \
        || date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%S%z)" \
   > "$SUBDO_AGENT_DIR/alice/.agent_last_run"
@@ -75,27 +75,27 @@ run_check "finger falls back when no Unix user"  "Directory:"           "$BIN/ag
 # -- agent-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
 # by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
-# agent-talk is the synchronous req/resp wrapper. Async/fire-and-forget
+# agnt-chat is the synchronous req/resp wrapper. Async/fire-and-forget
 # notes to an agent now use plain mail(1) — agent users have /var/mail/<name>
 # like any other Unix account, and `subdo agent_X -- mail` reads it. We
 # removed agent-write because it was just a worse `mail`.
-run_check "talk --help exits 0"             "talk(1)"      "$BIN/agent-talk" --help
-run_check "talk requires an agent"          "USAGE"        "$BIN/agent-talk"
+run_check "talk --help exits 0"             "talk(1)"      "$BIN/agnt-chat" --help
+run_check "talk requires an agent"          "USAGE"        "$BIN/agnt-chat"
 run_check "finger --help exits 0"           "finger(1)"    "$BIN/agent-finger" --help
 run_check "id --help exits 0"               "id(1)"        "$BIN/agent-id" --help
 # The script ends with `exec subdo agent_alice pu.sh --pipe "$@"`. Verifying
 # the help-on-no-args path is enough at this layer; real pu.sh is exercised
 # only in actual runs.
 
-# -- agent-wall -------------------------------------------------------------
-run_check "wall shows usage when bare"      "broadcast"    "$BIN/agent-wall"
-run_check "wall accepts --only"             "broadcast"    "$BIN/agent-wall" --help
+# -- agnt-broadcast -------------------------------------------------------------
+run_check "wall shows usage when bare"      "broadcast"    "$BIN/agnt-broadcast"
+run_check "wall accepts --only"             "broadcast"    "$BIN/agnt-broadcast" --help
 
-# -- agent-w ----------------------------------------------------------------
-run_check "w prints USER header"            "USER"         "$BIN/agent-w"
-run_check "w shows alice"                   "alice"        "$BIN/agent-w"
-run_check "w --quiet drops headers"         ""             bash -c "'$BIN/agent-w' --quiet | grep -v USER >/dev/null"
-run_check "w --since filters by age"        ""             bash -c "'$BIN/agent-w' --since 30m | grep -q alice && exit 1; exit 0"
+# -- agent-list ----------------------------------------------------------------
+run_check "w prints USER header"            "USER"         "$BIN/agent-list"
+run_check "w shows alice"                   "alice"        "$BIN/agent-list"
+run_check "w --quiet drops headers"         ""             bash -c "'$BIN/agent-list' --quiet | grep -v USER >/dev/null"
+run_check "w --since filters by age"        ""             bash -c "'$BIN/agent-list' --since 30m | grep -q alice && exit 1; exit 0"
 
 # -- agent-id ---------------------------------------------------------------
 # agent-id needs a real OS user to look up uid/gid. Use the running user.
@@ -108,20 +108,20 @@ run_status "id with no args exits 2"        2               "$BIN/agent-id"
 run_check "id --short before name works"    "uid="          "$BIN/agent-id" --short "$ME"
 run_check "id --json after name works"      '"agent":'      "$BIN/agent-id" "$ME" --json
 
-# -- agent-last -------------------------------------------------------------
-run_check "last shows recent agent column"  "alice"        "$BIN/agent-last"
-run_check "last -n limits output"           ""             bash -c "test \"\$('$BIN/agent-last' -n 1 | wc -l)\" -eq 1"
-run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN/agent-last' --failed); echo \"\$out\" | grep -q 'rc=1' && ! echo \"\$out\" | grep -q 'rc=0'"
-run_check "last AGENT filters by agent"     "bob"          "$BIN/agent-last" bob
-SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/agent-last"
+# -- agent-log -------------------------------------------------------------
+run_check "last shows recent agent column"  "alice"        "$BIN/agent-log"
+run_check "last -n limits output"           ""             bash -c "test \"\$('$BIN/agent-log' -n 1 | wc -l)\" -eq 1"
+run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN/agent-log' --failed); echo \"\$out\" | grep -q 'rc=1' && ! echo \"\$out\" | grep -q 'rc=0'"
+run_check "last AGENT filters by agent"     "bob"          "$BIN/agent-log" bob
+SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/agent-log"
 
-# -- agent-dump / agent-restore round-trip ----------------------------
-run_check "snapshot --help works"          "snapshot"     "$BIN/agent-dump" --help
-run_check "restore --help works"           "restore"      "$BIN/agent-restore" --help
-run_status "snapshot rejects unknown agent"  1            "$BIN/agent-dump" __no_such_user__
+# -- agent-export / agent-import round-trip ----------------------------
+run_check "snapshot --help works"          "snapshot"     "$BIN/agent-export" --help
+run_check "restore --help works"           "restore"      "$BIN/agent-import" --help
+run_status "snapshot rejects unknown agent"  1            "$BIN/agent-export" __no_such_user__
 
 SNAP_TMP="$(mktemp -d)"
-"$BIN/agent-dump" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
+"$BIN/agent-export" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
 if [[ $rc == 0 && -s "$SNAP_TMP/alice.tar.gz" ]]; then ok "snapshot creates tarball"; else bad "snapshot creates tarball" "rc=$rc, file=$([[ -e $SNAP_TMP/alice.tar.gz ]] && wc -c < $SNAP_TMP/alice.tar.gz)"; fi
 
 # Tarball contains the manifest + key files.
@@ -129,17 +129,17 @@ mft="$(tar -tzf "$SNAP_TMP/alice.tar.gz" 2>/dev/null | head -20)"
 if [[ "$mft" == *".subdo-snapshot.manifest.json"* ]]; then ok "tarball includes manifest"; else bad "tarball manifest" ""; fi
 if [[ "$mft" == *".profile"* ]]; then ok "tarball includes .profile"; else bad "tarball .profile" ""; fi
 # The agent's ~/bin holds custom per-agent tools (alice ships grep-errors,
-# notify-judge, summarize-window). `agent-think` itself moved to system-wide
-# /usr/local/bin/agent-think after AGENT_BACKEND was introduced.
+# notify-judge, summarize-window). `agent-ask` itself moved to system-wide
+# /usr/local/bin/agent-ask after AGENT_BACKEND was introduced.
 if [[ "$mft" == *"bin/grep-errors"* ]]; then ok "tarball includes ~/bin/ tools"; else bad "tarball ~/bin tools" ""; fi
 
 # Verify-only path.
 run_check "restore --verify-only confirms hashes" "snapshot verifies" \
-  "$BIN/agent-restore" alice "$SNAP_TMP/alice.tar.gz" --verify-only
+  "$BIN/agent-import" alice "$SNAP_TMP/alice.tar.gz" --verify-only
 
 # Round-trip: restore into a fresh dir, diff source.
 mkdir -p "$SNAP_TMP/r/alice"
-SUBDO_AGENT_DIR="$SNAP_TMP/r" "$BIN/agent-restore" alice "$SNAP_TMP/alice.tar.gz" --force >/dev/null 2>&1
+SUBDO_AGENT_DIR="$SNAP_TMP/r" "$BIN/agent-import" alice "$SNAP_TMP/alice.tar.gz" --force >/dev/null 2>&1
 diff_out="$(diff -rq "$SUBDO_AGENT_DIR/alice" "$SNAP_TMP/r/alice" 2>&1 | grep -v '\.subdo-snapshot\.last-restored\.json' | grep -v '\.agent_last_run' | head)"
 if [[ -z "$diff_out" ]]; then
   ok "snapshot/restore round-trip is a faithful copy"
@@ -149,27 +149,27 @@ fi
 
 rm -rf "$SNAP_TMP"
 
-# -- agent-think-budgeted -------------------------------------------------------
-run_check "budgeted --help works"  "budget"  bash examples/agent-think/agent-think-budgeted --help
+# -- agent-ask-budgeted -------------------------------------------------------
+run_check "budgeted --help works"  "budget"  bash examples/agent-ask/agent-ask-budgeted --help
 
 BTMP="$(mktemp -d)"
-cat > "$BTMP/agent-think-fake" <<'FAKE'
+cat > "$BTMP/agent-ask-fake" <<'FAKE'
 #!/usr/bin/env bash
 echo "ok: $*"
 FAKE
-chmod +x "$BTMP/agent-think-fake"
+chmod +x "$BTMP/agent-ask-fake"
 
 # No budget file → passthrough.
-out="$(HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "x" </dev/null 2>&1)"; rc=$?
+out="$(HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "x" </dev/null 2>&1)"; rc=$?
 if [[ "$rc" == 0 && "$out" == "ok: x" ]]; then ok "budgeted: no budget file = passthrough"
 else bad "budgeted passthrough" "rc=$rc out='$out'"; fi
 
 # daily_calls=1: first passes, second is rejected with rc=3.
 echo "daily_calls=1" > "$BTMP/.budget"
 rm -f "$BTMP/.budget.spent"
-HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 0 ]] && ok "budgeted: first call within limit" || bad "budgeted first call" "rc=$rc"
-HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 3 ]] && ok "budgeted: second call rejected (rc=3 policy_denied)" || bad "budgeted second call" "rc=$rc"
 
 # Verify .budget.spent state was updated.
@@ -181,34 +181,34 @@ fi
 
 rm -rf "$BTMP"
 
-# -- agent-svc ------------------------------------------------------------
+# -- agent-service ------------------------------------------------------------
 echo
-echo "[agent-svc]"
-run_check "svc --help works"            "agent-svc"      "$BIN/agent-svc" --help
-run_status "svc no-args exits 2"        2                "$BIN/agent-svc"
+echo "[agent-service]"
+run_check "svc --help works"            "agent-service"      "$BIN/agent-service" --help
+run_status "svc no-args exits 2"        2                "$BIN/agent-service"
 # Linux backend (force via SUBDO_SVC_PLATFORM=linux so the test runs on
 # either host).
 run_check "svc linux start uses systemctl" "systemctl start" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run start agent_alice"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-service' --dry-run start agent_alice"
 run_check "svc linux strips agent_ prefix" "agent@alice" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run start alice"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-service' --dry-run start alice"
 run_check "svc linux logs uses journalctl" "journalctl" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run logs alice -n 50"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-service' --dry-run logs alice -n 50"
 run_check "svc linux list uses systemctl"  "systemctl" \
-  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-svc' --dry-run list"
+  bash -c "SUBDO_SVC_PLATFORM=linux '$BIN/agent-service' --dry-run list"
 # macOS backend.
 run_check "svc macos start uses launchctl" "launchctl kickstart" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run start agent_alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-service' --dry-run start agent_alice"
 run_check "svc macos strips agent_ prefix" "com.subdo.agent.alice" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run start alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-service' --dry-run start alice"
 run_check "svc macos logs uses log stream/show" "log " \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run logs alice"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-service' --dry-run logs alice"
 run_check "svc macos list filters launchctl" "launchctl list" \
-  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-svc' --dry-run list"
+  bash -c "SUBDO_SVC_PLATFORM=macos '$BIN/agent-service' --dry-run list"
 # Cross-platform.
-run_status "svc unknown verb exits 2" 2 "$BIN/agent-svc" bogus alice
-run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/agent-svc" --dry-run pause agent_alice
-run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/agent-svc" --dry-run resume agent_alice
+run_status "svc unknown verb exits 2" 2 "$BIN/agent-service" bogus alice
+run_check "svc pause defers to subdo-pause" "subdo-pause"  "$BIN/agent-service" --dry-run pause agent_alice
+run_check "svc resume defers to subdo-resume" "subdo-resume" "$BIN/agent-service" --dry-run resume agent_alice
 
 # -- subdo-pause / subdo-resume -------------------------------------------
 echo
@@ -227,44 +227,44 @@ run_check "pause --list works (read-only, any platform)" "" \
 run_status "pause as non-root exits 1"   1  "$BIN/subdo-pause"  agent_alice
 run_status "resume as non-root exits 1"  1  "$BIN/subdo-resume" agent_alice
 
-# -- agent-think-redacted -------------------------------------------------------
+# -- agent-ask-redacted -------------------------------------------------------
 echo
-echo "[agent-think-redacted]"
-run_check "redacted --help works"  "redact"  bash examples/agent-think/agent-think-redacted --help
+echo "[agent-ask-redacted]"
+run_check "redacted --help works"  "redact"  bash examples/agent-ask/agent-ask-redacted --help
 
 RTMP="$(mktemp -d)"
-cat > "$RTMP/agent-think-leaky" <<'LEAKY'
+cat > "$RTMP/agent-ask-leaky" <<'LEAKY'
 #!/usr/bin/env bash
 echo "key=sk-ant-AbCdEfGh12345678901234567890abcdef and aws AKIAIOSFODNN7EXAMPLE"
 echo "ghp_abc123def456ghi789jkl012mno345pqr678"
 echo "Contact ops@example.com / 555-867-5309"
 LEAKY
-chmod +x "$RTMP/agent-think-leaky"
+chmod +x "$RTMP/agent-ask-leaky"
 
 # Default: redact secrets, NOT PII.
-out="$(THINK_REAL="$RTMP/agent-think-leaky" bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-ask-leaky" bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:anthropic_key]"* ]]; then ok "redacts anthropic API key"; else bad "anthropic redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:aws_key]"* ]]; then ok "redacts AWS access key"; else bad "aws redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:github_token]"* ]]; then ok "redacts GitHub token"; else bad "gh redact" "$out"; fi
 if [[ "$out" == *"ops@example.com"* ]]; then ok "leaves email alone by default (PII off)"; else bad "email leak" "$out"; fi
 
 # With PII enabled.
-out="$(THINK_REAL="$RTMP/agent-think-leaky" REDACT_PII=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_PII=1 bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:email]"* ]]; then ok "redacts email when REDACT_PII=1"; else bad "email redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:phone]"* ]]; then ok "redacts phone when REDACT_PII=1"; else bad "phone redact" "$out"; fi
 
 # Report goes to stderr.
-err="$(THINK_REAL="$RTMP/agent-think-leaky" REDACT_REPORT=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>&1 >/dev/null)"
+err="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_REPORT=1 bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>&1 >/dev/null)"
 if [[ "$err" == *"redacted"* ]]; then ok "summary report on stderr (REDACT_REPORT=1)"; else bad "report" "$err"; fi
 
-# Exit code propagates from underlying agent-think.
-cat > "$RTMP/agent-think-fail" <<'F'
+# Exit code propagates from underlying agent-ask.
+cat > "$RTMP/agent-ask-fail" <<'F'
 #!/usr/bin/env bash
 echo "answer"
 exit 7
 F
-chmod +x "$RTMP/agent-think-fail"
-THINK_REAL="$RTMP/agent-think-fail" bash examples/agent-think/agent-think-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
+chmod +x "$RTMP/agent-ask-fail"
+THINK_REAL="$RTMP/agent-ask-fail" bash examples/agent-ask/agent-ask-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ "$rc" == 7 ]] && ok "propagates underlying exit code (rc=7)" || bad "exit propagation" "rc=$rc"
 
 rm -rf "$RTMP"
@@ -293,9 +293,9 @@ for field in name description version provider url capabilities skills; do
   fi
 done
 
-# Skills include "agent-think" (always synthesised) and the agent's ~/bin tools.
-if echo "$card_json" | python3 -c 'import sys,json; c=json.load(sys.stdin); names=[s["name"] for s in c["skills"]]; sys.exit(0 if "agent-think" in names and "grep-errors" in names else 1)' 2>/dev/null; then
-  ok "card skills include 'agent-think' + ~/bin entries"
+# Skills include "agent-ask" (always synthesised) and the agent's ~/bin tools.
+if echo "$card_json" | python3 -c 'import sys,json; c=json.load(sys.stdin); names=[s["name"] for s in c["skills"]]; sys.exit(0 if "agent-ask" in names and "grep-errors" in names else 1)' 2>/dev/null; then
+  ok "card skills include 'agent-ask' + ~/bin entries"
 else
   bad "card skills" ""
 fi
@@ -329,20 +329,20 @@ else
 fi
 rm -rf "$PTMP"
 
-# -- agent-think-a2a (outbound) -------------------------------------------------
+# -- agent-ask-a2a (outbound) -------------------------------------------------
 echo
-echo "[agent-think-a2a (outbound A2A client)]"
-run_check "agent-think-a2a --help works"  "A2A"  bash examples/agent-think/agent-think-a2a --help
+echo "[agent-ask-a2a (outbound A2A client)]"
+run_check "agent-ask-a2a --help works"  "A2A"  bash examples/agent-ask/agent-ask-a2a --help
 
 # No endpoint configured → exit 126 (bad config).
 ( unset THINK_A2A_ENDPOINT THINK_A2A_TARGET HOME
-  HOME=/nonexistent bash examples/agent-think/agent-think-a2a "test" </dev/null >/dev/null 2>&1
+  HOME=/nonexistent bash examples/agent-ask/agent-ask-a2a "test" </dev/null >/dev/null 2>&1
 ); rc=$?
 [[ $rc == 126 ]] && ok "exits 126 when no endpoint configured" || bad "no endpoint" "rc=$rc"
 
 # Bogus endpoint → curl fails → exit 1.
 THINK_A2A_ENDPOINT="http://127.0.0.1:1/" \
-  bash examples/agent-think/agent-think-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
+  bash examples/agent-ask/agent-ask-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 1 ]] && ok "exits 1 on connection failure" || bad "conn failure" "rc=$rc"
 
 # Round-trip against a mock A2A server.
@@ -377,7 +377,7 @@ MOCKPY
     bad "mock A2A server failed to start" "see $MOCK.out: $(cat "$MOCK.out" 2>/dev/null)"
   else
     out="$(THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/agent-think/agent-think-a2a "ping" </dev/null 2>/dev/null)"
+          bash examples/agent-ask/agent-ask-a2a "ping" </dev/null 2>/dev/null)"
     if [[ "$out" == "echo:ping" ]]; then
       ok "round-trips a message through a real A2A server (argv)"
     else
@@ -385,7 +385,7 @@ MOCKPY
     fi
 
     out="$(echo "data" | THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/agent-think/agent-think-a2a "task" 2>/dev/null)"
+          bash examples/agent-ask/agent-ask-a2a "task" 2>/dev/null)"
     if [[ "$out" == *"task"* && "$out" == *"data"* ]]; then
       ok "round-trips with both stdin and argv"
     else
@@ -399,14 +399,14 @@ else
   echo "  ~ skipped round-trip tests (python3 not available)"
 fi
 
-# -- agent-a2a-handler (Unix-socket inbound) ------------------------------
+# -- agnt-a2a-handler (Unix-socket inbound) ------------------------------
 echo
-echo "[agent-a2a-handler]"
+echo "[agnt-a2a-handler]"
 
-run_check "handler --help works"  "A2A"  "$BIN/agent-a2a-handler" --help
+run_check "handler --help works"  "A2A"  "$BIN/agnt-a2a-handler" --help
 
 # Empty body → -32600.
-out="$(echo "" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+out="$(echo "" | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32600 else 1)' 2>/dev/null; then
   ok "handler: empty body → -32600"
 else
@@ -414,7 +414,7 @@ else
 fi
 
 # Invalid JSON → -32700.
-out="$(echo "{not json" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+out="$(echo "{not json" | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32700 else 1)' 2>/dev/null; then
   ok "handler: invalid JSON → -32700"
 else
@@ -422,7 +422,7 @@ else
 fi
 
 # Unknown method → -32601.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32601 else 1)' 2>/dev/null; then
   ok "handler: unknown method → -32601"
 else
@@ -430,7 +430,7 @@ else
 fi
 
 # tasks/get politely declined.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'tasks/get not supported'* ]]; then
   ok "handler: tasks/get declined with explanation"
 else
@@ -438,7 +438,7 @@ else
 fi
 
 # message/stream politely declined (no daemon → no SSE).
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'message/stream not supported'* ]]; then
   ok "handler: message/stream declined (no daemon)"
 else
@@ -455,7 +455,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":42,"method":"message/send","params":{"message":{"role":"user","messageId":"m1","parts":[{"type":"text","text":"ping"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c '
 import sys,json
 r = json.loads(sys.stdin.read())
@@ -478,7 +478,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":7,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"x"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32001 else 1)' 2>/dev/null; then
   ok "handler: rc=3 from agent → -32001 policy_denied"
 else
@@ -487,7 +487,7 @@ fi
 
 # Missing text part → -32602.
 out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"parts":[{"type":"file","name":"f"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32602 else 1)' 2>/dev/null; then
   ok "handler: missing text part → -32602"
 else
@@ -507,7 +507,7 @@ F
   # Wrapper script so socat EXEC: doesn't have to shell-parse complex env.
   cat > "$HTMP/handler-wrapper" <<EOF
 #!/usr/bin/env bash
-exec env PATH="$HTMP:\$PATH" "$BIN/agent-a2a-handler" alice
+exec env PATH="$HTMP:\$PATH" "$BIN/agnt-a2a-handler" alice
 EOF
   chmod +x "$HTMP/handler-wrapper"
 

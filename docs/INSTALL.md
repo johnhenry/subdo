@@ -179,14 +179,14 @@ EOF
 sudo chmod 600 /Users/agent_alice/.pu.env
 
 # 8. First call — subdo defaults to sudo -iu, same as Linux
-subdo agent_alice agent-think "say hi in five words"
+subdo agent_alice agent-ask "say hi in five words"
 ```
 
 **No-root variant.** If you can't `sudo`, use eval mode:
 ```bash
 PREFIX=$HOME/.local ./install.sh
 mkdir -p ~/agents-eval && cp -r agents/. ~/agents-eval/
-SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval subdo alice agent-think "..."
+SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval subdo alice agent-ask "..."
 ```
 The `local` backend runs as you with the agent's `.profile` sourced and
 `HOME` pointed at the agent dir. No sudoers, no real Unix user, no
@@ -197,7 +197,7 @@ production setup.
 
 - `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`.
   Creates a real macOS user via `dscl`, mode-750 home under `/Users/<name>/`,
-  picks a `~/bin/agent-think` dispatcher per `--backend`, and writes
+  picks a `~/bin/agent-ask` dispatcher per `--backend`, and writes
   `/etc/sudoers.d/agent-<bare>`. Idempotent.
 - `scripts/setup-pi-ollama.sh` — discovers your installed ollama models
   via `ollama list` and writes an `ollama` provider entry into pi's
@@ -220,7 +220,7 @@ If anything in either path fails, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ollama 0.9+ can route specific tags to ollama's hosted infrastructure
 instead of running locally. Useful when you want frontier models without
-the hardware. The `bin/agent-think` dispatcher doesn't need to know — it's
+the hardware. The `bin/agent-ask` dispatcher doesn't need to know — it's
 still `ollama run <model>` either way; the `:cloud` tag does the routing.
 
 ```bash
@@ -335,7 +335,7 @@ for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 # Inspect the included sample agents (treats agents/ as if it were /home):
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-w
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-list
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-id alice
 
 # Run the test suite — 32 tests, no root, no LLM API keys

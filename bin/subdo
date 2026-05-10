@@ -55,14 +55,14 @@ ENVIRONMENT
 
 EXAMPLES
   # Run cognition with alice's identity (her ~/.profile is loaded;
-  # ~/bin/agent-think dispatches to her chosen backend — pu.sh, pi, claude, ...)
-  $PROG agent_alice agent-think "summarize logs"
+  # ~/bin/agent-ask dispatches to her chosen backend — pu.sh, pi, claude, ...)
+  $PROG agent_alice agent-ask "summarize logs"
 
   # Inject task context per-invocation
-  $PROG agent_alice --env TASK="analyze /var/log/syslog" agent-think "\$TASK"
+  $PROG agent_alice --env TASK="analyze /var/log/syslog" agent-ask "\$TASK"
 
-  # Pipe data into an agent — `agent-think` handles the stdin convention
-  cat logs.txt | $PROG agent_alice agent-think "extract anomalies"
+  # Pipe data into an agent — `agent-ask` handles the stdin convention
+  cat logs.txt | $PROG agent_alice agent-ask "extract anomalies"
 
   # Inspect what an agent's shell looks like
   $PROG agent_alice env
@@ -70,18 +70,18 @@ EXAMPLES
 
   # Multi-agent pipeline — same shape regardless of each agent's backend
   cat raw.txt \\
-    | $PROG agent_alice agent-think "extract data" \\
-    | $PROG agent_bob   agent-think "summarize"    \\
-    | $PROG agent_judge agent-think "format report"
+    | $PROG agent_alice agent-ask "extract data" \\
+    | $PROG agent_bob   agent-ask "summarize"    \\
+    | $PROG agent_judge agent-ask "format report"
 
 SEE ALSO
   Companion shims (mirror the classic Unix tools they're named after):
     agent-finger <agent>          who is this agent? (.plan / .project)
     agent-write  <agent>          send a one-shot message (write(1))
-    agent-wall   "<prompt>"       broadcast to every agent (wall(1))
-    agent-w                       live status: last run + plan per agent
+    agnt-broadcast   "<prompt>"       broadcast to every agent (wall(1))
+    agent-list                       live status: last run + plan per agent
     agent-id     <agent>          agent's view of itself (uid/env/tools)
-    agent-last                    invocation history (needs audit wrapper)
+    agent-log                    invocation history (needs audit wrapper)
 
   Bootstrap:
     scripts/new-agent.sh <agent>  useradd + template + sudoers + verify

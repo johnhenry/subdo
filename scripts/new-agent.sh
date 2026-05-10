@@ -44,8 +44,8 @@ OPTIONS
                    pi     — interactive agent loop via pi
                    apfel  — Apple on-device LLM (macOS 26 + Apple Silicon)
                    ds4    — DeepSeek V4 Flash, native Metal, 1M context
-                   For a custom backend, drop ~/bin/agent-think in the agent's
-                   home — it shadows the system /usr/local/bin/agent-think.
+                   For a custom backend, drop ~/bin/agent-ask in the agent's
+                   home — it shadows the system /usr/local/bin/agent-ask.
   --model MODEL    AGENT_MODEL — backend-specific model name
   --no-sudoers     skip writing /etc/sudoers.d/agent-<bare>
   --no-verify      skip the post-install verification (subdo --dry-run)
@@ -188,16 +188,16 @@ chmod 700 "$HOME_DIR"
 echo "  + perms: $HOME_DIR mode=700 owner=$USER"
 
 # --- 3.4) clean up legacy per-agent think ---------------------------------
-# Earlier versions installed examples/agent-think/agent-think-* into ~agent_*/bin/agent-think.
-# `agent-think` is now system-wide and reads AGENT_BACKEND from .profile; a stale
-# ~/bin/agent-think shadows the system one. Remove it on bootstrap.
-if [[ -f "$HOME_DIR/bin/agent-think" ]]; then
-  rm -f "$HOME_DIR/bin/agent-think"
-  echo "  - removed legacy ~/bin/agent-think (system-wide /usr/local/bin/agent-think now in use)"
+# Earlier versions installed examples/agent-ask/agent-ask-* into ~agent_*/bin/agent-ask.
+# `agent-ask` is now system-wide and reads AGENT_BACKEND from .profile; a stale
+# ~/bin/agent-ask shadows the system one. Remove it on bootstrap.
+if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then
+  rm -f "$HOME_DIR/bin/agent-ask"
+  echo "  - removed legacy ~/bin/agent-ask (system-wide /usr/local/bin/agent-ask now in use)"
 fi
 
 # --- 3.5) patch .profile so AGENT_BACKEND/MODEL are set --------------------
-# The system-wide /usr/local/bin/agent-think dispatcher reads these.
+# The system-wide /usr/local/bin/agent-ask dispatcher reads these.
 PROFILE="$HOME_DIR/.profile"
 if [[ ! -f "$PROFILE" ]]; then
   printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"

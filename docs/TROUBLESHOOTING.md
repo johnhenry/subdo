@@ -326,7 +326,7 @@ Add to your CI step:
 ## When in doubt
 
 - `agent-id <agent>` — agent's view of itself (uid, env, tools, callers)
-- `agent-w` — every agent, last-run, current plan
+- `agent-list` — every agent, last-run, current plan
 - `subdo --debug <agent> -- <cmd>` — show the resolved sudo invocation
   before running it
 - `subdo --dry-run <agent> -- <cmd>` — print the invocation, do nothing

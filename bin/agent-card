@@ -162,16 +162,16 @@ emit_card() {
   provider_org="$(hostname 2>/dev/null || echo unknown)"
   agent_url="$ENDPOINT"
 
-  # Skills: anything executable in ~/bin/, plus a synthesised "agent-think"
+  # Skills: anything executable in ~/bin/, plus a synthesised "agent-ask"
   # entry pointing at the agent's primary cognition entry point.
   local -a skills_json=()
   if [[ -d "$home/bin" ]]; then
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue
       local tool_name="${tool##*/}"
-      # Skip dotfiles and the agent-think entry (we synthesise it explicitly).
+      # Skip dotfiles and the agent-ask entry (we synthesise it explicitly).
       [[ "$tool_name" =~ ^\. ]] && continue
-      [[ "$tool_name" == "agent-think" ]] && continue
+      [[ "$tool_name" == "agent-ask" ]] && continue
       local tool_desc=""
       # Look for a comment header on line 2-3 of the script.
       if [[ -r "$tool" ]]; then
@@ -182,8 +182,8 @@ emit_card() {
         "$(json_esc "$tool_name")" "$(json_esc "$tool_name")" "$(json_esc "$tool_desc")")")
     done < <(find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
   fi
-  # Always advertise a "agent-think" skill — that's the cognition ABI entry point.
-  skills_json+=("$(printf '{"id":"agent-think","name":"agent-think","description":"%s","tags":["cognition-abi"]}' \
+  # Always advertise a "agent-ask" skill — that's the cognition ABI entry point.
+  skills_json+=("$(printf '{"id":"agent-ask","name":"agent-ask","description":"%s","tags":["cognition-abi"]}' \
     "$(json_esc "Cognition-ABI entry point. Sends a task as text; receives the agent's answer.${role:+ Role: $role}")")")
 
   # Build JSON. We keep this hand-rolled (no jq dep) so agent-card runs

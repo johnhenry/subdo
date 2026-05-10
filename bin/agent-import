@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-restore — restore an agent snapshot produced by subdo-snapshot.
+# agent-import — restore an agent snapshot produced by subdo-snapshot.
 #
 # Verifies the manifest's sha256 hashes before restoring. By default,
 # refuses to overwrite existing files; use --force to overwrite.

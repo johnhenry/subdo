@@ -66,4 +66,4 @@ exec ssh \
   -o BatchMode=yes \
   -o StrictHostKeyChecking=accept-new \
   "$REMOTE" \
-  -- subdo "$AGENT" agent-think "$TASK"
+  -- subdo "$AGENT" agent-ask "$TASK"
