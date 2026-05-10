@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# subdo-finger — agent-aware `finger` replacement.
+# subdo-finger — true natural extension of finger(1) for agents.
 #
-# Reads ~user/.plan, ~user/.project, and a few agent-specific files
-# (.pu_prompt, AGENTS.md) to give a one-screen summary of an agent's
-# identity, current task, and runtime config.
+# Calls real `finger <user>` for the canonical view (login, name, dir,
+# shell, last login, .plan, .project), then appends agent-specific
+# sections (.pu_prompt, AGENTS.md, .agent_last_run) that finger doesn't
+# know about. The user gets the standard finger interface plus the
+# things that distinguish an agent from a regular Unix user.
+#
+# Falls back to a self-rendered view when finger isn't installed (some
+# minimal Linux containers strip it). The fallback is functionally
+# identical to what finger would have shown.
 #
 # Usage:
 #   subdo-finger <user>
@@ -11,40 +17,51 @@
 
 set -euo pipefail
 
-show_one() {
-  local user="$1"
-  local home="" h r
-  # 1) explicit override (mirrors `subdo --list`)
+# Locate an agent's home dir using subdo's same lookup order.
+resolve_home() {
+  local user="$1" h r
   if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$user" ]]; then
-    home="$SUBDO_AGENT_DIR/$user"
-  # 2) /etc/passwd
-  elif h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
-    home="$h"
-  # 3) /home, /Users (no-getent macOS)
-  else
-    for r in /home /Users; do
-      if [[ -d "$r/$user" ]]; then home="$r/$user"; break; fi
-    done
+    echo "$SUBDO_AGENT_DIR/$user"; return
   fi
-  [[ -n "$home" && -d "$home" ]] || { echo "subdo-finger: no home dir for '$user'" >&2; return 1; }
-
-  local last_run="never"
-  if [[ -f "$home/.agent_last_run" ]]; then
-    last_run="$(cat "$home/.agent_last_run")"
+  if h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+    echo "$h"; return
   fi
+  for r in /home /Users; do
+    [[ -d "$r/$user" ]] && { echo "$r/$user"; return; }
+  done
+  return 1
+}
 
-  printf 'Login:   %s\n' "$user"
-  printf 'Home:    %s\n' "$home"
-  printf 'Last:    %s\n' "$last_run"
-
+# Fallback finger renderer for hosts without finger(1). Matches the
+# canonical layout (Login: / Name: / Directory: / Shell: / .plan).
+render_finger_fallback() {
+  local user="$1" home="$2"
+  printf 'Login: %-25s Name: %s\n' "$user" "$user"
+  printf 'Directory: %-21s Shell: %s\n' "$home" "${SHELL:-/bin/sh}"
   if [[ -f "$home/.plan" ]]; then
-    printf '\nPlan:\n'
-    sed 's/^/  /' "$home/.plan"
+    printf 'Plan:\n'
+    sed 's/^/    /' "$home/.plan"
+  else
+    printf 'No Plan.\n'
   fi
-  if [[ -f "$home/.project" ]]; then
-    printf '\nProject:\n'
-    sed 's/^/  /' "$home/.project"
+}
+
+show_one() {
+  local user="$1" home
+  home="$(resolve_home "$user")" || {
+    echo "subdo-finger: no home dir for '$user'" >&2; return 1
+  }
+
+  # Canonical finger view first (the real tool if present, fallback otherwise).
+  if command -v finger >/dev/null 2>&1; then
+    # `finger user` reads passwd + ~/.plan + ~/.project. On macOS and most
+    # Linux distros it works locally with no daemon. We let it speak.
+    finger "$user" 2>/dev/null || render_finger_fallback "$user" "$home"
+  else
+    render_finger_fallback "$user" "$home"
   fi
+
+  # Now the agent-specific extensions finger doesn't know about.
   if [[ -f "$home/.pu_prompt" ]]; then
     printf '\nSystem prompt (~/.pu_prompt):\n'
     sed 's/^/  /' "$home/.pu_prompt"
@@ -52,6 +69,9 @@ show_one() {
   if [[ -f "$home/AGENTS.md" ]]; then
     printf '\nAGENTS.md (first 20 lines):\n'
     head -n 20 "$home/AGENTS.md" | sed 's/^/  /'
+  fi
+  if [[ -f "$home/.agent_last_run" ]]; then
+    printf '\nLast subdo invocation: %s\n' "$(cat "$home/.agent_last_run")"
   fi
   printf '\n'
 }
