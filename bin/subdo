@@ -76,12 +76,12 @@ EXAMPLES
 
 SEE ALSO
   Companion shims (mirror the classic Unix tools they're named after):
-    subdo-finger <agent>          who is this agent? (.plan / .project)
-    subdo-write  <agent>          send a one-shot message (write(1))
-    subdo-wall   "<prompt>"       broadcast to every agent (wall(1))
-    subdo-w                       live status: last run + plan per agent
-    subdo-id     <agent>          agent's view of itself (uid/env/tools)
-    subdo-last                    invocation history (needs audit wrapper)
+    agent-finger <agent>          who is this agent? (.plan / .project)
+    agent-write  <agent>          send a one-shot message (write(1))
+    agent-wall   "<prompt>"       broadcast to every agent (wall(1))
+    agent-w                       live status: last run + plan per agent
+    agent-id     <agent>          agent's view of itself (uid/env/tools)
+    agent-last                    invocation history (needs audit wrapper)
 
   Bootstrap:
     scripts/new-agent.sh <agent>  useradd + template + sudoers + verify

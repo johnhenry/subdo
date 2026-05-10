@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subdo-id — true natural extension of id(1) for agents.
+# agent-id — true natural extension of id(1) for agents.
 #
 # Calls real `id <user>` for the canonical Unix-level facts (uid, gid,
 # groups), then appends agent-specific extensions (AGENT_* env from
@@ -11,9 +11,9 @@
 # opening a debugger.
 #
 # Usage:
-#   subdo-id agent_alice
-#   subdo-id agent_alice --short    # one-liner for use in scripts
-#   subdo-id agent_alice --json     # machine-readable
+#   agent-id agent_alice
+#   agent-id agent_alice --short    # one-liner for use in scripts
+#   agent-id agent_alice --json     # machine-readable
 
 set -euo pipefail
 PROG="${0##*/}"

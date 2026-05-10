@@ -12,10 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo subdo-finger subdo-talk subdo-wall subdo-w subdo-id subdo-last subdo-dump subdo-restore subdo-svc subdo-pause subdo-resume subdo-card subdo-a2a-handler think)
-# Backwards-compat symlinks: programs that were renamed but whose old
-# names still appear in user scripts. Each entry is "old:new".
-COMPAT_LINKS=("subdo-snapshot:subdo-dump")
+SHIMS=(subdo agent-finger agent-talk agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler think)
 
 # Sanity: source files exist.
 for s in "${SHIMS[@]}"; do
@@ -40,14 +37,6 @@ for s in "${SHIMS[@]}"; do
   install -m 0755 "$SRC/$s" "$PREFIX/bin/$s"
   echo "  installed  $PREFIX/bin/$s"
   total=$((total+1))
-done
-
-# Backwards-compat symlinks for renamed programs. Each link points at the
-# new name so old scripts (`subdo-snapshot agent_alice ...`) still work.
-for entry in "${COMPAT_LINKS[@]}"; do
-  old="${entry%:*}"; new="${entry#*:}"
-  ln -sf "$new" "$PREFIX/bin/$old"
-  echo "  linked     $PREFIX/bin/$old -> $new (compat)"
 done
 
 # Verify: every shim should respond to --help with exit 0 (now that they all

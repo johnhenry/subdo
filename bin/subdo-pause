@@ -12,7 +12,7 @@
 #
 # This is a soft pause — it doesn't stop a long-lived worker that's
 # already running. To stop in-flight work too:
-#     sudo subdo-svc stop agent_alice
+#     sudo agent-svc stop agent_alice
 #     sudo subdo-pause agent_alice --reason "..."
 
 set -euo pipefail
@@ -36,7 +36,7 @@ EXAMPLES
 
 NOTES
   - Linux only (relies on /etc/sudoers.d).
-  - Does NOT kill in-flight processes — use 'subdo-svc stop' for that.
+  - Does NOT kill in-flight processes — use 'agent-svc stop' for that.
   - Idempotent: pausing a paused agent is a no-op (with a warning).
   - The .disabled drop-in is left on disk so the pause survives reboots.
 EOF

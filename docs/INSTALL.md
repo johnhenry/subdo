@@ -27,7 +27,7 @@ exactly what's happening.
 | Component | Linux | macOS | Notes |
 |---|:---:|:---:|---|
 | `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (Linux default), `su -` (Linux as root), `local` (auto-selected on macOS when `SUBDO_AGENT_DIR` is set). |
-| `subdo-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch; honor `SUBDO_AGENT_DIR` for portable evaluation. |
+| `agent-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch; honor `SUBDO_AGENT_DIR` for portable evaluation. |
 | `scripts/new-agent.sh`        | ✅ | ❌ | Linux bootstrap: `useradd` + sudoers + verify. The script detects macOS and points at the macOS bootstrap. |
 | `scripts/new-agent-macos.sh`  | ❌ | ✅ | macOS bootstrap: agent dir under `$SUBDO_AGENT_DIR`, no real user, no sudoers. |
 | `scripts/setup-pi-ollama.sh`  | ✅ | ✅ | Registers an `ollama` provider in pi's `models.json`; pure jq + `ollama list`. |
@@ -334,9 +334,9 @@ for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 
 # Inspect the included sample agents (treats agents/ as if it were /home):
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-w
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-id alice
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-w
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-id alice
 
 # Run the test suite — 32 tests, no root, no LLM API keys
 bash scripts/check.sh

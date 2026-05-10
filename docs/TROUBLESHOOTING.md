@@ -6,7 +6,7 @@ or symptom you actually see — Ctrl-F for the string in your terminal.
 If you don't see your problem here:
 
 1. Run `bash scripts/check.sh` and look for the first FAIL.
-2. Run `bash bin/subdo-id <agent>` to see what that agent's environment
+2. Run `bash bin/agent-id <agent>` to see what that agent's environment
    actually contains.
 3. Read [docs/INSTALL.md](INSTALL.md) and [docs/GUIDE.md](GUIDE.md) — they
    may answer it.
@@ -325,8 +325,8 @@ Add to your CI step:
 
 ## When in doubt
 
-- `subdo-id <agent>` — agent's view of itself (uid, env, tools, callers)
-- `subdo-w` — every agent, last-run, current plan
+- `agent-id <agent>` — agent's view of itself (uid, env, tools, callers)
+- `agent-w` — every agent, last-run, current plan
 - `subdo --debug <agent> -- <cmd>` — show the resolved sudo invocation
   before running it
 - `subdo --dry-run <agent> -- <cmd>` — print the invocation, do nothing

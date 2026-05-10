@@ -59,8 +59,8 @@ for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 
 # Walk the included sample agents (no /home/agent_*, no sudo, nothing installed):
 SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo-w
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
+SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-w
 
 # Run the full smoke test (32 tests, 0 deps beyond bash):
 bash scripts/check.sh
@@ -207,9 +207,9 @@ Full discussion in [docs/INSTALL.md § Where do API keys go?](docs/INSTALL.md#wh
 ```bash
 # Inspect alice (real Unix tools work because she's a real Unix user)
 finger agent_alice                 # system finger reads ~/.plan
-subdo-finger agent_alice           # adds .pu_prompt + AGENTS.md preview
-subdo-id agent_alice               # uid, env, tools, callers — debug view
-subdo-w                            # status board: every agent + last task
+agent-finger agent_alice           # adds .pu_prompt + AGENTS.md preview
+agent-id agent_alice               # uid, env, tools, callers — debug view
+agent-w                            # status board: every agent + last task
 
 # Run a one-shot filter — caller doesn't name a specific LLM CLI
 echo "explain this stack trace" | subdo agent_alice think
@@ -224,7 +224,7 @@ cat /var/log/syslog \
 subdo agent_carla think "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
-subdo-wall "what's the most likely cause of the 3am latency spike?"
+agent-wall "what's the most likely cause of the 3am latency spike?"
 ```
 
 ---
@@ -235,20 +235,20 @@ subdo-wall "what's the most likely cause of the 3am latency spike?"
 subdo/
 ├── bin/                 # the shim family — see docs/GUIDE.md § 2.5
 │   ├── subdo            # sudo / su -            run as agent w/ login env
-│   ├── subdo-finger     # finger(1)              who is this agent, what's its plan
-│   ├── subdo-talk       # talk(1)                ask agent, wait for reply (sync)
+│   ├── agent-finger     # finger(1)              who is this agent, what's its plan
+│   ├── agent-talk       # talk(1)                ask agent, wait for reply (sync)
 │   │   # for async: just use plain mail(1)       echo msg | mail agent_alice
-│   ├── subdo-wall       # wall(1)                broadcast a prompt to all agents
-│   ├── subdo-w          # w(1)                   live status board (last run + plan)
-│   ├── subdo-id         # id(1)                  agent's view of itself (env, tools, callers)
-│   ├── subdo-last       # last(1)                invocation history (needs audit log)
-│   ├── subdo-dump   # tar(1)-shaped          capture agent identity to .tar.gz
-│   ├── subdo-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
-│   ├── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
+│   ├── agent-wall       # wall(1)                broadcast a prompt to all agents
+│   ├── agent-w          # w(1)                   live status board (last run + plan)
+│   ├── agent-id         # id(1)                  agent's view of itself (env, tools, callers)
+│   ├── agent-last       # last(1)                invocation history (needs audit log)
+│   ├── agent-dump   # tar(1)-shaped          capture agent identity to .tar.gz
+│   ├── agent-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
+│   ├── agent-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
 │   ├── subdo-resume     # sudoers kill switch    lift the pause
-│   ├── subdo-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
-│   └── subdo-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
+│   ├── agent-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
+│   └── agent-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

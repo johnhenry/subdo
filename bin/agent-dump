@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# subdo-dump — capture an agent's identity into a portable tarball.
+# agent-dump — capture an agent's identity into a portable tarball.
 #
-# Pairs with subdo-restore, mirroring the classic Unix dump(8)/restore(8)
+# Pairs with agent-restore, mirroring the classic Unix dump(8)/restore(8)
 # idiom: dump a tree to an archive, restore it later. We use tar+gzip
 # instead of dump's native ufs format because (a) it's portable across
 # filesystems and (b) anyone can `tar -tzf foo.tar.gz` to peek inside.
@@ -204,7 +204,7 @@ trap 'rm -rf "$WORK"' EXIT
 # captured files relative to $home. -s/--transform handles the rename
 # portably (BSD tar uses -s, GNU tar uses --transform).
 tar_xform_flag=""
-# Note: the program was renamed subdo-snapshot -> subdo-dump for tighter
+# Note: the program was renamed subdo-snapshot -> agent-dump for tighter
 # Unix-family naming (dump/restore pair), but the on-disk manifest
 # filename is deliberately left as .subdo-snapshot.manifest.json so
 # existing tarballs from the old name still round-trip. The binary name
@@ -231,4 +231,4 @@ echo "  output    : $OUT"
 echo "  manifest  : $manifest"
 echo
 echo "Inspect:  tar -tzf '$OUT' | head"
-echo "Restore:  subdo-restore $AGENT '$OUT'"
+echo "Restore:  agent-restore $AGENT '$OUT'"

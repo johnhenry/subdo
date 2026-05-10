@@ -160,7 +160,7 @@ some-other-CLI internals.
 
 ## D8 — Read-only shims; mutating belongs to `subdo`
 
-**Decision:** `subdo-finger`, `-write`, `-wall`, `-w`, `-id`, `-last`
+**Decision:** `agent-finger`, `-write`, `-wall`, `-w`, `-id`, `-last`
 either dispatch through `subdo` or read filesystem state. None of them
 modify an agent's home, change permissions, or write to system files.
 
@@ -169,7 +169,7 @@ sudoers drop-in. The shims work for any user who can read the agent home
 dirs (typically the same operator who can `subdo` into them, but not
 necessarily).
 
-**Concrete consequence:** `subdo-id` deliberately uses `getent` and
+**Concrete consequence:** `agent-id` deliberately uses `getent` and
 filesystem reads instead of `subdo agent_alice id` — that would have
 launched a subprocess, executed `.profile`, and shown up in audit logs.
 Inspection should be invisible.
@@ -201,8 +201,8 @@ transition.
 ## D10 — Separate scripts, not `subdo` subcommands
 
 **Decision:** the shim family is seven separate executables (`subdo`,
-`subdo-finger`, `subdo-write`, `subdo-wall`, `subdo-w`, `subdo-id`,
-`subdo-last`), not a single `subdo` binary with `subdo finger`,
+`agent-finger`, `agent-write`, `agent-wall`, `agent-w`, `agent-id`,
+`agent-last`), not a single `subdo` binary with `subdo finger`,
 `subdo write`, etc.
 
 **Rejected:** the `git`/`docker`/`kubectl` subcommand pattern.
@@ -214,7 +214,7 @@ transition.
 - Tab-completion. `subdo-<TAB>` lists every shim; `subdo <TAB>` would have
   to be hand-rolled.
 - Each shim can be installed/removed independently. Audit-conscious sites
-  can drop `subdo-write` and keep the rest.
+  can drop `agent-write` and keep the rest.
 - `subdo` itself stays trivially small — no dispatch table, no plugin
   loader.
 
@@ -251,7 +251,7 @@ That's it.
 
 - *OpenTelemetry / structured logging library.* Belongs in a daemon, not
   a wrapper script. Adds a Python or Go dependency to a bash tool.
-- *Just syslog.* Fine for streaming to an SIEM, terrible for `subdo-last`
+- *Just syslog.* Fine for streaming to an SIEM, terrible for `agent-last`
   (D8) which needs to filter, sort, and tail by agent. JSONL gives both
   for free (`logger` *and* a queryable file).
 
@@ -349,11 +349,11 @@ fresh login).
 
 **Why:** zero infrastructure; works whether the agent is invoked from
 cron, FIFO, queue, or directly. [`25_heartbeat.sh`](../examples/25_heartbeat.sh)
-turns it into a stale-agent report; `subdo-w` surfaces it interactively.
+turns it into a stale-agent report; `agent-w` surfaces it interactively.
 
 **What this measures:** "agent has been invoked." Not "agent is healthy"
 (LLM API errors don't show up here). For health you also want
-`subdo-last --failed --since 1h`. The two together are "are we trying?
+`agent-last --failed --since 1h`. The two together are "are we trying?
 are we succeeding?" — different questions, deliberately separate signals.
 
 ---
@@ -489,7 +489,7 @@ considered alternatives:
 
 **Why "agent" wins on the merits, not just by default:**
 
-- It's the term operators reach for when they read the code. `subdo-finger
+- It's the term operators reach for when they read the code. `agent-finger
   agent_alice` reads as "look up alice the agent" — natural English,
   natural shell.
 - The anthropomorphism is *useful*: it makes per-agent reasoning
@@ -554,6 +554,6 @@ These were considered and explicitly **postponed** rather than rejected:
 - **A `--local` no-root mode** for evaluating `subdo` on a laptop without
   sudoers. Genuine usability gap; not built because it touches D1, D3, and
   D7 simultaneously.
-- **Pseudo-TTY for `subdo-write`** so it feels exactly like `write(1)`.
+- **Pseudo-TTY for `agent-write`** so it feels exactly like `write(1)`.
   The conversation flagged this as v2 / "advanced"; the FIFO and tmux
   patterns cover the use case.

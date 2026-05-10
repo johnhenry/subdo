@@ -14,19 +14,19 @@
        <STDERR> for your agent.
     3. sudo launchctl bootstrap system /Library/LaunchDaemons/com.subdo.agent.<bare>.plist
        OR  launchctl bootstrap gui/$UID ~/Library/LaunchAgents/...
-    4. Check it: subdo-svc status agent_<bare>
+    4. Check it: agent-svc status agent_<bare>
     5. Stop & remove: sudo launchctl bootout system/com.subdo.agent.<bare>
                        && sudo rm /Library/LaunchDaemons/com.subdo.agent.<bare>.plist
 
-  Operationally subdo-svc wraps the verbs you actually use:
-    subdo-svc list                  # what's loaded
-    subdo-svc status agent_alice    # is it running, RC of last run
-    subdo-svc start  agent_alice    # kickstart it now
-    subdo-svc stop   agent_alice    # SIGTERM it
-    subdo-svc logs   agent_alice    # log show with the right predicate
+  Operationally agent-svc wraps the verbs you actually use:
+    agent-svc list                  # what's loaded
+    agent-svc status agent_alice    # is it running, RC of last run
+    agent-svc start  agent_alice    # kickstart it now
+    agent-svc stop   agent_alice    # SIGTERM it
+    agent-svc logs   agent_alice    # log show with the right predicate
 
   Convention this file uses:
-    - Label = com.subdo.agent.<bare>           (matches subdo-svc's expectations)
+    - Label = com.subdo.agent.<bare>           (matches agent-svc's expectations)
     - UserName = agent_<bare>                  (drops privileges; same effect as
                                                 systemd's User= directive)
     - StandardOutPath = /var/log/subdo/agent_<bare>.out.log
@@ -42,7 +42,7 @@
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Service identifier. subdo-svc looks up "com.subdo.agent.<bare>". -->
+    <!-- Service identifier. agent-svc looks up "com.subdo.agent.<bare>". -->
     <key>Label</key>
     <string>com.subdo.agent.<BARE></string>
 
