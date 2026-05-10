@@ -9,11 +9,11 @@ FILE="${1:?usage: $0 FILE_TO_WATCH}"
 
 if command -v inotifywait >/dev/null; then
   while inotifywait -qq -e modify "$FILE"; do
-    agent-ask agent_alice "scan the latest changes in $FILE for anomalies" < "$FILE"
+    subdo agent_alice agent-ask "scan the latest changes in $FILE for anomalies" < "$FILE"
   done
 elif command -v fswatch >/dev/null; then
   fswatch -o "$FILE" | while read -r _; do
-    agent-ask agent_alice "scan the latest changes in $FILE for anomalies" < "$FILE"
+    subdo agent_alice agent-ask "scan the latest changes in $FILE for anomalies" < "$FILE"
   done
 else
   echo "need inotifywait (Linux) or fswatch (macOS)" >&2; exit 1

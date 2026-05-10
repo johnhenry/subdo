@@ -179,7 +179,7 @@ EOF
 sudo chmod 600 /Users/agent_alice/.pu.env
 
 # 8. First call — subdo defaults to sudo -iu, same as Linux
-agent-ask agent_alice "say hi in five words"
+subdo agent_alice agent-ask "say hi in five words"
 ```
 
 **No-root variant.** If you can't `sudo`, use eval mode:

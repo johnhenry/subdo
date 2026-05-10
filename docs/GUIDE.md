@@ -314,7 +314,7 @@ echo "look at the 3am logs when you have a minute" | mail agent_alice
 subdo agent_alice -- mail            # alice reads her inbox
 ```
 
-Internally it's `agent-ask agent_alice` — the agent's `~/bin/agent-think`
+Internally it's `subdo agent_alice agent-ask` — the agent's `~/bin/agent-think`
 handles the backend. Having a tool literally named `write` keeps the
 metaphor whole: admins reach for the tool whose name describes the act.
 
@@ -427,7 +427,7 @@ agent-log --failed --since 1h | awk '{print $2}' | sort -u \
 
 agent-broadcast --jobs 8 "$URGENT_QUESTION" \
   | tee broadcast.log \
-  | agent-ask agent_judge "pick the best answer"
+  | subdo agent_judge agent-ask "pick the best answer"
 ```
 
 This is the payoff for keeping the metaphor disciplined. If you'd built one
@@ -520,7 +520,7 @@ agents, the Unix-user model is the lightest thing that works.
 ## 3. The cognition ABI: `pu.sh` vs `pi` vs Claude Code
 
 The system is **AI-agnostic by design**. Callers write
-`agent-ask agent_alice "task"`; the agent's `~/bin/agent-think` decides which
+`subdo agent_alice agent-ask "task"`; the agent's `~/bin/agent-think` decides which
 LLM CLI handles it. Swapping backends is a one-line change in one file —
 no caller rewrites.
 
@@ -683,9 +683,9 @@ the orchestration layer.
 
 ```bash
 cat /var/log/syslog \
-  | agent-ask agent_alice "extract anomalies" \
-  | agent-ask agent_bob "summarize"          \
-  | agent-ask agent_judge "decide if this pages an SRE"
+  | subdo agent_alice agent-ask "extract anomalies" \
+  | subdo agent_bob agent-ask "summarize"          \
+  | subdo agent_judge agent-ask "decide if this pages an SRE"
 ```
 
 Each `subdo` is its own login env, its own UID, its own audit trail. There is
@@ -706,7 +706,7 @@ Three agents, same question, judge picks. Ensemble reasoning with no library:
 for a in alice bob carla; do
   ( agent-ask "agent_$a" "$Q" > "$TMP/$a.txt" ) &
 done; wait
-cat "$TMP"/*.txt | agent-ask agent_judge "pick the best"
+cat "$TMP"/*.txt | subdo agent_judge agent-ask "pick the best"
 ```
 
 (No `--pipe` on the producers because the task is a positional arg, no stdin.
@@ -717,7 +717,7 @@ Yes `--pipe` on the judge because it's reading a stream.)
 `xargs -P` is the simplest parallelism you'll ever wire up:
 
 ```bash
-cat tasks.txt | xargs -I{} -P 4 -- agent-ask agent_alice "{}"
+cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice agent-ask "{}"
 ```
 
 When you need a `--joblog` (durable accounting), `--resume-failed`, or
@@ -725,7 +725,7 @@ When you need a `--joblog` (durable accounting), `--resume-failed`, or
 
 ```bash
 parallel --jobs 4 --joblog j.log --resume-failed --delay 0.5 \
-  -- "agent-ask agent_alice {}" :::: tasks.txt
+  -- "subdo agent_alice agent-ask {}" :::: tasks.txt
 ```
 
 For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.
@@ -734,7 +734,7 @@ For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.
 
 ```bash
 while inotifywait -qq -e modify "$FILE"; do
-  agent-ask agent_alice "scan latest changes" < "$FILE"
+  subdo agent_alice agent-ask "scan latest changes" < "$FILE"
 done
 ```
 
@@ -756,9 +756,9 @@ Cheap parallel **map** with `pu.sh --pipe`; richer **reduce** with `pi`:
 ```bash
 split -l 1000 big.txt chunk_
 ls chunk_* | xargs -P 4 -I{} bash -c '
-  agent-ask agent_bob "summarize" < "$1" > "$1.sum"
+  subdo agent_bob agent-ask "summarize" < "$1" > "$1.sum"
 ' _ {}
-cat chunk_*.sum | agent-ask agent_judge "merge into one coherent report"
+cat chunk_*.sum | subdo agent_judge agent-ask "merge into one coherent report"
 ```
 
 This is the canonical hybrid shape: cheap CLI for the embarrassingly-parallel
@@ -767,7 +767,7 @@ half, capable CLI for the synthesis.
 ### 4.7 Diff two agents  ([`12_diff_agents.sh`](../examples/12_diff_agents.sh))
 
 ```bash
-diff <(agent-ask agent_a "$P") <(agent-ask agent_b "$P")
+diff <(subdo agent_a agent-ask "$P") <(subdo agent_b agent-ask "$P")
 ```
 
 Killer move when iterating on `.pu_prompt`. `process substitution` is
@@ -789,7 +789,7 @@ instead of all-confidently-wrong. Cost scales linearly with rounds; use 2–3.
 ### 4.9 Heavy task with `pi`  ([`13_agentic_task.sh`](../examples/13_agentic_task.sh))
 
 ```bash
-agent-ask agent_alice "Refactor src/ to extract duplicated retry logic; run tests after each change."
+subdo agent_alice agent-ask "Refactor src/ to extract duplicated retry logic; run tests after each change."
 ```
 
 `pi` will read files, run the test suite, edit, retry. `subdo` only contributes
@@ -802,11 +802,11 @@ When agents need to talk to each other in a machine-readable format, ask each
 one to emit JSON, then route with `jq`:
 
 ```bash
-findings=$(... | agent-ask agent_alice \
+findings=$(... | subdo agent_alice agent-ask \
    'Return ONLY a JSON array of {timestamp, kind, snippet}. No prose.')
 echo "$findings" \
   | jq -c '[.[] | select(.kind | test("error|fatal"; "i"))]' \
-  | agent-ask agent_judge \
+  | subdo agent_judge agent-ask \
       'Receive a JSON array; return ONLY {"page": bool, "summary": "..."}.'
 ```
 
@@ -819,7 +819,7 @@ Cheapest possible API budget: a `sleep` between calls.
 
 ```bash
 while IFS= read -r task; do
-  agent-ask agent_alice "$task"
+  subdo agent_alice agent-ask "$task"
   sleep 1
 done < tasks.txt
 ```
@@ -832,11 +832,11 @@ loop.
 
 ```makefile
 report.txt: summary.txt
-	agent-ask agent_judge "Read $< and produce an exec-ready incident report"
+	subdo agent_judge agent-ask "Read $< and produce an exec-ready incident report"
 summary.txt: anomalies.txt
-	agent-ask agent_bob "Summarize" < $< > $@
+	subdo agent_bob agent-ask "Summarize" < $< > $@
 anomalies.txt: $(LOG)
-	agent-ask agent_alice "Extract anomalies" < $< > $@
+	subdo agent_alice agent-ask "Extract anomalies" < $< > $@
 ```
 
 `make report` only re-runs stages whose inputs changed. Cheap stages run
@@ -850,8 +850,8 @@ invalidation in 9 lines.
 ### 5.1 Cron — recurring agents  ([`cron.example`](../examples/cron.example))
 
 ```cron
-*/10 * * * * agent-ask agent_alice "check the last 10m of /var/log/syslog" >> /var/log/agents/alice.log 2>&1
-0    9 * * * agent-ask agent_judge "produce a 1-page report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
+*/10 * * * * subdo agent_alice agent-ask "check the last 10m of /var/log/syslog" >> /var/log/agents/alice.log 2>&1
+0    9 * * * subdo agent_judge agent-ask "produce a 1-page report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
 ```
 
 Use the user-cron of whoever has sudo rights to `subdo` the target agent.
@@ -860,7 +860,7 @@ Quick triage tasks are a pu.sh fit; the daily synthesis benefits from `pi`.
 ### 5.2 `at` — one-shots
 
 ```bash
-echo 'agent-ask agent_alice "deep-dive on the 4am spike"' | at 04:30
+echo 'subdo agent_alice agent-ask "deep-dive on the 4am spike"' | at 04:30
 ```
 
 ### 5.3 Redis queue  ([`05_queue_redis.sh`](../examples/05_queue_redis.sh))
@@ -872,7 +872,7 @@ When you need durability across worker restarts, push a queue in front:
 redis-cli LPUSH agent_alice_queue "summarise yesterday's syslog"
 # worker (one per agent, run under systemd — see 15_systemd_unit.service)
 while task=$(redis-cli BRPOP agent_alice_queue 0 | tail -n1); do
-  agent-ask agent_alice "$task"
+  subdo agent_alice agent-ask "$task"
 done
 ```
 
@@ -893,7 +893,7 @@ practical question is **when each is the right shape**. A decision tree:
 ```
 Is there a queue/FIFO/event source feeding tasks to this agent?
   ├─ NO  → cron (5.1) or `at` (5.2) for scheduled.
-  │       Manual `agent-ask agent_alice` for ad-hoc.
+  │       Manual `subdo agent_alice agent-ask` for ad-hoc.
   │       No long-lived worker needed.
   └─ YES → drain the source with a long-lived worker:
             Redis queue worker (5.3)  → durable across restarts
@@ -952,7 +952,7 @@ echo "summarise yesterday's syslog" | mail -s "task" agent_alice
 # drainer (long-running, see 16_mail_inbox.sh)
 formail -s sh -c '
   body=$(formail -I "" | sed "1,/^$/d")
-  echo "$body" | agent-ask agent_alice "answer this inbox message"
+  echo "$body" | subdo agent_alice agent-ask "answer this inbox message"
 ' < /var/mail/agent_alice
 ```
 
@@ -969,7 +969,7 @@ echo "explain this stack trace" | agent-chat agent_alice
 agent-chat agent_alice <<< "what went wrong with deploy 4f3a?"
 ```
 
-It's a thin wrapper around `agent-ask agent_X ...`. The wait is real —
+It's a thin wrapper around `subdo agent_X agent-ask ...`. The wait is real —
 control returns when the agent finishes.
 
 For an actual back-and-forth — type, wait, type again, with the agent
@@ -1004,7 +1004,7 @@ metaphor stays in `agent-chat` (synchronous) + `mail` (async).
 ```bash
 mkfifo -m 0600 /tmp/agent_alice_in
 # reader (long-running)
-while IFS= read -r line; do agent-ask agent_alice "$line"; done < /tmp/agent_alice_in
+while IFS= read -r line; do subdo agent_alice agent-ask "$line"; done < /tmp/agent_alice_in
 # writer (any process)
 echo "what's wrong with /var/log/foo?" > /tmp/agent_alice_in
 ```
@@ -1037,7 +1037,7 @@ Local `subdo` works on one host. SSH gives you remote execution. Compose
 them:
 
 ```bash
-ssh ops@gpu-host -- agent-ask agent_alice "extract anomalies"
+ssh ops@gpu-host -- subdo agent_alice agent-ask "extract anomalies"
 ```
 
 That's the entire federation protocol. No daemon, no service mesh, no
@@ -1066,8 +1066,8 @@ your call only carries the prompt. Audit logs land on the remote.
 
 ```bash
 cat /var/log/syslog \
-  | ssh alice-host -- agent-ask agent_alice "extract anomalies"  \
-  | ssh judge-host -- agent-ask agent_judge "decide if we page"
+  | ssh alice-host -- subdo agent_alice agent-ask "extract anomalies"  \
+  | ssh judge-host -- subdo agent_judge agent-ask "decide if we page"
 ```
 
 `examples/26_federated.sh` wraps this with `BatchMode=yes` (no password
@@ -1180,7 +1180,7 @@ classes above; pick the cheapest one that handles your access pattern.
 #### Tier 1 — flat files, append-only
 
 ```bash
-agent-ask agent_alice "$task" \
+subdo agent_alice agent-ask "$task" \
   | tee -a ~agent_alice/.memory/episodic/$(date +%F).log
 ```
 
@@ -1188,7 +1188,7 @@ To "recall," prepend it:
 
 ```bash
 { tail -n 50 ~agent_alice/.memory/episodic/$(date +%F).log; cat $new_input; } \
-  | agent-ask agent_alice "use the prior context to..."
+  | subdo agent_alice agent-ask "use the prior context to..."
 ```
 
 This is sufficient for surprisingly many systems. The conversation called it
@@ -1240,7 +1240,7 @@ Every layer of the stack already produces logs. Concentrate, don't reinvent.
 
 ```bash
 # stdout/stderr capture per invocation
-agent-ask agent_alice "..." 2> >(logger -t agent_alice -p user.warn) \
+subdo agent_alice agent-ask "..." 2> >(logger -t agent_alice -p user.warn) \
                                      >  >(tee -a /var/log/agents/alice.out)
 ```
 
@@ -1257,7 +1257,7 @@ jq . < ~agent_alice/.pu-events.jsonl | tail -n 50
 ```bash
 # session capture (replayable) — see 19_script_replay.sh
 script -q -t 2>./alice.timing ./alice.script \
-  agent-ask agent_alice "long task"
+  subdo agent_alice agent-ask "long task"
 scriptreplay ./alice.timing ./alice.script
 ```
 
@@ -1402,12 +1402,12 @@ backend; the orchestrator routes by agent identity.
 # carla:        agent-think-claude (Tier 3, agentic — for the remediation step)
 
 cat /var/log/syslog \
-  | agent-ask agent_alice "extract anomalies"       \  # Tier 1
+  | subdo agent_alice agent-ask "extract anomalies"       \  # Tier 1
   | subdo agent_bob   agent-ask "summarise"               \  # Tier 1
-  | agent-ask agent_judge "decide if this pages"       # Tier 2
+  | subdo agent_judge agent-ask "decide if this pages"       # Tier 2
 
 # Then, only when judge says "page":
-agent-ask agent_carla "investigate and propose a patch"  # Tier 3
+subdo agent_carla agent-ask "investigate and propose a patch"  # Tier 3
 ```
 
 Pros: capability scoping per agent (carla can edit files, alice can't);
@@ -1426,7 +1426,7 @@ wrappers in the same `~/bin`:
   agent-ask-act       # remediation — agent-think-claude (Tier 3)
 ```
 
-Then orchestration calls `agent-ask agent_alice-deep "..."` when
+Then orchestration calls `subdo agent_alice agent-ask-deep "..."` when
 escalating. Same UID, same `.profile`, three different cognition profiles
 on `$PATH`.
 
@@ -1512,7 +1512,7 @@ box:
 export THINK_A2A_TARGET="https://salesforce.example.com/agents/data-analyst/"
 
 # Now alice transparently uses the remote agent:
-agent-ask agent_alice "extract anomalies from $(cat logs.txt)"
+subdo agent_alice agent-ask "extract anomalies from $(cat logs.txt)"
 ```
 
 The wrapper handles A2A discovery (fetches `/.well-known/agent-card.json`
@@ -1585,7 +1585,7 @@ the indicators.
 ### When NOT to reach for the A2A border
 
 - **Internal cognition.** Use the cognition ABI directly
-  (`agent-ask agent_alice`). A2A would be a downgrade in
+  (`subdo agent_alice agent-ask`). A2A would be a downgrade in
   transparency and would replace pipes with HTTP for no benefit.
 - **Single-host federation.** Use SSH (`examples/26_federated.sh`).
   Simpler, already works, no protocol to design around.
@@ -1710,7 +1710,7 @@ export AGENT_LOG="$HOME/.pu-events.jsonl"
 export AGENT_HISTORY="$HOME/.pu-history.json"
 ```
 
-Then every `agent-ask agent_alice ...` call gets the right prompt and
+Then every `subdo agent_alice agent-ask ...` call gets the right prompt and
 writes its event log under alice's home, no matter what the working directory
 is.
 
@@ -2013,7 +2013,7 @@ subdo agent_carla claude -p "investigate the auth-failure spike and propose a pa
 ```
 
 …or, more idiomatically, install `examples/agent-think/agent-think-claude` as carla's
-`~/bin/agent-think` and write `agent-ask agent_carla "..."`.
+`~/bin/agent-think` and write `subdo agent_carla agent-ask "..."`.
 
 ### Sessions
 

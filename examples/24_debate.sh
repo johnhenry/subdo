@@ -55,6 +55,6 @@ done
     cat "$WORK/r$((ROUNDS-1)).$a.txt"
     printf '\n'
   done
-} | agent-ask agent_judge "Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review."
+} | subdo agent_judge agent-ask "Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review."
 
 echo >&2 "(transcripts in $WORK)"

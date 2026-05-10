@@ -24,4 +24,4 @@ wait
     printf '\n=== %s ===\n' "$a"
     cat "$TMP/$a.txt"
   done
-} | agent-ask agent_judge "Pick the best answer. Output JSON per your prompt."
+} | subdo agent_judge agent-ask "Pick the best answer. Output JSON per your prompt."

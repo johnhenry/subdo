@@ -8,8 +8,8 @@
 on "agents-as-Unix-users"](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md):
 
 ```bash
-agent-ask agent_alice "summarize /var/log/syslog"           # cheap filter
-agent-ask agent_carla "refactor src/ to remove duplication" # multi-file work
+subdo agent_alice agent-ask "summarize /var/log/syslog"           # cheap filter
+subdo agent_carla agent-ask "refactor src/ to remove duplication" # multi-file work
 ```
 
 In each line:
@@ -164,7 +164,7 @@ scripts/setup-pi-ollama.sh
 sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
 # 7. First call (subdo defaults to sudo -iu, same as Linux)
-agent-ask agent_alice "say hi in five words"
+subdo agent_alice agent-ask "say hi in five words"
 ```
 
 Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
@@ -213,16 +213,16 @@ agent-id agent_alice               # uid, env, tools, callers — debug view
 agent-list                            # status board: every agent + last task
 
 # Run a one-shot filter — caller doesn't name a specific LLM CLI
-echo "explain this stack trace" | agent-ask agent_alice
+echo "explain this stack trace" | subdo agent_alice agent-ask
 
 # Compose three agents into a pipeline
 cat /var/log/syslog \
-  | agent-ask agent_alice "extract anomalies" \
+  | subdo agent_alice agent-ask "extract anomalies" \
   | subdo agent_bob   agent-ask "summarize"          \
-  | agent-ask agent_judge "decide if this pages an SRE"
+  | subdo agent_judge agent-ask "decide if this pages an SRE"
 
 # Use an agent whose `agent-ask` is a Tier-3 backend (Claude Code, pi sessions, ...)
-agent-ask agent_carla "refactor src/ to extract the duplicated retry logic"
+subdo agent_carla agent-ask "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
 agent-broadcast "what's the most likely cause of the 3am latency spike?"
