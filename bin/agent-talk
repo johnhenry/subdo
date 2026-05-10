@@ -1,69 +1,103 @@
 #!/usr/bin/env bash
-# agent-talk — agent-aware `talk(1)` replacement: synchronous req/resp.
+# agent-talk — agent-aware `talk(1)` replacement.
 #
-# In old Unix, `talk user` opened a split-screen synchronous chat between
-# two logged-in users: one types, the other sees it; the other types,
-# the first sees it. Both parties are present; the conversation is
-# bidirectional and roughly real-time.
-#
-# `agent-talk` keeps that *shape* for talking to an agent: you send a
-# message, the agent processes it (cognition runs), the agent replies,
-# you see the answer. Synchronous, request/response, blocking until the
-# agent is done.
-#
-# This program used to be called `agent-write`, but write(1)'s actual
-# semantics are fire-and-forget — the recipient never has to reply.
-# `agent-write` now does that (appends to an inbox); `agent-talk` is the
-# synchronous chat. Picking the right one matters: in pipelines, you
-# almost always want `subdo agent_X think ...` directly (which is what
-# `agent-talk` reduces to). Use `agent-write` when you want to leave a
-# note for an agent that processes its inbox on its own schedule.
+# Two modes:
+#   1. one-shot req/resp (default)        — current behavior, blocks
+#                                            until the agent replies.
+#   2. resumable session  (--session ID)  — talk(1)-shaped REPL: type,
+#                                            agent replies, type again,
+#                                            ^D or /quit to exit. Each
+#                                            turn dispatches through
+#                                            `think-session`, so the
+#                                            backend (pi, pu.sh, ...)
+#                                            owns session storage.
 #
 # Examples:
 #   echo "summarise yesterday's syslog" | agent-talk agent_alice
 #   agent-talk agent_alice <<< "explain this stack trace"
-#   cat task.txt | agent-talk agent_alice
-#   agent-talk agent_alice                  # interactive: type, ^D
+#   agent-talk agent_alice                              # one-shot interactive
+#   agent-talk agent_alice --session sess-42            # REPL with memory
+#   echo "follow-up" | agent-talk agent_alice --session sess-42  # one turn into existing session
 #
-# Internally execs:  subdo <agent_user> think "[extra-args...]"
-# (The system-wide /usr/local/bin/think decides which backend handles it,
-# based on the agent's AGENT_BACKEND env in .profile.)
+# Internally execs `subdo <agent> think [task]` (one-shot) or
+# `subdo <agent> think-session <id> [task]` (session).
 
 set -euo pipefail
 PROG="${0##*/}"
 
 usage() {
   cat <<EOF
-$PROG — talk(1) for agents: send a message and get the agent's response
+$PROG — talk(1) for agents: one-shot or resumable REPL
 
 USAGE
-  echo "msg" | $PROG <agent_user> [extra-think-args...]
-  $PROG <agent_user> <<< "msg"
-  $PROG <agent_user>                # interactive: type, ^D
+  $PROG <agent_user> [task...]                       # one-shot
+  $PROG <agent_user> --session <id> [task...]        # REPL or stateful one-shot
+  echo "msg" | $PROG <agent_user> [--session <id>]   # piped one-shot
+  $PROG -h | --help
 
 OPTIONS
-  -h, --help    show this help
+  --session <id>   resume / start a named session. The agent's backend
+                   stores the transcript natively (pi --resume, pu.sh
+                   AGENT_HISTORY, ...). Backends without sessions
+                   refuse — see think-session(1).
 
-Synchronous — blocks until the agent has finished its reply. For
-fire-and-forget delivery, use \`agent-write\` (true write(1) semantics).
+INTERACTIVE BINDINGS (REPL mode, when stdin is a tty + --session)
+  /quit, /exit     leave the REPL
+  ^D               leave the REPL
+  (blank line)     ignored
 
-Internally execs:  subdo <agent_user> think "[extra-args...]"
+Synchronous — blocks until the agent finishes its reply. For
+fire-and-forget delivery, write to the agent's mailbox via mail(1).
 EOF
 }
 
-case "${1:-}" in
-  -h|--help) usage; exit 0 ;;
-  '')        usage >&2; exit 2 ;;
-esac
+# --------------------------------------------------------------------------
+# Arg parsing — --session can sit anywhere on the command line.
+# --------------------------------------------------------------------------
+SESSION=""
+ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)    usage; exit 0 ;;
+    --session)    SESSION="${2:?--session requires an id}"; shift 2 ;;
+    --session=*)  SESSION="${1#--session=}"; shift ;;
+    --)           shift; ARGS+=("$@"); break ;;
+    *)            ARGS+=("$1"); shift ;;
+  esac
+done
+set -- "${ARGS[@]}"
 
+[[ $# -ge 1 ]] || { usage >&2; exit 2; }
 AGENT="$1"; shift
 
-# If stdin is a TTY, mimic talk(1)'s behaviour: print a small prompt.
-if [[ -t 0 ]]; then
-  printf '%s: type message, end with ^D\n' "$PROG" >&2
+# --------------------------------------------------------------------------
+# Dispatch
+# --------------------------------------------------------------------------
+# Piped input (stdin not a tty): always one-shot, regardless of REPL'ness.
+if [[ ! -t 0 ]]; then
+  if [[ -n "$SESSION" ]]; then
+    exec subdo "$AGENT" think-session "$SESSION" "$@"
+  else
+    exec subdo "$AGENT" think "$@"
+  fi
 fi
 
-# Dispatch through `think` so the agent's chosen cognition backend handles
-# this. `think` is responsible for combining stdin + argv per the
-# cognition ABI (docs/COGNITION-ABI.md).
-exec subdo "$AGENT" think "$@"
+# Interactive, no session → keep the existing one-shot UX (type, ^D).
+if [[ -z "$SESSION" ]]; then
+  printf '%s: type message, end with ^D\n' "$PROG" >&2
+  exec subdo "$AGENT" think "$@"
+fi
+
+# Interactive + session → REPL loop. Each line is one turn dispatched
+# through think-session, so backend memory carries forward.
+printf '%s: session=%s (^D or /quit to exit)\n' "$PROG" "$SESSION" >&2
+while IFS= read -r -p "you> " line; do
+  case "$line" in
+    /quit|/exit) break ;;
+    '')          continue ;;
+  esac
+  printf '%s\n' "$line" | subdo "$AGENT" think-session "$SESSION" "$@" || {
+    printf '%s: turn failed (rc=%d) — session preserved, try again\n' "$PROG" "$?" >&2
+  }
+done
+echo >&2  # trailing newline after ^D
