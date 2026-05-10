@@ -2,7 +2,7 @@
 # think — cognition ABI implementation backed by pu.sh.
 # Tier 1: filter cognition (text in → text out, stateless, composable).
 #
-# Copy this to an agent's ~/bin/think to make `subdo <agent> think "task"`
+# Copy this to an agent's ~/bin/agent-think to make `subdo <agent> agent-think "task"`
 # dispatch through pu.sh. The agent's .profile is responsible for setting
 # AGENT_SYSTEM, AGENT_MODEL, AGENT_LOG, etc. — pu.sh reads them directly.
 #

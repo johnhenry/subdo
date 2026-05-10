@@ -2,10 +2,10 @@
 # Pattern — one tmux pane per agent (observability + interactive control).
 #
 # Creates a tmux session "agents" with one pane per agent, each running an
-# interactive `think` session under that agent's identity. Detach with
+# interactive `agent-think` session under that agent's identity. Detach with
 # C-b d. Re-attach with `tmux attach -t agents`.
 #
-# (For backends that don't have a TTY-mode `think`, the pane will exit.
+# (For backends that don't have a TTY-mode `agent-think`, the pane will exit.
 # Use the rlwrap pattern in 11_rlwrap_repl.sh as an alternative.)
 
 set -euo pipefail

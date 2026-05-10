@@ -8,15 +8,15 @@
 on "agents-as-Unix-users"](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md):
 
 ```bash
-subdo agent_alice think "summarize /var/log/syslog"           # cheap filter
-subdo agent_carla think "refactor src/ to remove duplication" # multi-file work
+subdo agent_alice agent-think "summarize /var/log/syslog"           # cheap filter
+subdo agent_carla agent-think "refactor src/ to remove duplication" # multi-file work
 ```
 
 In each line:
 
 - `agent_alice` / `agent_carla` — real Unix users. Their **identity, prompt,
   model, tools, and memory** live in `~agent_*/`.
-- `think` — the cognition-ABI entry point in each agent's `~/bin/`. It
+- `agent-think` — the cognition-ABI entry point in each agent's `~/bin/`. It
   dispatches to whichever backend the agent uses (`pu.sh`, `pi`, Claude
   Code, a local model, a human at the terminal) without callers needing
   to know which. **The system is AI-agnostic by design.**
@@ -163,7 +163,7 @@ scripts/setup-pi-ollama.sh
 sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
 # 7. First call (subdo defaults to sudo -iu, same as Linux)
-subdo agent_alice think "say hi in five words"
+subdo agent_alice agent-think "say hi in five words"
 ```
 
 Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
@@ -212,16 +212,16 @@ agent-id agent_alice               # uid, env, tools, callers — debug view
 agent-w                            # status board: every agent + last task
 
 # Run a one-shot filter — caller doesn't name a specific LLM CLI
-echo "explain this stack trace" | subdo agent_alice think
+echo "explain this stack trace" | subdo agent_alice agent-think
 
 # Compose three agents into a pipeline
 cat /var/log/syslog \
-  | subdo agent_alice think "extract anomalies" \
-  | subdo agent_bob   think "summarize"          \
-  | subdo agent_judge think "decide if this pages an SRE"
+  | subdo agent_alice agent-think "extract anomalies" \
+  | subdo agent_bob   agent-think "summarize"          \
+  | subdo agent_judge agent-think "decide if this pages an SRE"
 
-# Use an agent whose `think` is a Tier-3 backend (Claude Code, pi sessions, ...)
-subdo agent_carla think "refactor src/ to extract the duplicated retry logic"
+# Use an agent whose `agent-think` is a Tier-3 backend (Claude Code, pi sessions, ...)
+subdo agent_carla agent-think "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
 agent-wall "what's the most likely cause of the 3am latency spike?"

@@ -65,7 +65,7 @@ EOF
 if [[ "${AGENT_HUMAN_NOEDITOR:-0}" != 1 ]]; then
   ed="${VISUAL:-${EDITOR:-vi}}"
   command -v "$ed" >/dev/null || { echo "$PROG: editor '$ed' not found" >&2; exit 126; }
-  tmp="$(mktemp -t think-human.XXXXXX)"
+  tmp="$(mktemp -t agent-think-human.XXXXXX)"
   trap 'rm -f "$tmp"' EXIT
   {
     printf '%s\n' "$brief" | sed 's/^/# /'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# think-budgeted — wrap any cognition-ABI `think` and refuse calls that
+# agent-think-budgeted — wrap any cognition-ABI `agent-think` and refuse calls that
 # would exceed the agent's budget.
 #
 # Reads two files in $HOME:
@@ -31,12 +31,12 @@
 #     parsing them is fragile. Estimate-based budgeting is honest about
 #     being approximate.)
 #
-# This wrapper is ABI-compliant: it composes with think-strict /
-# think-lenient on either side.
+# This wrapper is ABI-compliant: it composes with agent-think-strict /
+# agent-think-lenient on either side.
 #
 # USAGE
-#   THINK_REAL=$HOME/bin/think-pu  think-budgeted "task"
-#   echo "data" | THINK_REAL=$HOME/bin/think-impl  think-budgeted "task"
+#   THINK_REAL=$HOME/bin/agent-think-pu  agent-think-budgeted "task"
+#   echo "data" | THINK_REAL=$HOME/bin/agent-think-impl  agent-think-budgeted "task"
 
 set -uo pipefail
 PROG="${0##*/}"
@@ -49,16 +49,16 @@ case "${1:-}" in
     exit 0 ;;
 esac
 
-# --- find underlying think (mirrors think-strict / think-lenient) --------
+# --- find underlying think (mirrors agent-think-strict / agent-think-lenient) --------
 real="${THINK_REAL:-}"
 if [[ -z "$real" ]]; then
-  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
-              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+  for cand in "$HOME/bin/agent-think-impl" "$HOME/bin/agent-think-pu" "$HOME/bin/agent-think-pi" \
+              "$HOME/bin/agent-think-claude" "$HOME/bin/agent-think-local"; do
     if [[ -x "$cand" ]]; then real="$cand"; break; fi
   done
 fi
 if [[ -z "$real" ]]; then
-  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+  for cand in $(type -ap agent-think-pu agent-think-pi agent-think-claude agent-think-local 2>/dev/null); do
     if [[ -x "$cand" && "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
         != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
       real="$cand"; break

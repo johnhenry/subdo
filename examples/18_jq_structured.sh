@@ -22,7 +22,7 @@ strip_fences() {
 # Stage 1: alice extracts findings as JSON array of objects.
 findings=$(
   tail -n 500 "$INPUT" \
-    | subdo agent_alice think \
+    | subdo agent_alice agent-think \
         'Return ONLY a JSON array of {timestamp, kind, snippet} for any anomaly you find. No prose, no markdown fences.' \
     | strip_fences
 )
@@ -30,7 +30,7 @@ findings=$(
 # Stage 2: jq filters to high-severity, agent_judge reasons over them.
 echo "$findings" \
   | jq -c '[.[] | select(.kind | test("error|fatal"; "i"))]' \
-  | subdo agent_judge think \
+  | subdo agent_judge agent-think \
       'You will receive a JSON array of high-severity findings. Return ONLY {"page": bool, "summary": "..."}.'
 
 # Downstream consumers can parse the result with jq directly:

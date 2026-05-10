@@ -4,7 +4,7 @@
 # Ask the same question of N agents in parallel, then have a judge pick.
 # Useful when you don't trust any single agent's answer.
 #
-# Bonus property of `think`: alice/bob/carla can each be backed by a
+# Bonus property of `agent-think`: alice/bob/carla can each be backed by a
 # different cognition tier (or even a different LLM provider) — and the
 # judge sees them all uniformly. The ABI hides that.
 
@@ -14,7 +14,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # Run three agents in parallel.
 for a in alice bob carla; do
-  ( subdo "agent_$a" think "$QUESTION" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" agent-think "$QUESTION" > "$TMP/$a.txt" ) &
 done
 wait
 
@@ -24,4 +24,4 @@ wait
     printf '\n=== %s ===\n' "$a"
     cat "$TMP/$a.txt"
   done
-} | subdo agent_judge think "Pick the best answer. Output JSON per your prompt."
+} | subdo agent_judge agent-think "Pick the best answer. Output JSON per your prompt."

@@ -1,6 +1,6 @@
 
 The cognition ABI says:
-- `think` obeys stdin/stdout/env conventions
+- `agent-think` obeys stdin/stdout/env conventions
 - backend implementation is irrelevant
 
 So now we can compare implementations.

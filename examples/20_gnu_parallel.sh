@@ -23,7 +23,7 @@ parallel \
   --tagstring '{}' \
   --delay 0.5 \
   --eta \
-  -- "subdo $AGENT think {}" \
+  -- "subdo $AGENT agent-think {}" \
   :::: "$TASKS"
 
 echo >&2 "joblog at $JOBLOG (re-run with --resume-failed to retry only failures)"

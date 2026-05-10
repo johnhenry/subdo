@@ -2,7 +2,7 @@
 # think — cognition ABI implementation backed by pi.
 # Tier 2: interactive cognition (task + context → output, may invoke tools).
 #
-# Copy to ~agent_*/bin/think for agents that benefit from pi's session model
+# Copy to ~agent_*/bin/agent-think for agents that benefit from pi's session model
 # and AGENTS.md context loading.
 
 set -euo pipefail

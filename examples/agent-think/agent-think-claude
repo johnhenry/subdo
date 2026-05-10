@@ -4,7 +4,7 @@
 #
 # Use only for tasks that genuinely need an agent loop — refactors,
 # multi-file debugging, test-driven changes. For one-shot summarisation
-# or extraction, use think-pu instead (cheaper, faster, more predictable).
+# or extraction, use agent-think-pu instead (cheaper, faster, more predictable).
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -47,7 +47,7 @@ esac
 
 if ! command -v claude >/dev/null 2>&1; then
   cat >&2 <<'EOF'
-think-claude: `claude` not on PATH. Install:
+agent-think-claude: `claude` not on PATH. Install:
 
     curl -fsSL https://claude.ai/install.sh | bash    # native installer
     # or

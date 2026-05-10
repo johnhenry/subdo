@@ -9,7 +9,7 @@ That’s beautiful.
 
 | Unix | Cognition system |
 |---|---|
-| shell | think |
+| shell | agent-think |
 | executable | tool |
 | user | agent |
 | stdin/stdout | cognition stream |

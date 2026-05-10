@@ -12,7 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo agent-finger agent-talk agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler think think-session)
+SHIMS=(subdo agent-finger agent-talk agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler agent-think agent-think-session)
 
 # Sanity: source files exist.
 for s in "${SHIMS[@]}"; do
@@ -94,7 +94,7 @@ Next steps (macOS — no useradd / no sudoers):
                            scripts/new-agent-macos.sh agent_alice --backend pu.sh
                            echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
                            chmod 600 ~/agents-eval/agent_alice/.pu.env
-  5. First call          : subdo agent_alice think "hello"
+  5. First call          : subdo agent_alice agent-think "hello"
                            (auto-selects backend=local on macOS — no sudo,
                             no sudoers; runs as you with the agent's
                             .profile sourced and HOME pointed at the agent dir)

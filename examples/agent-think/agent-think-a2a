@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# think-a2a — cognition-ABI implementation that calls a REMOTE A2A agent.
+# agent-think-a2a — cognition-ABI implementation that calls a REMOTE A2A agent.
 #
 # This is path 1 outbound: our agents become A2A *clients*. Operators can
-# install think-a2a as ~agent_alice/bin/think to make alice's cognition
+# install agent-think-a2a as ~agent_alice/bin/agent-think to make alice's cognition
 # happen on a remote A2A server (Salesforce / Atlassian / a peer team's
 # agent), without us running an A2A server ourselves.
 #
@@ -194,12 +194,12 @@ import json, sys
 try:
     r = json.load(sys.stdin)
 except Exception as e:
-    sys.stderr.write("think-a2a: response was not JSON: {}\n".format(e))
+    sys.stderr.write("agent-think-a2a: response was not JSON: {}\n".format(e))
     sys.exit(1)
 
 if "error" in r:
     err = r["error"]
-    sys.stderr.write("think-a2a: JSON-RPC error {}: {}\n".format(err.get("code"), err.get("message")))
+    sys.stderr.write("agent-think-a2a: JSON-RPC error {}: {}\n".format(err.get("code"), err.get("message")))
     sys.exit(1)
 
 result = r.get("result", {})
@@ -225,7 +225,7 @@ for p in candidates:
         print(p["text"], end="")
         sys.exit(0)
 
-sys.stderr.write("think-a2a: no text part in response; raw payload follows on stderr\n")
+sys.stderr.write("agent-think-a2a: no text part in response; raw payload follows on stderr\n")
 sys.stderr.write(json.dumps(r, indent=2))
 sys.exit(1)
 ')"

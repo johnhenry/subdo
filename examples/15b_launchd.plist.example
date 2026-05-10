@@ -48,7 +48,7 @@
 
     <!-- The actual command. For an agent worker this is typically
          a long-running loop in ~/bin/, e.g. ~/bin/agent-loop or a
-         `subdo agent_<BARE> think -- something` call. -->
+         `subdo agent_<BARE> agent-think -- something` call. -->
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/subdo</string>

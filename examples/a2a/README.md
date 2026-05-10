@@ -28,14 +28,14 @@ external A2A client                    local A2A peer agent
                         agent-a2a-handler alice
                               │
                               ▼ (reads JSON-RPC from stdin)
-                        subdo agent_alice think
+                        subdo agent_alice agent-think
                               │
                               ▼
-                        ~agent_alice/bin/think
+                        ~agent_alice/bin/agent-think
                               │
                               ▼
                         whichever cognition backend
-                        (think-pu / think-pi / think-claude / ...)
+                        (agent-think-pu / agent-think-pi / agent-think-claude / ...)
 ```
 
 There is no daemon. The handler process exists for the duration of one
@@ -108,7 +108,7 @@ sudo usermod -aG agents agent_bob
 ```
 
 The handler runs as `agent_alice` (the owner of the socket). Its
-internal `subdo agent_alice think` will need sudoers permission for
+internal `subdo agent_alice agent-think` will need sudoers permission for
 the *handler's* identity to subdo into alice — by default that's alice
 itself, which sudo always permits.
 
@@ -197,7 +197,7 @@ for local testing with `curl --unix-socket` or bare TCP clients.
 
 2. **The handler runs as the agent's UID.** Anything an agent can do
    (write to its own home, run its own ~/bin tools), the handler can
-   do. The blast radius is the same as a `subdo agent_alice think`
+   do. The blast radius is the same as a `subdo agent_alice agent-think`
    call from any operator who has sudoers.
 
 3. **Always combine with `subdo-pause` for a kill switch.** If you

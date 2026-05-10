@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# think-redacted — wrap any cognition-ABI `think` and run a regex-based
+# agent-think-redacted — wrap any cognition-ABI `agent-think` and run a regex-based
 # redactor over the answer before emitting it.
 #
 # Catches the most embarrassing leaks: API keys, JWTs, common token
@@ -24,8 +24,8 @@
 #   - North-American phone numbers
 #
 # USAGE
-#   THINK_REAL=$HOME/bin/think-pu  think-redacted "summarise the deploy log"
-#   echo "..." | THINK_REAL=$HOME/bin/think-impl  think-redacted "..."
+#   THINK_REAL=$HOME/bin/agent-think-pu  agent-think-redacted "summarise the deploy log"
+#   echo "..." | THINK_REAL=$HOME/bin/agent-think-impl  agent-think-redacted "..."
 #
 # REPORTING
 #   When stderr is a TTY (or REDACT_REPORT=1), prints a one-line summary
@@ -43,16 +43,16 @@ case "${1:-}" in
     exit 0 ;;
 esac
 
-# --- find underlying think (mirrors think-strict / think-lenient) --------
+# --- find underlying think (mirrors agent-think-strict / agent-think-lenient) --------
 real="${THINK_REAL:-}"
 if [[ -z "$real" ]]; then
-  for cand in "$HOME/bin/think-impl" "$HOME/bin/think-pu" "$HOME/bin/think-pi" \
-              "$HOME/bin/think-claude" "$HOME/bin/think-local"; do
+  for cand in "$HOME/bin/agent-think-impl" "$HOME/bin/agent-think-pu" "$HOME/bin/agent-think-pi" \
+              "$HOME/bin/agent-think-claude" "$HOME/bin/agent-think-local"; do
     if [[ -x "$cand" ]]; then real="$cand"; break; fi
   done
 fi
 if [[ -z "$real" ]]; then
-  for cand in $(type -ap think-pu think-pi think-claude think-local 2>/dev/null); do
+  for cand in $(type -ap agent-think-pu agent-think-pi agent-think-claude agent-think-local 2>/dev/null); do
     if [[ -x "$cand" && "$(realpath "$cand" 2>/dev/null || echo "$cand")" \
         != "$(realpath "$0" 2>/dev/null || echo "$0")" ]]; then
       real="$cand"; break

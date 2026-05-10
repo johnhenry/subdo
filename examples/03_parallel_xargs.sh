@@ -7,4 +7,4 @@
 set -euo pipefail
 
 { printf 'approach-A\napproach-B\napproach-C\napproach-D\n'; } \
-  | xargs -I{} -P 4 -- subdo agent_alice think "solve the problem using {}"
+  | xargs -I{} -P 4 -- subdo agent_alice agent-think "solve the problem using {}"
