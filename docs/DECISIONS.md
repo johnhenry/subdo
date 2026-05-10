@@ -524,6 +524,37 @@ persistent home dir), we'd want a separate noun for those. Today every
 
 ---
 
+## D22 — Shared `agents` group + `/var/lib/agents/shared`, default-on
+
+**Decision.** Every agent created by `new-agent.sh` (or its macOS
+counterpart) joins the `agents` Unix group as a *secondary* membership.
+A shared workspace lives at `/var/lib/agents/shared`, mode `2770`,
+owned `root:agents` — the setgid bit ensures new files inherit the
+group. Each agent's `.profile` exports `AGENT_SHARED_DIR=...` so
+patterns and `~/bin/agent-think` overrides find it without hard-coding.
+
+**Why default-on.** Inter-agent coordination is common enough
+(drop-files, shared caches, common audit) that opt-in re-invents the
+same dir per deployment. We pay the consistency cost once.
+
+**Why secondary group, not primary.** Primary stays per-agent so default
+`umask 022` files remain agent-private. Anything an agent wants to share
+is an explicit `chmod g+w` or a deliberate write into `$AGENT_SHARED_DIR`.
+The default is still isolation; sharing requires intent.
+
+**Trust model in the shared dir.** Anyone in `agents` can read and
+write *anyone else's* files there. This is by design — it's the
+coordination boundary, not a privacy boundary. Don't put secrets
+there. A compromised agent can corrupt the shared workspace, but
+not other agents' homes (still mode `700`, owner per-agent).
+
+**When to revisit.** If multiple isolated cohorts ever need to live
+on the same host (`agents-prod` vs `agents-eval`), promote
+`AGENT_SHARED_DIR` and the group name to env-overridable variables
+(`SUBDO_GROUP`, `SUBDO_SHARED_DIR`).
+
+---
+
 ## Decisions deferred
 
 These were considered and explicitly **postponed** rather than rejected:

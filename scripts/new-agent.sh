@@ -125,15 +125,38 @@ fi
 command -v useradd >/dev/null || { echo "$PROG: useradd(8) not found" >&2; exit 1; }
 command -v visudo  >/dev/null || { echo "$PROG: visudo not found"  >&2; exit 1; }
 
+# --- 0) shared 'agents' group + workspace --------------------------------
+# Every agent gets the 'agents' group as a *secondary* group (primary stays
+# per-agent so default umask=022 files remain agent-private). Shared dir
+# /var/lib/agents/shared is mode 2770, owner root:agents — the setgid bit
+# means new files there inherit the agents group automatically. This is
+# the canonical place for inter-agent coordination (drop-files, shared
+# caches, common audit). See docs/DECISIONS.md for the trust model.
+SHARED_GROUP="agents"
+SHARED_DIR="/var/lib/agents/shared"
+
+if ! getent group "$SHARED_GROUP" >/dev/null; then
+  groupadd -f "$SHARED_GROUP"
+  echo "  + created group '$SHARED_GROUP'"
+else
+  echo "  ~ group '$SHARED_GROUP' exists"
+fi
+
+# install -d is idempotent and applies mode/owner/group every run.
+install -d -m 2770 -o root -g "$SHARED_GROUP" "$SHARED_DIR"
+echo "  + shared dir: $SHARED_DIR mode=2770 owner=root:$SHARED_GROUP"
+
 # --- 1) user --------------------------------------------------------------
 created=0
 if id "$USER" >/dev/null 2>&1; then
   echo "  ~ user '$USER' exists, refreshing"
 else
-  useradd -m -s "$SHELL_BIN" "$USER"
-  echo "  + created user '$USER' (shell=$SHELL_BIN)"
+  useradd -m -s "$SHELL_BIN" -G "$SHARED_GROUP" "$USER"
+  echo "  + created user '$USER' (shell=$SHELL_BIN, secondary group=$SHARED_GROUP)"
   created=1
 fi
+# Idempotent: also runs on refresh in case group was added after the user.
+usermod -a -G "$SHARED_GROUP" "$USER"
 HOME_DIR="$(getent passwd "$USER" | cut -d: -f6)"
 [[ -d "$HOME_DIR" ]] || { echo "$PROG: home dir missing for '$USER'" >&2; exit 1; }
 
@@ -183,8 +206,9 @@ set_env() {
     printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
   fi
 }
-set_env AGENT_BACKEND "$BACKEND"
-set_env AGENT_MODEL   "$MODEL"
+set_env AGENT_BACKEND    "$BACKEND"
+set_env AGENT_MODEL      "$MODEL"
+set_env AGENT_SHARED_DIR "$SHARED_DIR"
 case "$BACKEND" in
   pu.sh)  set_env AGENT_PROVIDER openai ;;
   ollama|pi) set_env AGENT_PROVIDER ollama ;;

@@ -39,8 +39,10 @@ Review and delete manually if you want a clean slate:
   - /etc/sudoers.d/agent-*    (per-agent sudoers drop-ins)
   - /etc/sudoers.d/agents     (the umbrella drop-in, if installed)
   - /var/log/agents/          (audit log + per-agent logs)
+  - /var/lib/agents/shared/   (shared workspace — may hold real work)
   - /home/agent_*/            (agent home dirs)
   - /etc/systemd/system/agent@.service  (template unit, if installed)
+  - the 'agents' Unix group   (groupdel agents — only after all agents removed)
 
 To remove agent users (destructive):
     for u in $(getent passwd | awk -F: '$1 ~ /^agent_/ {print $1}'); do
