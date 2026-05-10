@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# subdo-id — id(1) for agents.
+# subdo-id — true natural extension of id(1) for agents.
 #
-# Shows the agent's *own* view of its identity: uid/gid/groups (the system
-# Unix-level facts), AGENT_* env vars (the application-level facts), $PATH,
-# tools available in ~/bin, sudoers-granted callers (capabilities), and
-# (optionally) which model/provider it's currently configured to use.
+# Calls real `id <user>` for the canonical Unix-level facts (uid, gid,
+# groups), then appends agent-specific extensions (AGENT_* env from
+# .profile, tools in ~/bin, sudoers-granted callers). The user gets the
+# canonical id output unchanged, plus the things that distinguish an
+# agent from a regular Unix user.
 #
-# This is the answer to "why doesn't this agent see X?" Run it before opening
-# a debugger.
+# This is the answer to "why doesn't this agent see X?" Run it before
+# opening a debugger.
 #
 # Usage:
 #   subdo-id agent_alice
@@ -112,10 +113,16 @@ case "$MODE" in
     printf ']}\n'
     ;;
   full)
+    # Canonical id(1) view first. We label it so it's clear where the
+    # extensions begin.
     printf 'Agent:   %s\n' "$AGENT"
     printf 'Home:    %s\n' "$home"
-    printf 'UID/GID: %s/%s\n' "$uid" "$gid"
-    printf 'Groups:  %s\n' "$groups"
+    printf '\n# id(1):\n'
+    if command -v id >/dev/null 2>&1; then
+      id "$AGENT" 2>/dev/null || printf 'uid=%s gid=%s groups=%s\n' "$uid" "$gid" "$groups"
+    else
+      printf 'uid=%s gid=%s groups=%s\n' "$uid" "$gid" "$groups"
+    fi
 
     printf '\nIdentity (from %s/.profile):\n' "$home"
     if [[ ${#agent_env[@]} -eq 0 ]]; then
