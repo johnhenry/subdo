@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# agent-doctor — diagnose agent setup; print actionable fixes.
+#
+# Subdo-independent: most checks read the filesystem or consult passwd /
+# sudoers. A few optional checks do a `subdo --dry-run` if subdo is on
+# PATH; they're skipped (with a note) if not.
+#
+# Designed to catch the things that actually went wrong in this repo's
+# history (see DECISIONS / git log):
+#   - AGENT_NAME hardcoded from a copied template (the carla-via-alice
+#     bug, fixed by always running set_env AGENT_NAME)
+#   - AGENT_APFEL_SERVER unset for non-operator agents on macOS (Apple
+#     Intelligence is per-user; loopback HTTP bridge is the workaround)
+#   - 'agents' group missing or shared dir mode wrong
+#   - Backend tooling not on PATH
+#   - Sudoers drop-in missing or mode != 0440
+
+set -euo pipefail
+PROG="${0##*/}"
+
+# ---- output helpers -------------------------------------------------------
+USE_COLOR=1
+[[ -t 1 ]] || USE_COLOR=0
+QUIET=0
+FIX=0
+
+c_ok()   { (( USE_COLOR )) && printf '\e[32m%s\e[0m' "$1" || printf '%s' "$1"; }
+c_warn() { (( USE_COLOR )) && printf '\e[33m%s\e[0m' "$1" || printf '%s' "$1"; }
+c_fail() { (( USE_COLOR )) && printf '\e[31m%s\e[0m' "$1" || printf '%s' "$1"; }
+c_dim()  { (( USE_COLOR )) && printf '\e[2m%s\e[0m'  "$1" || printf '%s' "$1"; }
+
+oks=0; warns=0; fails=0
+
+ok()   { (( QUIET )) || printf '  [%s] %s\n' "$(c_ok   ' OK ')" "$1"; oks=$((oks+1)); }
+warn() {              printf '  [%s] %s\n' "$(c_warn 'WARN')" "$1"; warns=$((warns+1)); }
+fail() {              printf '  [%s] %s\n' "$(c_fail 'FAIL')" "$1"; fails=$((fails+1)); }
+fix()  {              printf '         %s %s\n' "$(c_dim 'fix:')" "$1"; }
+section() { (( QUIET )) || printf '\n%s\n' "$1"; }
+
+# ---- usage ----------------------------------------------------------------
+usage() {
+  cat <<EOF
+$PROG — health check for agent setup
+
+USAGE
+  $PROG                  # check system + every agent on the host
+  $PROG <agent>          # check just one agent (e.g. agent_alice)
+  $PROG --fix            # apply safe auto-fixes (mkdir, chmod, group create)
+  $PROG --quiet          # only print problems
+  $PROG -h | --help
+
+CHECKS
+  System         — agnt/subdo on PATH; 'agents' group; shared dir; sudoers
+                    umbrella; at least one cognition backend installed
+  Per agent      — Unix user; home perms; .profile (AGENT_NAME, BACKEND,
+                    MODEL, SHARED_DIR); backend tooling on PATH; sudoers
+                    drop-in; agents-group membership; subdo --dry-run
+
+EXIT
+  0   all checks passed (warnings allowed)
+  1   one or more failures
+
+The --fix flag only applies fixes that are safe and reversible (creating
+the agents group, mkdir on the shared dir, chmod on a wrong-mode home).
+Things that need real authority decisions (writing sudoers, installing
+backends, editing .profile semantics) are flagged with a fix: hint and
+left for you to apply manually.
+EOF
+}
+
+# ---- arg parse ------------------------------------------------------------
+TARGET=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --fix)     FIX=1; shift ;;
+    --quiet|-q) QUIET=1; shift ;;
+    --no-color) USE_COLOR=0; shift ;;
+    -*)        echo "$PROG: unknown flag '$1'" >&2; exit 2 ;;
+    *)         TARGET="$1"; shift ;;
+  esac
+done
+
+# ---- system checks --------------------------------------------------------
+section "System"
+
+# 1. Required binaries on PATH.
+for bin in subdo agnt agent-ask agent-finger; do
+  if command -v "$bin" >/dev/null 2>&1; then ok "$bin on PATH"
+  else fail "$bin missing from PATH"; fix "run \`bash install.sh\` from the repo root"
+  fi
+done
+
+# 2. The agents group + shared workspace.
+SHARED_GROUP="agents"
+SHARED_DIR="/var/lib/agents/shared"
+group_exists=0
+
+if getent group "$SHARED_GROUP" >/dev/null 2>&1 \
+   || dscl . -read "/Groups/$SHARED_GROUP" >/dev/null 2>&1; then
+  ok "group '$SHARED_GROUP' exists"
+  group_exists=1
+else
+  fail "group '$SHARED_GROUP' missing"
+  if (( FIX )); then
+    if command -v groupadd >/dev/null 2>&1; then
+      sudo groupadd -f "$SHARED_GROUP" && ok "  → created via groupadd"
+    fi
+  else
+    fix "Linux: \`sudo groupadd -f agents\`  /  macOS: \`sudo dscl . -create /Groups/agents\`"
+  fi
+fi
+
+if [[ -d "$SHARED_DIR" ]]; then
+  mode=$(stat -f '%OMp%OLp' "$SHARED_DIR" 2>/dev/null || stat -c '%a' "$SHARED_DIR" 2>/dev/null)
+  if [[ "$mode" == "2770" ]]; then
+    ok "$SHARED_DIR mode=2770"
+  else
+    warn "$SHARED_DIR mode=$mode (expected 2770 — setgid + group rwx)"
+    fix "sudo chmod 2770 $SHARED_DIR"
+  fi
+else
+  fail "$SHARED_DIR missing"
+  if (( FIX )) && (( group_exists )); then
+    sudo install -d -m 2770 -o root -g "$SHARED_GROUP" "$SHARED_DIR" && ok "  → created via install -d"
+  else
+    fix "sudo install -d -m 2770 -o root -g agents $SHARED_DIR"
+  fi
+fi
+
+# 3. At least one cognition backend on PATH.
+section "Cognition backends"
+backends_found=0
+for b in pu.sh ollama pi claude apfel ds4 llama-cli llamafile; do
+  if command -v "$b" >/dev/null 2>&1; then
+    ok "$b on PATH"
+    backends_found=$((backends_found+1))
+  fi
+done
+if (( backends_found == 0 )); then
+  fail "no cognition backend on PATH"
+  fix "install one of: pu.sh, ollama, pi, claude, apfel, ds4 — see docs/INSTALL.md"
+fi
+
+# ---- per-agent checks -----------------------------------------------------
+check_agent() {
+  local agent="$1"
+  local bare="${agent#agent_}"
+  section "Agent: $agent"
+
+  # 1. Unix user.
+  local home_dir=""
+  if id "$agent" >/dev/null 2>&1; then
+    ok "Unix user exists (uid=$(id -u "$agent"))"
+    # Cross-platform home lookup: getent on Linux, dscl on macOS, fall
+    # back to ~expansion. Each path is wrapped in `|| true` so set -e
+    # doesn't abort when the tool is absent on this OS.
+    home_dir="$(getent passwd "$agent" 2>/dev/null | cut -d: -f6 || true)"
+    [[ -z "$home_dir" ]] && home_dir="$(dscl . -read "/Users/$agent" NFSHomeDirectory 2>/dev/null | awk '/^NFSHomeDirectory:/ {print $2}' || true)"
+    [[ -z "$home_dir" ]] && home_dir="$(eval echo "~$agent" 2>/dev/null || true)"
+  else
+    # Eval-mode agent (no real user) — look under SUBDO_AGENT_DIR or repo agents/.
+    for try in "${SUBDO_AGENT_DIR:-}/$agent" "${SUBDO_AGENT_DIR:-}/$bare" "$HOME/agents-eval/$agent"; do
+      [[ -n "$try" && -d "$try" ]] && home_dir="$try" && break
+    done
+    if [[ -n "$home_dir" ]]; then
+      warn "no Unix user '$agent' — eval-mode agent (home: $home_dir)"
+    else
+      fail "no Unix user '$agent' and no eval-mode home found"
+      fix "create with \`sudo scripts/new-agent.sh $agent\` (Linux) or new-agent-macos.sh (macOS)"
+      return
+    fi
+  fi
+
+  # 2. Home dir + perms.
+  if [[ -d "$home_dir" ]]; then
+    ok "home dir: $home_dir"
+    local mode owner
+    mode=$(stat -f '%OLp' "$home_dir" 2>/dev/null || stat -c '%a' "$home_dir" 2>/dev/null)
+    case "$mode" in
+      700|750) ok "  mode=$mode" ;;
+      *)
+        warn "  mode=$mode (expected 700 or 750)"
+        if (( FIX )); then sudo chmod 750 "$home_dir" && ok "    → chmod 750"; fi
+        ;;
+    esac
+  else
+    fail "home dir missing: $home_dir"
+    return
+  fi
+
+  # 3. .profile — the most common breakage point.
+  local profile="$home_dir/.profile"
+  if [[ ! -f "$profile" ]]; then
+    fail ".profile missing"
+    fix "re-run new-agent script — it'll seed .profile from the template"
+  else
+    ok ".profile present"
+    # AGENT_NAME — must match bare name (the carla-via-alice bug).
+    local an
+    an=$(grep -E '^export AGENT_NAME=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
+    if [[ "$an" == "$bare" ]]; then
+      ok "  AGENT_NAME=\"$bare\""
+    elif [[ -n "$an" ]]; then
+      fail "  AGENT_NAME=\"$an\" (expected \"$bare\") — copied template not patched"
+      fix "sudo sed -i'' 's/^export AGENT_NAME=.*/export AGENT_NAME=\"$bare\"/' $profile"
+    else
+      fail "  AGENT_NAME not set"
+      fix "echo 'export AGENT_NAME=\"$bare\"' | sudo tee -a $profile"
+    fi
+    # AGENT_BACKEND.
+    local ab
+    ab=$(grep -E '^export AGENT_BACKEND=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
+    if [[ -n "$ab" ]]; then
+      ok "  AGENT_BACKEND=\"$ab\""
+      # Backend tooling check.
+      case "$ab" in
+        pu.sh|ollama|pi|claude|apfel|ds4|llama-cli|llamafile)
+          if command -v "$ab" >/dev/null 2>&1; then
+            ok "    backend on PATH"
+          else
+            warn "    '$ab' not on PATH — agent calls will fail with exit 127"
+            fix "install $ab (see docs/INSTALL.md backend section)"
+          fi
+          ;;
+        *) warn "    unknown backend '$ab' (expected: pu.sh/ollama/pi/claude/apfel/ds4)" ;;
+      esac
+      # apfel-specific: AGENT_APFEL_SERVER required for non-operator agents on macOS.
+      if [[ "$ab" == "apfel" ]] && [[ "$(uname -s)" == "Darwin" ]]; then
+        if ! grep -qE '^export AGENT_APFEL_SERVER=' "$profile" 2>/dev/null; then
+          # If this agent isn't the current operator, AI is gated per-user.
+          if [[ "$agent" != "$USER" ]]; then
+            warn "  apfel + non-operator agent on macOS but AGENT_APFEL_SERVER unset"
+            fix "start \`apfel --serve --port 11435 &\` in your shell, then:"
+            fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo tee -a $profile"
+          fi
+        else
+          ok "  AGENT_APFEL_SERVER set (loopback bridge)"
+        fi
+      fi
+    else
+      fail "  AGENT_BACKEND not set"
+      fix "echo 'export AGENT_BACKEND=ollama' | sudo tee -a $profile  (or your backend of choice)"
+    fi
+    # AGENT_SHARED_DIR.
+    if grep -qE '^export AGENT_SHARED_DIR=' "$profile" 2>/dev/null; then
+      ok "  AGENT_SHARED_DIR set"
+    else
+      warn "  AGENT_SHARED_DIR not set (inter-agent coordination won't work)"
+      fix "echo 'export AGENT_SHARED_DIR=$SHARED_DIR' | sudo tee -a $profile"
+    fi
+  fi
+
+  # 4. Sudoers drop-in.
+  local sudoers="/etc/sudoers.d/agent-$bare"
+  if [[ -f "$sudoers" ]]; then
+    local smode
+    smode=$(stat -f '%OLp' "$sudoers" 2>/dev/null || stat -c '%a' "$sudoers" 2>/dev/null)
+    if [[ "$smode" == "440" ]]; then
+      ok "sudoers: $sudoers (mode=440)"
+    else
+      warn "sudoers: $sudoers mode=$smode (expected 440)"
+      fix "sudo chmod 440 $sudoers"
+    fi
+  else
+    warn "no sudoers drop-in at $sudoers"
+    fix "operators can't subdo into this agent without one — re-run new-agent script"
+  fi
+
+  # 5. agents group membership.
+  if (( group_exists )); then
+    if id -nG "$agent" 2>/dev/null | tr ' ' '\n' | grep -qx "$SHARED_GROUP"; then
+      ok "member of '$SHARED_GROUP' group"
+    else
+      warn "not a member of '$SHARED_GROUP' (can't access $SHARED_DIR)"
+      fix "Linux: sudo usermod -aG agents $agent  /  macOS: sudo dscl . -append /Groups/agents GroupMembership $agent"
+    fi
+  fi
+
+  # 6. subdo can see it (--list).
+  if command -v subdo >/dev/null 2>&1; then
+    if subdo --list 2>/dev/null | grep -q "^$agent\b"; then
+      ok "subdo --list sees this agent"
+    else
+      warn "subdo --list does not see '$agent'"
+      fix "verify SUBDO_AGENT_DIR or that the user is real and has /home/$agent or /Users/$agent"
+    fi
+    # Optional dry-run as the operator.
+    if subdo --dry-run "$agent" -- env >/dev/null 2>&1; then
+      ok "subdo --dry-run resolves the invocation"
+    else
+      warn "subdo --dry-run failed (check sudoers/permission)"
+    fi
+  fi
+}
+
+# ---- discover agents to check --------------------------------------------
+if [[ -n "$TARGET" ]]; then
+  check_agent "$TARGET"
+else
+  # All agents from subdo --list (covers both real-user and eval-mode).
+  if command -v subdo >/dev/null 2>&1; then
+    while IFS=$'\t' read -r u _; do
+      [[ -n "$u" ]] && check_agent "$u"
+    done < <(subdo --list 2>/dev/null)
+  else
+    warn "subdo not on PATH — can't enumerate agents; pass an agent name explicitly"
+  fi
+fi
+
+# ---- summary --------------------------------------------------------------
+echo
+total=$((oks + warns + fails))
+printf 'Summary: %s passed, %s warnings, %s failures (%s checks)\n' \
+  "$(c_ok "$oks")" "$(c_warn "$warns")" "$(c_fail "$fails")" "$total"
+
+(( fails == 0 )) && exit 0 || exit 1

@@ -31,12 +31,12 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo agnt agent-finger agnt-chat agnt-broadcast agent-list agent-id agent-log agent-export agent-import agent-service subdo-pause subdo-resume agent-card agnt-a2a-handler agent-ask agent-ask; do
+for s in subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-ask agent-doctor subdo-pause subdo-resume; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 
 # Verification line.
-if [[ "$out" == *"verified : 17/17"* ]]; then ok "reports 17/17 verified"; else bad "reports 17/17 verified" ""; fi
+if [[ "$out" == *"verified : 18/18"* ]]; then ok "reports 18/18 verified"; else bad "reports 18/18 verified" ""; fi
 if [[ "$out" == *"✓ install complete"* ]]; then ok "prints success banner"; else bad "prints success banner" ""; fi
 if [[ "$out" == *"Next steps"* ]]; then ok "prints next-steps block"; else bad "prints next-steps block" ""; fi
 
@@ -81,11 +81,11 @@ PREFIX="$TMP/uninst"
 PREFIX="$PREFIX" bash install.sh >/dev/null 2>&1
 
 before=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$before" == 17 ]] && ok "pre-uninstall: 17 binaries present" || bad "pre-uninstall count" "got $before"
+[[ "$before" == 18 ]] && ok "pre-uninstall: 18 binaries present" || bad "pre-uninstall count" "got $before"
 
 PREFIX="$PREFIX" bash uninstall.sh >/dev/null 2>&1
 after=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$after" == 0 ]] && ok "uninstall removes all 17 binaries" || bad "uninstall count" "got $after"
+[[ "$after" == 0 ]] && ok "uninstall removes all 18 binaries" || bad "uninstall count" "got $after"
 
 # --purge prints state-dir hints (does not actually delete).
 purge_out="$(PREFIX="$PREFIX" bash uninstall.sh --purge 2>&1)"

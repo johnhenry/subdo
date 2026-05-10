@@ -20,6 +20,7 @@ for shim in \
     subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler \
     agent-finger agent-id agent-list agent-log \
     agent-export agent-import agent-service agent-card agent-ask \
+    agent-doctor \
     subdo-pause subdo-resume; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
