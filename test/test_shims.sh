@@ -101,13 +101,13 @@ run_check "last --failed filters rc!=0"     ""             bash -c "out=\$('$BIN
 run_check "last AGENT filters by agent"     "bob"          "$BIN/subdo-last" bob
 SUBDO_AUDIT=/no/such/file run_status "last without audit log exits 1" 1 "$BIN/subdo-last"
 
-# -- subdo-snapshot / subdo-restore round-trip ----------------------------
-run_check "snapshot --help works"          "snapshot"     "$BIN/subdo-snapshot" --help
+# -- subdo-dump / subdo-restore round-trip ----------------------------
+run_check "snapshot --help works"          "snapshot"     "$BIN/subdo-dump" --help
 run_check "restore --help works"           "restore"      "$BIN/subdo-restore" --help
-run_status "snapshot rejects unknown agent"  1            "$BIN/subdo-snapshot" __no_such_user__
+run_status "snapshot rejects unknown agent"  1            "$BIN/subdo-dump" __no_such_user__
 
 SNAP_TMP="$(mktemp -d)"
-"$BIN/subdo-snapshot" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
+"$BIN/subdo-dump" alice "$SNAP_TMP/alice.tar.gz" >/dev/null 2>&1; rc=$?
 if [[ $rc == 0 && -s "$SNAP_TMP/alice.tar.gz" ]]; then ok "snapshot creates tarball"; else bad "snapshot creates tarball" "rc=$rc, file=$([[ -e $SNAP_TMP/alice.tar.gz ]] && wc -c < $SNAP_TMP/alice.tar.gz)"; fi
 
 # Tarball contains the manifest + key files.

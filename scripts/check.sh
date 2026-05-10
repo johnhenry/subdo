@@ -81,7 +81,7 @@ done
 
 # 2. Every shim has a working --help (exit 0). ----------------------------
 section "Shim --help"
-for s in bin/subdo bin/subdo-finger bin/subdo-write bin/subdo-wall bin/subdo-w bin/subdo-id bin/subdo-last bin/subdo-snapshot bin/subdo-restore bin/subdo-svc bin/subdo-pause bin/subdo-resume bin/subdo-card bin/subdo-a2a-handler; do
+for s in bin/subdo bin/subdo-finger bin/subdo-write bin/subdo-wall bin/subdo-w bin/subdo-id bin/subdo-last bin/subdo-dump bin/subdo-restore bin/subdo-svc bin/subdo-pause bin/subdo-resume bin/subdo-card bin/subdo-a2a-handler; do
   check "$s --help"  "$s" --help
 done
 

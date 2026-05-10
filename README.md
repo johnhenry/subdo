@@ -242,7 +242,7 @@ subdo/
 │   ├── subdo-w          # w(1)                   live status board (last run + plan)
 │   ├── subdo-id         # id(1)                  agent's view of itself (env, tools, callers)
 │   ├── subdo-last       # last(1)                invocation history (needs audit log)
-│   ├── subdo-snapshot   # tar(1)-shaped          capture agent identity to .tar.gz
+│   ├── subdo-dump   # tar(1)-shaped          capture agent identity to .tar.gz
 │   ├── subdo-restore    # tar(1)-shaped          restore from snapshot, sha256-verified
 │   ├── subdo-svc        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
