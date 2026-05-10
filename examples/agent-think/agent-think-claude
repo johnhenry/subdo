@@ -84,6 +84,18 @@ if [[ -n "${AGENT_DISALLOWED_TOOLS:-}" ]]; then
   flags+=(--disallowedTools "$AGENT_DISALLOWED_TOOLS")
 fi
 
+# AGENT_SESSION → --resume <id>. Claude Code stores its sessions natively;
+# `claude --list-sessions` sees them, and you can pick the same session
+# back up from Claude Code's own UI. Don't clobber an explicit --resume
+# the user passed in argv.
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  has_resume=0
+  for arg in "$@"; do
+    [[ "$arg" == "--resume" || "$arg" == "-r" || "$arg" == "--continue" || "$arg" == "-c" ]] && has_resume=1
+  done
+  (( has_resume )) || flags+=(--resume "$AGENT_SESSION")
+fi
+
 # Permission mode. Valid values: default, acceptEdits, plan, auto, dontAsk,
 # bypassPermissions. Default mode prompts on every edit — fine for humans,
 # wrong for cron/CI. dontAsk is the cleanest "non-interactive but still

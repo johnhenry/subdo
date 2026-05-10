@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# agent-think-ds4 — cognition ABI implementation backed by ds4, antirez's
+# native Metal inference engine for DeepSeek V4 Flash. 1M-token context,
+# disk-persistent KV cache for resumable sessions. Apple Silicon only,
+# heavyweight (Mac Studio with ≥128GB recommended).
+# See https://github.com/antirez/ds4.
+#
+# Tier 1 (filter) by shape, but the long-context + persistent-KV combo
+# is unique among the Tier 1 backends. Use when you need to run a long
+# conversation across sessions without re-uploading a transcript every
+# turn.
+#
+# Sessions: native. AGENT_SESSION=<id> maps to a per-session KV-cache
+# directory at $AGENT_DS4_KV_DIR/<id> (default: $HOME/.ds4-sessions/<id>).
+# The cache survives across invocations — that IS the session.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI (Tier 1) backed by ds4 (DeepSeek V4 Flash, Metal)
+
+USAGE
+  $PROG [task]               # task as argv, or read prompt from stdin
+  cat data | $PROG [task]    # stdin + optional task in argv
+  $PROG -h | --help
+
+ENV (read from agent's .profile via subdo)
+  AGENT_SYSTEM       prepended to the prompt (ds4 has no system flag for -p)
+  AGENT_NAME         identity
+  AGENT_SESSION      <id> → KV cache at \$AGENT_DS4_KV_DIR/<id> (resumable)
+  AGENT_DS4_KV_DIR   root for KV-cache dirs  (default: \$HOME/.ds4-sessions)
+  AGENT_DS4_CTX      context-window override (default: ds4's compiled-in default)
+
+REQUIREMENTS
+  Apple Silicon Mac (≥128GB RAM recommended for the 1M-context model).
+  See https://github.com/antirez/ds4 for build + model download.
+
+EXIT
+  0 success / 2 misconfigured / 127 ds4 not installed
+EOF
+    exit 0 ;;
+esac
+
+if ! command -v ds4 >/dev/null 2>&1; then
+  cat >&2 <<'EOF'
+agent-think-ds4: ds4 not on PATH.
+
+Install (Apple Silicon, recommended ≥128GB):
+  git clone https://github.com/antirez/ds4
+  cd ds4 && make
+  cp ds4 /usr/local/bin/
+
+ds4 is intentionally narrow — it ONLY runs DeepSeek V4 Flash via custom
+GGUFs. For a generic GGUF runner switch to ollama; for cloud LLMs
+switch to pu.sh.
+EOF
+  exit 127
+fi
+
+flags=(-p)
+
+# AGENT_SESSION → --kv-disk-dir <path>. The dir IS the session: ds4
+# persists its KV cache there and reloads it on the next invocation.
+# Validate the id (path component) up front.
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  if [[ ! "$AGENT_SESSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "$PROG: invalid AGENT_SESSION '$AGENT_SESSION' (allowed: A-Za-z0-9._-)" >&2
+    exit 2
+  fi
+  kv_root="${AGENT_DS4_KV_DIR:-$HOME/.ds4-sessions}"
+  kv_dir="$kv_root/$AGENT_SESSION"
+  mkdir -p "$kv_dir"
+  flags+=(--kv-disk-dir "$kv_dir")
+fi
+
+if [[ -n "${AGENT_DS4_CTX:-}" ]]; then
+  flags+=(--ctx "$AGENT_DS4_CTX")
+fi
+
+# Compose prompt — same shape as agent-think-apfel / agent-think-ollama.
+task="$*"
+if [[ -t 0 ]]; then
+  prompt="$task"
+else
+  body="$(cat)"
+  if [[ -n "$task" ]]; then
+    prompt="$task"$'\n\n---\n'"$body"
+  else
+    prompt="$body"
+  fi
+fi
+
+if [[ -n "${AGENT_SYSTEM:-}" ]]; then
+  prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+fi
+
+exec ds4 "${flags[@]}" "$prompt"
