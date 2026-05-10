@@ -61,20 +61,10 @@ run_check "finger --all walks every agent"  "Login:"      "$BIN/subdo-finger" --
 # -- subdo-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
 # by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
-run_check "write requires an agent"         "USAGE"        "$BIN/subdo-write"
-run_check "write --help exits 0"            "write(1)"     "$BIN/subdo-write" --help
-
-# subdo-write is fire-and-forget — appends to a flat-file inbox when no
-# FIFO is running. Verify it actually writes the file and returns 0.
-INBOX_TEST_DIR="$(mktemp -d)"
-run_check "write delivers to flat-file inbox" "delivered to" \
-  bash -c "TMPDIR='$INBOX_TEST_DIR' '$BIN/subdo-write' agent_test 'hello world' 2>&1"
-run_check "write inbox contains the message"  "hello world" \
-  bash -c "cat /tmp/agent_test.inbox 2>/dev/null"
-rm -f /tmp/agent_test.inbox
-rm -rf "$INBOX_TEST_DIR"
-
-# subdo-talk is the synchronous req/resp variant.
+# subdo-talk is the synchronous req/resp wrapper. Async/fire-and-forget
+# notes to an agent now use plain mail(1) — agent users have /var/mail/<name>
+# like any other Unix account, and `subdo agent_X -- mail` reads it. We
+# removed subdo-write because it was just a worse `mail`.
 run_check "talk --help exits 0"             "talk(1)"      "$BIN/subdo-talk" --help
 run_check "talk requires an agent"          "USAGE"        "$BIN/subdo-talk"
 run_check "finger --help exits 0"           "finger(1)"    "$BIN/subdo-finger" --help
