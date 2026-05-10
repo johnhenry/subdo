@@ -18,7 +18,8 @@ In each line:
   model, tools, and memory** live in `~agent_*/`.
 - `agent-think` — the cognition-ABI entry point in each agent's `~/bin/`. It
   dispatches to whichever backend the agent uses (`pu.sh`, `pi`, Claude
-  Code, a local model, a human at the terminal) without callers needing
+  Code, `ollama`, `apfel`, `ds4`, a local model, a human at the terminal)
+  without callers needing
   to know which. **The system is AI-agnostic by design.**
   See [docs/COGNITION-ABI.md](docs/COGNITION-ABI.md).
 - `subdo` — loads the agent's `.profile`, `.bashrc`, `$HOME`, `$PATH`,
