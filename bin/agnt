@@ -34,7 +34,7 @@ USAGE
   $PROG --version
 
 EXAMPLES
-  $PROG talk alice                    # → agnt-chat alice
+  $PROG talk alice                    # → agent-chat alice
   $PROG finger alice                  # → agent-finger alice
   $PROG think "summarize logs"        # → agent-ask "summarize logs"
   $PROG think-session sess-1 "..."    # → agent-ask sess-1 "..."
@@ -92,58 +92,15 @@ list_subcommands() {
   shopt -u nullglob
 }
 
-# Sister tools — `agnt-*` binaries that depend on subdo (DECISIONS D24).
-# Same discovery logic, different prefix. Listed separately so the
-# subdo-coupling is legible.
-list_sister_tools() {
-  local -a seen=()
-  local -a paths
-  IFS=':' read -ra paths <<<"$PATH"
-  shopt -s nullglob
-  local d f name desc dup s
-  for d in "${paths[@]}"; do
-    [[ -d "$d" ]] || continue
-    for f in "$d"/agnt-*; do
-      [[ -x "$f" && ! -d "$f" ]] || continue
-      name="${f##*/}"
-      dup=0
-      for s in ${seen[@]+"${seen[@]}"}; do
-        [[ "$s" == "$name" ]] && { dup=1; break; }
-      done
-      [[ "$dup" == 1 ]] && continue
-      seen+=("$name")
-      if file -b "$f" 2>/dev/null | grep -qi 'text\|script'; then
-        desc="$(awk '
-          /^#!/ { next }
-          /^# / {
-            sub(/^# */, "")
-            sub(/^[A-Za-z0-9_-]+ — /, "")
-            print; exit
-          }' "$f" 2>/dev/null || true)"
-      else
-        desc=""
-      fi
-      printf '  %-22s  %s\n' "$name" "${desc:-}"
-    done
-  done
-  shopt -u nullglob
-}
-
 case "${1:-}" in
   ''|-h|--help)
     usage
     echo
     echo "Available subcommands:"
     list_subcommands
-    echo
-    echo "Sister tools (subdo-coupled):"
-    list_sister_tools
     exit 0 ;;
   --list)
     list_subcommands
-    echo
-    echo "Sister tools (subdo-coupled):"
-    list_sister_tools
     exit 0 ;;
   --version)
     echo "$PROG $VERSION"
@@ -161,9 +118,6 @@ case "${1:-}" in
     echo
     echo "Available subcommands:"
     list_subcommands
-    echo
-    echo "Sister tools (subdo-coupled):"
-    list_sister_tools
     exit 0 ;;
 esac
 

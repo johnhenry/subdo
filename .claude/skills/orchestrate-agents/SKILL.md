@@ -1,6 +1,6 @@
 ---
 name: orchestrate-agents
-description: Use this skill when the user asks you to coordinate work across multiple agent users (e.g., "have alice summarize the logs and bob analyze the result"), set up new agents, debug an agent that isn't responding, fan out a question to many agents at once, or compose multi-agent pipelines on a host running this `subdo` repo. Covers the `agnt`, `subdo`, `agent-ask`, `agnt-chat`, `agnt-broadcast`, and `agnt doctor` vocabulary and how to choose between them.
+description: Use this skill when the user asks you to coordinate work across multiple agent users (e.g., "have alice summarize the logs and bob analyze the result"), set up new agents, debug an agent that isn't responding, fan out a question to many agents at once, or compose multi-agent pipelines on a host running this `subdo` repo. Covers the `agnt`, `subdo`, `agent-ask`, `agent-chat`, `agent-broadcast`, and `agnt doctor` vocabulary and how to choose between them.
 ---
 
 # Orchestrating subdo agents
@@ -9,29 +9,28 @@ This host runs **subdo**: agents are real Unix users (`agent_alice`, `agent_bob`
 
 ## The vocabulary in 30 seconds
 
-| Tool | Layer | Purpose |
-|---|---|---|
-| `subdo <agent> <cmd> [args]` | core | run `<cmd>` AS the agent (sources `.profile`, sets `$HOME`, `$PATH`, etc.). The only entry point that switches users. |
-| `agent-ask` | cognition ABI | the primitive each agent runs to think. Reads stdin/argv, dispatches to the agent's chosen backend (pu.sh / ollama / pi / claude / apfel / ds4) per `AGENT_BACKEND`. **Don't call this directly.** |
-| `agnt <sub>` | dispatcher | git-style: `agnt foo` execs `agent-foo` on PATH. Lists agents (`agnt list`), inspects them (`agnt finger`, `agnt id`, `agnt log`), exports state (`agnt export`/`agnt import`), runs health checks (`agnt doctor`). **Independent of subdo.** |
-| `agnt-ask <agent> "task"` | sister, subdo-coupled | one-shot: ask an agent a question, get the answer. Sugar for `subdo $agent agent-ask "$@"`. |
-| `agnt-chat <agent> [--session <id>]` | sister, subdo-coupled | interactive REPL with one agent. With `--session`, multi-turn memory (backend handles storage). |
-| `agnt-broadcast "task"` | sister, subdo-coupled | fan-out: ask the same question of every agent, gather replies. |
+| Tool | Purpose |
+|---|---|
+| `subdo <agent> <cmd> [args]` | run `<cmd>` AS the agent (sources `.profile`, sets `$HOME`, `$PATH`, etc.). The only entry point that switches users. |
+| `agent-think` (alias: `agent-ask`) | cognition ABI primitive. Reads stdin/argv, dispatches to the agent's chosen backend (pu.sh / ollama / pi / claude / apfel / ds4) per `AGENT_BACKEND`. Always invoked **as the agent** — typically via `subdo agent_X agent-ask "task"`. |
+| `agnt <sub>` | git-style dispatcher: `agnt foo` execs `agent-foo` on PATH. Subcommands: `list`, `finger`, `id`, `log`, `export`/`import`, `service`, `doctor`, `card`, plus the cognition family. |
+| `agent-chat <agent> [--session <id>]` | interactive REPL with one agent. Wrapper that does subdo dispatch internally. With `--session`, multi-turn memory (backend handles storage). |
+| `agent-broadcast "task"` | fan-out: ask the same question of every agent, gather replies. Iterates `subdo` internally. |
 
-The naming is meaningful: `agnt-foo` (hyphen) depends on subdo; `agnt foo` (subcommand) does not. See `docs/DECISIONS.md` D24 for why.
+`agent-ask` and `agent-think` are the **same binary** (one is a symlink to the other) — same ABI, two names. Use whichever reads better in context: `subdo alice agent-ask "task"` reads as a verb-object; `agent-think` reads as the primitive's true name. The canonical override surface is `~/bin/agent-think` (per-agent customization).
 
 ## Decision tree
 
 **The user wants to ask an agent something.**
-→ One-shot? `agnt-ask <agent> "task"`
-→ Multi-turn? `agnt-chat <agent> --session <id>`
-→ Pipe data in? `cat data | agnt-ask <agent> "task"` (stdin = context, argv = task)
+→ One-shot? `subdo <agent> agent-ask "task"`  (the alias makes this read as "ask")
+→ Multi-turn? `agent-chat <agent> --session <id>`  (REPL wrapper)
+→ Pipe data in? `cat data | subdo <agent> agent-ask "task"` (stdin = context, argv = task)
 
 **The user wants multiple agents to act.**
 → Sequential pipeline (output of one feeds the next)?
-   `cat data | agnt-ask alice "extract" | agnt-ask bob "rank by severity"`
+   `cat data | subdo agent_alice agent-ask "extract" | subdo agent_bob agent-ask "rank by severity"`
 → Same task to all (gather opinions)?
-   `agnt-broadcast "task"` (or `examples/02_fanout_vote.sh` for vote-then-judge)
+   `agent-broadcast "task"` (or `examples/02_fanout_vote.sh` for vote-then-judge)
 
 **The user wants to inspect an agent without invoking it.**
 → Identity / role / system prompt / .plan: `agnt finger <agent>`
@@ -100,13 +99,13 @@ agnt doctor agent_bob
 # 2. Pipeline. Note the cognition tier escalates:
 #    alice (cheap filter) → bob (slightly larger model) for ranking.
 sudo cat /var/log/syslog \
-  | agnt-ask agent_alice "extract anomaly lines, one per line" \
-  | agnt-ask agent_bob   "rank these by severity, output as JSON"
+  | subdo agent_alice agent-ask "extract anomaly lines, one per line" \
+  | subdo agent_bob   agent-ask "rank these by severity, output as JSON"
 ```
 
 If a step fails:
 - `127` → backend tooling not installed; `agnt doctor` will say which.
 - `2`   → `AGENT_BACKEND` unset or backend rejected (e.g., session set on ollama). Look at stderr.
-- `1`   → reasoning failure; the agent ran but couldn't produce a coherent answer. Try the next tier (`agnt-ask agent_carla "..."` if she's on `pi` or `claude`).
+- `1`   → reasoning failure; the agent ran but couldn't produce a coherent answer. Try the next tier (`subdo agent_carla agent-ask "..."` if she's on `pi` or `claude`).
 
 If the user wants this on a schedule, wrap in cron with the agent's `.profile` env preserved — `examples/cron.example` shows the right shape.

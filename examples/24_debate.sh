@@ -21,7 +21,7 @@ WORK="${WORK:-./debate-$(date +%s)}"; mkdir -p "$WORK"
 
 # Round 0: each agent answers cold.
 for a in "${AGENTS[@]}"; do
-  subdo "$a" agent-ask "$QUESTION" > "$WORK/r0.$a.txt"
+  agent-ask "$a" "$QUESTION" > "$WORK/r0.$a.txt"
 done
 
 # Rounds 1..R-1: each agent sees a transcript of the prior round and revises.
@@ -40,7 +40,7 @@ for r in $(seq 1 $((ROUNDS-1))); do
 
   for a in "${AGENTS[@]}"; do
     cat "$transcript" \
-      | subdo "$a" agent-ask \
+      | agent-ask "$a" \
           "Read all proposals from round $prev. Revise YOUR position. State what you changed and why. Be willing to disagree." \
       > "$WORK/r$r.$a.txt"
   done
@@ -55,6 +55,6 @@ done
     cat "$WORK/r$((ROUNDS-1)).$a.txt"
     printf '\n'
   done
-} | subdo agent_judge agent-ask "Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review."
+} | agent-ask agent_judge "Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review."
 
 echo >&2 "(transcripts in $WORK)"

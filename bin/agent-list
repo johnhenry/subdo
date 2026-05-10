@@ -60,7 +60,7 @@ if [[ -n "$SINCE" ]]; then
 fi
 NOW="$(date +%s)"
 
-# Resolve target list (mirrors agnt-broadcast).
+# Resolve target list (mirrors agent-broadcast).
 agents=()
 if [[ -n "$ONLY" ]]; then
   IFS=',' read -r -a bares <<<"$ONLY"

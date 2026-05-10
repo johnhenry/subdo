@@ -85,7 +85,7 @@ done
 section "System"
 
 # 1. Required binaries on PATH.
-for bin in subdo agnt agent-ask agent-finger; do
+for bin in subdo agnt agent-think agent-ask agent-finger; do
   if command -v "$bin" >/dev/null 2>&1; then ok "$bin on PATH"
   else fail "$bin missing from PATH"; fix "run \`bash install.sh\` from the repo root"
   fi

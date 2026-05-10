@@ -188,7 +188,7 @@ chmod 700 "$HOME_DIR"
 echo "  + perms: $HOME_DIR mode=700 owner=$USER"
 
 # --- 3.4) clean up legacy per-agent think ---------------------------------
-# Earlier versions installed examples/agent-ask/agent-ask-* into ~agent_*/bin/agent-ask.
+# Earlier versions installed examples/agent-think/agent-ask-* into ~agent_*/bin/agent-ask.
 # `agent-ask` is now system-wide and reads AGENT_BACKEND from .profile; a stale
 # ~/bin/agent-ask shadows the system one. Remove it on bootstrap.
 if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then

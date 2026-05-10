@@ -8,8 +8,8 @@
 on "agents-as-Unix-users"](extracted_conversations/chatgpt_69faa76b-ac6c-83e8-8863-b146ff0b841a/LLM-based%20Unix%20Users.md):
 
 ```bash
-subdo agent_alice agent-ask "summarize /var/log/syslog"           # cheap filter
-subdo agent_carla agent-ask "refactor src/ to remove duplication" # multi-file work
+agent-ask agent_alice "summarize /var/log/syslog"           # cheap filter
+agent-ask agent_carla "refactor src/ to remove duplication" # multi-file work
 ```
 
 In each line:
@@ -164,7 +164,7 @@ scripts/setup-pi-ollama.sh
 sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
 # 7. First call (subdo defaults to sudo -iu, same as Linux)
-subdo agent_alice agent-ask "say hi in five words"
+agent-ask agent_alice "say hi in five words"
 ```
 
 Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
@@ -213,19 +213,19 @@ agent-id agent_alice               # uid, env, tools, callers — debug view
 agent-list                            # status board: every agent + last task
 
 # Run a one-shot filter — caller doesn't name a specific LLM CLI
-echo "explain this stack trace" | subdo agent_alice agent-ask
+echo "explain this stack trace" | agent-ask agent_alice
 
 # Compose three agents into a pipeline
 cat /var/log/syslog \
-  | subdo agent_alice agent-ask "extract anomalies" \
+  | agent-ask agent_alice "extract anomalies" \
   | subdo agent_bob   agent-ask "summarize"          \
-  | subdo agent_judge agent-ask "decide if this pages an SRE"
+  | agent-ask agent_judge "decide if this pages an SRE"
 
 # Use an agent whose `agent-ask` is a Tier-3 backend (Claude Code, pi sessions, ...)
-subdo agent_carla agent-ask "refactor src/ to extract the duplicated retry logic"
+agent-ask agent_carla "refactor src/ to extract the duplicated retry logic"
 
 # Broadcast to every agent
-agnt-broadcast "what's the most likely cause of the 3am latency spike?"
+agent-broadcast "what's the most likely cause of the 3am latency spike?"
 ```
 
 ---
@@ -237,9 +237,9 @@ subdo/
 ├── bin/                 # the shim family — see docs/GUIDE.md § 2.5
 │   ├── subdo            # sudo / su -            run as agent w/ login env
 │   ├── agent-finger     # finger(1)              who is this agent, what's its plan
-│   ├── agnt-chat       # talk(1)                ask agent, wait for reply (sync)
+│   ├── agent-chat       # talk(1)                ask agent, wait for reply (sync)
 │   │   # for async: just use plain mail(1)       echo msg | mail agent_alice
-│   ├── agnt-broadcast       # wall(1)                broadcast a prompt to all agents
+│   ├── agent-broadcast       # wall(1)                broadcast a prompt to all agents
 │   ├── agent-list          # w(1)                   live status board (last run + plan)
 │   ├── agent-id         # id(1)                  agent's view of itself (env, tools, callers)
 │   ├── agent-log       # last(1)                invocation history (needs audit log)
@@ -249,7 +249,7 @@ subdo/
 │   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
 │   ├── subdo-resume     # sudoers kill switch    lift the pause
 │   ├── agent-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
-│   └── agnt-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
+│   └── agent-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer

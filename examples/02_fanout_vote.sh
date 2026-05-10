@@ -14,7 +14,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # Run three agents in parallel.
 for a in alice bob carla; do
-  ( subdo "agent_$a" agent-ask "$QUESTION" > "$TMP/$a.txt" ) &
+  ( agent-ask "agent_$a" "$QUESTION" > "$TMP/$a.txt" ) &
 done
 wait
 
@@ -24,4 +24,4 @@ wait
     printf '\n=== %s ===\n' "$a"
     cat "$TMP/$a.txt"
   done
-} | subdo agent_judge agent-ask "Pick the best answer. Output JSON per your prompt."
+} | agent-ask agent_judge "Pick the best answer. Output JSON per your prompt."

@@ -242,7 +242,7 @@ chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
-# Earlier versions of this bootstrap installed examples/agent-ask/agent-ask-* into
+# Earlier versions of this bootstrap installed examples/agent-think/agent-ask-* into
 # ~agent_*/bin/agent-ask. Now `agent-ask` is system-wide (/usr/local/bin/agent-ask) and
 # reads AGENT_BACKEND from .profile. A stale ~/bin/agent-ask shadows the
 # system one, leaving the agent stuck on the old dispatcher and missing

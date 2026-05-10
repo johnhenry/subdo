@@ -16,7 +16,7 @@
 5    *   *   *   *   tail -n 200 /var/log/agents/alice.log | subdo agent_bob agent-ask "summarise into <= 10 bullets" >> /var/log/agents/brief.log 2>&1
 
 # Daily 09:00 — judge produces a one-page report. Judge's think is Tier 2
-# (interactive) by default — replace with Tier 3 (agent-ask-claude) if you
+# (interactive) by default — replace with Tier 3 (agent-think-claude) if you
 # want the report to include remediation PRs.
 0    9   *   *   *   subdo agent_judge agent-ask "produce a 1-page exec report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
 

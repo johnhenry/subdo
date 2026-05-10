@@ -14,5 +14,5 @@ while true; do
   task="$(redis-cli BRPOP "$QUEUE" 0 | tail -n1)" || continue
   [[ -z "$task" ]] && continue
   printf '[%s] -> %s\n' "$(date -Iseconds)" "$task" >&2
-  subdo "$AGENT" agent-ask "$task" >> "/var/log/agents/${AGENT}.log" 2>&1 || true
+  agent-ask "$AGENT" "$task" >> "/var/log/agents/${AGENT}.log" 2>&1 || true
 done

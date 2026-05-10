@@ -7,7 +7,7 @@
 This directory contains the bits to expose your `subdo` agents as A2A
 servers — **without standing up a long-running daemon**. systemd's
 socket activation does the listening; a per-connection Python script
-(`bin/agnt-a2a-handler`) does the dispatching.
+(`bin/agent-a2a-handler`) does the dispatching.
 
 ## What you get
 
@@ -25,7 +25,7 @@ external A2A client                    local A2A peer agent
                         agent-a2a@alice.service
                               │ (one instance per request, dies after)
                               ▼
-                        agnt-a2a-handler alice
+                        agent-a2a-handler alice
                               │
                               ▼ (reads JSON-RPC from stdin)
                         subdo agent_alice agent-ask
@@ -35,7 +35,7 @@ external A2A client                    local A2A peer agent
                               │
                               ▼
                         whichever cognition backend
-                        (agent-ask-pu / agent-ask-pi / agent-ask-claude / ...)
+                        (agent-think-pu / agent-think-pi / agent-think-claude / ...)
 ```
 
 There is no daemon. The handler process exists for the duration of one
@@ -69,7 +69,7 @@ socket. The handler doesn't change.
 
 ```bash
 # 1. Install the handler
-sudo install -m 0755 bin/agnt-a2a-handler /usr/local/bin/
+sudo install -m 0755 bin/agent-a2a-handler /usr/local/bin/
 
 # 2. Install the systemd templates
 sudo install -m 0644 examples/a2a/agent-a2a@.socket  /etc/systemd/system/

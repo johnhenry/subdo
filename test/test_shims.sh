@@ -75,21 +75,21 @@ run_check "finger falls back when no Unix user"  "Directory:"           "$BIN/ag
 # -- agent-write ------------------------------------------------------------
 # Don't actually invoke pu.sh. Just verify the dispatch shape via subdo --dry-run
 # by injecting SUBDO_BACKEND=sudo and SUBDO=true (no-op real subdo).
-# agnt-chat is the synchronous req/resp wrapper. Async/fire-and-forget
+# agent-chat is the synchronous req/resp wrapper. Async/fire-and-forget
 # notes to an agent now use plain mail(1) — agent users have /var/mail/<name>
 # like any other Unix account, and `subdo agent_X -- mail` reads it. We
 # removed agent-write because it was just a worse `mail`.
-run_check "talk --help exits 0"             "talk(1)"      "$BIN/agnt-chat" --help
-run_check "talk requires an agent"          "USAGE"        "$BIN/agnt-chat"
+run_check "talk --help exits 0"             "talk(1)"      "$BIN/agent-chat" --help
+run_check "talk requires an agent"          "USAGE"        "$BIN/agent-chat"
 run_check "finger --help exits 0"           "finger(1)"    "$BIN/agent-finger" --help
 run_check "id --help exits 0"               "id(1)"        "$BIN/agent-id" --help
 # The script ends with `exec subdo agent_alice pu.sh --pipe "$@"`. Verifying
 # the help-on-no-args path is enough at this layer; real pu.sh is exercised
 # only in actual runs.
 
-# -- agnt-broadcast -------------------------------------------------------------
-run_check "wall shows usage when bare"      "broadcast"    "$BIN/agnt-broadcast"
-run_check "wall accepts --only"             "broadcast"    "$BIN/agnt-broadcast" --help
+# -- agent-broadcast -------------------------------------------------------------
+run_check "wall shows usage when bare"      "broadcast"    "$BIN/agent-broadcast"
+run_check "wall accepts --only"             "broadcast"    "$BIN/agent-broadcast" --help
 
 # -- agent-list ----------------------------------------------------------------
 run_check "w prints USER header"            "USER"         "$BIN/agent-list"
@@ -149,8 +149,8 @@ fi
 
 rm -rf "$SNAP_TMP"
 
-# -- agent-ask-budgeted -------------------------------------------------------
-run_check "budgeted --help works"  "budget"  bash examples/agent-ask/agent-ask-budgeted --help
+# -- agent-think-budgeted -------------------------------------------------------
+run_check "budgeted --help works"  "budget"  bash examples/agent-think/agent-think-budgeted --help
 
 BTMP="$(mktemp -d)"
 cat > "$BTMP/agent-ask-fake" <<'FAKE'
@@ -160,16 +160,16 @@ FAKE
 chmod +x "$BTMP/agent-ask-fake"
 
 # No budget file → passthrough.
-out="$(HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "x" </dev/null 2>&1)"; rc=$?
+out="$(HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-think/agent-think-budgeted "x" </dev/null 2>&1)"; rc=$?
 if [[ "$rc" == 0 && "$out" == "ok: x" ]]; then ok "budgeted: no budget file = passthrough"
 else bad "budgeted passthrough" "rc=$rc out='$out'"; fi
 
 # daily_calls=1: first passes, second is rejected with rc=3.
 echo "daily_calls=1" > "$BTMP/.budget"
 rm -f "$BTMP/.budget.spent"
-HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-think/agent-think-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 0 ]] && ok "budgeted: first call within limit" || bad "budgeted first call" "rc=$rc"
-HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-ask/agent-ask-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-ask-fake" bash examples/agent-think/agent-think-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 3 ]] && ok "budgeted: second call rejected (rc=3 policy_denied)" || bad "budgeted second call" "rc=$rc"
 
 # Verify .budget.spent state was updated.
@@ -227,10 +227,10 @@ run_check "pause --list works (read-only, any platform)" "" \
 run_status "pause as non-root exits 1"   1  "$BIN/subdo-pause"  agent_alice
 run_status "resume as non-root exits 1"  1  "$BIN/subdo-resume" agent_alice
 
-# -- agent-ask-redacted -------------------------------------------------------
+# -- agent-think-redacted -------------------------------------------------------
 echo
-echo "[agent-ask-redacted]"
-run_check "redacted --help works"  "redact"  bash examples/agent-ask/agent-ask-redacted --help
+echo "[agent-think-redacted]"
+run_check "redacted --help works"  "redact"  bash examples/agent-think/agent-think-redacted --help
 
 RTMP="$(mktemp -d)"
 cat > "$RTMP/agent-ask-leaky" <<'LEAKY'
@@ -242,19 +242,19 @@ LEAKY
 chmod +x "$RTMP/agent-ask-leaky"
 
 # Default: redact secrets, NOT PII.
-out="$(THINK_REAL="$RTMP/agent-ask-leaky" bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-ask-leaky" bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:anthropic_key]"* ]]; then ok "redacts anthropic API key"; else bad "anthropic redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:aws_key]"* ]]; then ok "redacts AWS access key"; else bad "aws redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:github_token]"* ]]; then ok "redacts GitHub token"; else bad "gh redact" "$out"; fi
 if [[ "$out" == *"ops@example.com"* ]]; then ok "leaves email alone by default (PII off)"; else bad "email leak" "$out"; fi
 
 # With PII enabled.
-out="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_PII=1 bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_PII=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:email]"* ]]; then ok "redacts email when REDACT_PII=1"; else bad "email redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:phone]"* ]]; then ok "redacts phone when REDACT_PII=1"; else bad "phone redact" "$out"; fi
 
 # Report goes to stderr.
-err="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_REPORT=1 bash examples/agent-ask/agent-ask-redacted "x" </dev/null 2>&1 >/dev/null)"
+err="$(THINK_REAL="$RTMP/agent-ask-leaky" REDACT_REPORT=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>&1 >/dev/null)"
 if [[ "$err" == *"redacted"* ]]; then ok "summary report on stderr (REDACT_REPORT=1)"; else bad "report" "$err"; fi
 
 # Exit code propagates from underlying agent-ask.
@@ -264,7 +264,7 @@ echo "answer"
 exit 7
 F
 chmod +x "$RTMP/agent-ask-fail"
-THINK_REAL="$RTMP/agent-ask-fail" bash examples/agent-ask/agent-ask-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
+THINK_REAL="$RTMP/agent-ask-fail" bash examples/agent-think/agent-think-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ "$rc" == 7 ]] && ok "propagates underlying exit code (rc=7)" || bad "exit propagation" "rc=$rc"
 
 rm -rf "$RTMP"
@@ -329,20 +329,20 @@ else
 fi
 rm -rf "$PTMP"
 
-# -- agent-ask-a2a (outbound) -------------------------------------------------
+# -- agent-think-a2a (outbound) -------------------------------------------------
 echo
-echo "[agent-ask-a2a (outbound A2A client)]"
-run_check "agent-ask-a2a --help works"  "A2A"  bash examples/agent-ask/agent-ask-a2a --help
+echo "[agent-think-a2a (outbound A2A client)]"
+run_check "agent-think-a2a --help works"  "A2A"  bash examples/agent-think/agent-think-a2a --help
 
 # No endpoint configured → exit 126 (bad config).
 ( unset THINK_A2A_ENDPOINT THINK_A2A_TARGET HOME
-  HOME=/nonexistent bash examples/agent-ask/agent-ask-a2a "test" </dev/null >/dev/null 2>&1
+  HOME=/nonexistent bash examples/agent-think/agent-think-a2a "test" </dev/null >/dev/null 2>&1
 ); rc=$?
 [[ $rc == 126 ]] && ok "exits 126 when no endpoint configured" || bad "no endpoint" "rc=$rc"
 
 # Bogus endpoint → curl fails → exit 1.
 THINK_A2A_ENDPOINT="http://127.0.0.1:1/" \
-  bash examples/agent-ask/agent-ask-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
+  bash examples/agent-think/agent-think-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 1 ]] && ok "exits 1 on connection failure" || bad "conn failure" "rc=$rc"
 
 # Round-trip against a mock A2A server.
@@ -377,7 +377,7 @@ MOCKPY
     bad "mock A2A server failed to start" "see $MOCK.out: $(cat "$MOCK.out" 2>/dev/null)"
   else
     out="$(THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/agent-ask/agent-ask-a2a "ping" </dev/null 2>/dev/null)"
+          bash examples/agent-think/agent-think-a2a "ping" </dev/null 2>/dev/null)"
     if [[ "$out" == "echo:ping" ]]; then
       ok "round-trips a message through a real A2A server (argv)"
     else
@@ -385,7 +385,7 @@ MOCKPY
     fi
 
     out="$(echo "data" | THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/agent-ask/agent-ask-a2a "task" 2>/dev/null)"
+          bash examples/agent-think/agent-think-a2a "task" 2>/dev/null)"
     if [[ "$out" == *"task"* && "$out" == *"data"* ]]; then
       ok "round-trips with both stdin and argv"
     else
@@ -399,14 +399,14 @@ else
   echo "  ~ skipped round-trip tests (python3 not available)"
 fi
 
-# -- agnt-a2a-handler (Unix-socket inbound) ------------------------------
+# -- agent-a2a-handler (Unix-socket inbound) ------------------------------
 echo
-echo "[agnt-a2a-handler]"
+echo "[agent-a2a-handler]"
 
-run_check "handler --help works"  "A2A"  "$BIN/agnt-a2a-handler" --help
+run_check "handler --help works"  "A2A"  "$BIN/agent-a2a-handler" --help
 
 # Empty body → -32600.
-out="$(echo "" | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+out="$(echo "" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32600 else 1)' 2>/dev/null; then
   ok "handler: empty body → -32600"
 else
@@ -414,7 +414,7 @@ else
 fi
 
 # Invalid JSON → -32700.
-out="$(echo "{not json" | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+out="$(echo "{not json" | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32700 else 1)' 2>/dev/null; then
   ok "handler: invalid JSON → -32700"
 else
@@ -422,7 +422,7 @@ else
 fi
 
 # Unknown method → -32601.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"foo/bar"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32601 else 1)' 2>/dev/null; then
   ok "handler: unknown method → -32601"
 else
@@ -430,7 +430,7 @@ else
 fi
 
 # tasks/get politely declined.
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"tasks/get"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'tasks/get not supported'* ]]; then
   ok "handler: tasks/get declined with explanation"
 else
@@ -438,7 +438,7 @@ else
 fi
 
 # message/stream politely declined (no daemon → no SSE).
-out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/stream"}' | "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if [[ "$out" == *'message/stream not supported'* ]]; then
   ok "handler: message/stream declined (no daemon)"
 else
@@ -455,7 +455,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":42,"method":"message/send","params":{"message":{"role":"user","messageId":"m1","parts":[{"type":"text","text":"ping"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c '
 import sys,json
 r = json.loads(sys.stdin.read())
@@ -478,7 +478,7 @@ F
 chmod +x "$HTMP/subdo"
 
 out="$(echo '{"jsonrpc":"2.0","id":7,"method":"message/send","params":{"message":{"parts":[{"type":"text","text":"x"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32001 else 1)' 2>/dev/null; then
   ok "handler: rc=3 from agent → -32001 policy_denied"
 else
@@ -487,7 +487,7 @@ fi
 
 # Missing text part → -32602.
 out="$(echo '{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"parts":[{"type":"file","name":"f"}]}}}' \
-       | PATH="$HTMP:$PATH" "$BIN/agnt-a2a-handler" alice 2>/dev/null)"
+       | PATH="$HTMP:$PATH" "$BIN/agent-a2a-handler" alice 2>/dev/null)"
 if echo "$out" | python3 -c 'import sys,json; r=json.loads(sys.stdin.read()); sys.exit(0 if r.get("error",{}).get("code")==-32602 else 1)' 2>/dev/null; then
   ok "handler: missing text part → -32602"
 else
@@ -507,7 +507,7 @@ F
   # Wrapper script so socat EXEC: doesn't have to shell-parse complex env.
   cat > "$HTMP/handler-wrapper" <<EOF
 #!/usr/bin/env bash
-exec env PATH="$HTMP:\$PATH" "$BIN/agnt-a2a-handler" alice
+exec env PATH="$HTMP:\$PATH" "$BIN/agent-a2a-handler" alice
 EOF
   chmod +x "$HTMP/handler-wrapper"
 
