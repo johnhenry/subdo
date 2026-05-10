@@ -163,7 +163,7 @@ if ! dscl . -read "/Groups/$SHARED_GROUP" >/dev/null 2>&1; then
   # Pick the first unused GID >= 700 (parallels the user-UID strategy above).
   next_gid=$(dscl . -list /Groups PrimaryGroupID 2>/dev/null \
     | awk '{print $2}' | sort -n \
-    | awk 'BEGIN{p=699} $1>=700 && $1<1000 {if ($1>p+1){print p+1; exit} else p=$1} END{if (p<999) print p+1}')
+    | awk '$1>=700 && $1<1000 {seen[$1]=1} END{for (i=700; i<1000; i++) if (!seen[i]) {print i; exit}}')
   : "${next_gid:?$PROG: could not find a free GID in 700-999}"
   dscl . -create "/Groups/$SHARED_GROUP"
   dscl . -create "/Groups/$SHARED_GROUP" PrimaryGroupID "$next_gid"
@@ -184,7 +184,7 @@ else
   # Pick the first unused UID >= 700 (above macOS daemon range, below 1000).
   next_uid=$(dscl . -list /Users UniqueID 2>/dev/null \
     | awk '{print $2}' | sort -n \
-    | awk 'BEGIN{p=699} $1>=700 && $1<1000 {if ($1>p+1){print p+1; exit} else p=$1} END{if (p<999) print p+1}')
+    | awk '$1>=700 && $1<1000 {seen[$1]=1} END{for (i=700; i<1000; i++) if (!seen[i]) {print i; exit}}')
   : "${next_uid:?$PROG: could not find a free UID in 700-999}"
 
   dscl . -create "/Users/$USER_NAME"
