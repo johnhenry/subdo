@@ -572,7 +572,7 @@ one. [`examples/agent-think/`](../examples/agent-think/) ships ready-to-use vari
 | `agent-think-pu` | Tier 1 | `pu.sh --pipe` | hardcoded pu.sh (matches system default for AGENT_BACKEND=pu.sh) |
 | `agent-think-pi` | Tier 2 | `pi -p` | hardcoded pi (matches system default for AGENT_BACKEND=pi) |
 | `agent-think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive (matches system default for AGENT_BACKEND=ollama, plus llama-cli/llamafile) |
-| `agent-think-apfel` | Tier 1 | `apfel` (Apple on-device 3B, macOS 26+) | offline + free + zero-config on a recent Mac |
+| `agent-think-apfel` | Tier 1 | `apfel` (Apple on-device 3B, macOS 26+) | offline + free + zero-config on a recent Mac. Apple Intelligence is gated per-user — for `agent_*` users, run `apfel --serve` in your own session and set `AGENT_APFEL_SERVER=http://127.0.0.1:11434/v1` in the agent's `.profile`. |
 | `agent-think-ds4` | Tier 1 | `ds4` (DeepSeek V4 Flash, antirez's Metal engine) | 1M context + disk-persistent KV-cache sessions; needs ≥128GB RAM |
 | `agent-think-claude` | Tier 3 | Claude Code (`claude`) | multi-file refactor, test loops |
 | `agent-think-human` | — | a real person at the terminal | high-stakes, kill-switch |

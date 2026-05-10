@@ -44,6 +44,13 @@ ENV (set in the agent's .profile, sourced by subdo)
                    ollama  → qwen3:0.6b, llama3.2, mistral-small3.2:24b, ...
                    pi      → ollama/qwen3:0.6b, anthropic/claude-..., ...
                    apfel   → (no model selection; Apple's on-device 3B)
+
+  AGENT_APFEL_SERVER  apfel server URL (e.g. http://127.0.0.1:11434/v1).
+                      When set, apfel calls go through curl/jq to the
+                      OpenAI-compatible endpoint instead of running the
+                      apfel CLI. Required for subdo agent users on macOS
+                      because Apple Intelligence is gated per-user.
+  AGENT_APFEL_TOKEN   bearer token, if `apfel --serve --token <T>` was used.
                    ds4     → (no model selection; DeepSeek V4 Flash only)
   AGENT_SYSTEM   system prompt (passed to backend)
   AGENT_NAME     agent's identity (used for log lines, audit)
@@ -235,18 +242,60 @@ case "$backend" in
     ;;
 
   apfel)
-    # Tier 1: Apple's on-device 3B model on macOS Tahoe (26+) via the
-    # `apfel` CLI. Free, offline, private. No native sessions — refused
-    # earlier in the session-support gate.
-    command -v apfel >/dev/null 2>&1 || {
-      echo "$PROG: apfel not on PATH (brew install apfel; needs macOS 26 + Apple Silicon)" >&2
-      exit 127
-    }
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
-    [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
-    exec apfel "$prompt"
+    # Tier 1: Apple's on-device 3B model on macOS Tahoe (26+).
+    # No native sessions — refused earlier in the session-support gate.
+    #
+    # Apple Intelligence is gated PER MACOS USER. A subdo agent (a
+    # separate Unix user with no GUI login) can't flip the toggle and
+    # the framework reports "not enabled" when the agent calls apfel
+    # directly. Two execution modes:
+    #
+    #   1. CLI mode (default) — runs `apfel "<prompt>"` as the agent.
+    #      Works only when the agent's UID has Apple Intelligence
+    #      enabled (typically: the operator's own account; doesn't
+    #      work for sudo'd-into agent_* users).
+    #
+    #   2. Server mode (AGENT_APFEL_SERVER set) — routes through a
+    #      loopback HTTP bridge. The server runs under a user where
+    #      AI IS enabled (typically you, started with `apfel --serve`),
+    #      agent users connect as ordinary HTTP clients via curl.
+    #      Sidesteps the per-user gate entirely.
+    #
+    # Recommended for any subdo agent (non-operator UID): start
+    # `apfel --serve` in your own session and set in the agent's
+    # .profile:  export AGENT_APFEL_SERVER=http://127.0.0.1:11434/v1
+    if [[ -n "${AGENT_APFEL_SERVER:-}" ]]; then
+      command -v curl >/dev/null 2>&1 || { echo "$PROG: curl required for apfel server mode" >&2; exit 127; }
+      command -v jq   >/dev/null 2>&1 || { echo "$PROG: jq required for apfel server mode" >&2; exit 127; }
+      task="$*"
+      if [[ -t 0 ]]; then user_msg="$task"
+      else body="$(cat)"; user_msg="${task:+$task$'\n\n---\n'}$body"; fi
+      [[ -n "$user_msg" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+      sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+      payload=$(jq -cn --arg s "$sys" --arg u "$user_msg" \
+        '{model:"apple-foundationmodel", messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
+      auth_hdr=()
+      [[ -n "${AGENT_APFEL_TOKEN:-}" ]] && auth_hdr=(-H "Authorization: Bearer $AGENT_APFEL_TOKEN")
+      resp=$(curl -fsS -X POST "${AGENT_APFEL_SERVER%/}/chat/completions" \
+        -H "Content-Type: application/json" \
+        "${auth_hdr[@]}" -d "$payload") || {
+          echo "$PROG: apfel server unreachable at $AGENT_APFEL_SERVER (is 'apfel --serve' running?)" >&2
+          exit 1
+      }
+      printf '%s' "$resp" | jq -er '.choices[0].message.content' || {
+        echo "$PROG: malformed response from apfel server: $resp" >&2; exit 1
+      }
+    else
+      command -v apfel >/dev/null 2>&1 || {
+        echo "$PROG: apfel not on PATH (brew install apfel; needs macOS 26 + Apple Silicon)" >&2
+        exit 127
+      }
+      task="$*"
+      if [[ -t 0 ]]; then prompt="$task"
+      else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+      [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+      exec apfel "$prompt"
+    fi
     ;;
 
   ds4)

@@ -3,13 +3,29 @@
 # the on-device LLM CLI for Apple Silicon (macOS 26 Tahoe+, ~3B model
 # running on the Neural Engine + GPU). See https://apfel.franzai.com.
 #
-# Tier 1 (filter): text in → text out, free, offline, private. Drop-in
-# replacement for agent-think-pu / agent-think-ollama for users on a
-# recent Mac who don't want a network round-trip or API key.
+# Tier 1 (filter): text in → text out, free, offline, private.
 #
-# Sessions: not supported. apfel's CLI has no session-id concept; its
-# multi-turn lives in interactive `apfel --chat`. AGENT_SESSION is
-# refused (matches the system agent-think behavior for ollama).
+# Two execution modes (Apple Intelligence is gated PER MACOS USER, so a
+# subdo agent — a separate Unix user with no GUI login — can't flip the
+# toggle for itself; the agent's call to apfel will fail with "Apple
+# Intelligence not enabled" even when YOUR account has it on):
+#
+#   1. CLI mode (default) — runs `apfel "<prompt>"`. Only works when
+#      the calling UID has Apple Intelligence enabled (i.e. you, in
+#      your own session). Doesn't work for typical agent_* users.
+#
+#   2. Server mode (AGENT_APFEL_SERVER set) — routes through a loopback
+#      HTTP bridge. Start `apfel --serve` in your own session; the
+#      agent connects via curl. Sidesteps the per-user gate.
+#
+# Recommended for non-operator agents:
+#   # in your shell (the user with AI enabled):
+#   apfel --serve &                 # binds 127.0.0.1:11434
+#
+#   # in the agent's .profile:
+#   export AGENT_APFEL_SERVER=http://127.0.0.1:11434/v1
+#
+# Sessions: not supported in either mode. AGENT_SESSION is refused.
 #
 # Copy to ~agent_*/bin/agent-think to use this as the agent's backend.
 
@@ -26,35 +42,29 @@ USAGE
   cat data | $PROG [task]    # stdin + optional task in argv
   $PROG -h | --help
 
-ENV (read from agent's .profile via subdo)
-  AGENT_SYSTEM   prepended to the prompt (apfel has no -s for one-shot)
-  AGENT_NAME     identity (used for log lines / audit only)
-  AGENT_SESSION  refused — apfel has no native session mechanism
+ENV
+  AGENT_SYSTEM         prepended to the prompt
+  AGENT_NAME           identity (used for logs/audit only)
+  AGENT_SESSION        refused — apfel has no native session mechanism
+  AGENT_APFEL_SERVER   if set, route via the loopback OpenAI-compatible
+                       endpoint (e.g. http://127.0.0.1:11434/v1) instead
+                       of invoking the apfel CLI. Required for agent
+                       users that lack the per-account AI toggle.
+  AGENT_APFEL_TOKEN    bearer token if 'apfel --serve --token <T>' is used
 
 REQUIREMENTS
-  brew install apfel    # macOS 26 Tahoe + Apple Silicon
+  CLI mode    : brew install apfel    (macOS 26 Tahoe + Apple Silicon)
+  Server mode : same + a running 'apfel --serve' under a UID with AI on,
+                plus curl + jq on the agent's PATH
 
 EXIT
-  0 success / 2 misconfigured / 127 apfel not installed
+  0 success / 1 server unreachable or bad response / 2 misconfigured
+  / 126 empty input / 127 dependency missing
 EOF
     exit 0 ;;
 esac
 
-if ! command -v apfel >/dev/null 2>&1; then
-  cat >&2 <<EOF
-$PROG: apfel not on PATH.
-
-Install (macOS 26 Tahoe + Apple Silicon required):
-  brew install apfel
-
-For older macOS or Intel Macs, switch the agent to ollama or pu.sh.
-EOF
-  exit 127
-fi
-
-# Refuse sessions loudly — same posture as the system dispatcher does
-# for ollama. apfel can do multi-turn via `--chat`, but that's interactive
-# and incompatible with the cognition-ABI one-shot contract.
+# Refuse sessions loudly — apfel has no session id concept in either mode.
 if [[ -n "${AGENT_SESSION:-}" ]]; then
   cat >&2 <<EOF
 $PROG: AGENT_SESSION='$AGENT_SESSION' set, but apfel has no native
@@ -65,25 +75,60 @@ EOF
   exit 2
 fi
 
-# Compose prompt: optional system + optional task (argv) + optional context
-# (stdin). apfel takes a single positional prompt; we stitch like the
-# system dispatcher does for ollama.
+# Compose the user-facing prompt: optional task (argv) + optional context (stdin).
 task="$*"
 if [[ -t 0 ]]; then
-  prompt="$task"
+  user_msg="$task"
 else
   body="$(cat)"
   if [[ -n "$task" ]]; then
-    prompt="$task"$'\n\n---\n'"$body"
+    user_msg="$task"$'\n\n---\n'"$body"
   else
-    prompt="$body"
+    user_msg="$body"
   fi
 fi
+[[ -n "$user_msg" ]] || { echo "$PROG: empty input" >&2; exit 126; }
 
-if [[ -n "${AGENT_SYSTEM:-}" ]]; then
-  prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+if [[ -n "${AGENT_APFEL_SERVER:-}" ]]; then
+  # ---- Server-mode bridge (loopback HTTP) -------------------------------
+  command -v curl >/dev/null 2>&1 || { echo "$PROG: curl required for server mode" >&2; exit 127; }
+  command -v jq   >/dev/null 2>&1 || { echo "$PROG: jq required for server mode"   >&2; exit 127; }
+
+  sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+  payload=$(jq -cn --arg s "$sys" --arg u "$user_msg" \
+    '{model:"apple-foundationmodel", messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
+
+  auth_hdr=()
+  [[ -n "${AGENT_APFEL_TOKEN:-}" ]] && auth_hdr=(-H "Authorization: Bearer $AGENT_APFEL_TOKEN")
+
+  resp=$(curl -fsS -X POST "${AGENT_APFEL_SERVER%/}/chat/completions" \
+    -H "Content-Type: application/json" \
+    "${auth_hdr[@]}" -d "$payload") || {
+      echo "$PROG: apfel server unreachable at $AGENT_APFEL_SERVER (is 'apfel --serve' running?)" >&2
+      exit 1
+  }
+
+  # `jq -e` exits non-zero if the path is missing/null — catches malformed
+  # responses (HTML error pages, empty bodies, etc.) before we silently
+  # emit the wrong thing downstream.
+  printf '%s' "$resp" | jq -er '.choices[0].message.content' || {
+    echo "$PROG: malformed response from apfel server: $resp" >&2; exit 1
+  }
+else
+  # ---- Direct CLI mode (operator UID only) ------------------------------
+  command -v apfel >/dev/null 2>&1 || {
+    cat >&2 <<EOF
+$PROG: apfel not on PATH.
+
+Install (macOS 26 Tahoe + Apple Silicon):
+  brew install apfel
+
+Or set AGENT_APFEL_SERVER to use a server running under another UID.
+EOF
+    exit 127
+  }
+
+  prompt="$user_msg"
+  [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+  exec apfel "$prompt"
 fi
-
-# apfel writes plain text to stdout. No streaming-spinner ANSI noise to
-# strip (unlike ollama). Output flows straight through.
-exec apfel "$prompt"
