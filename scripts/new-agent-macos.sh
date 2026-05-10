@@ -146,6 +146,31 @@ esac
 
 HOME_DIR="/Users/$USER_NAME"
 
+# --- 0) shared 'agents' group + workspace --------------------------------
+# Counterpart to new-agent.sh § 0. Same shape: a group every agent shares
+# as a *secondary* membership, plus a setgid 2770 dir at /var/lib/agents/shared
+# for inter-agent coordination. Primary group stays staff (gid=20) so default
+# files remain per-agent. See docs/DECISIONS.md for the trust model.
+SHARED_GROUP="agents"
+SHARED_DIR="/var/lib/agents/shared"
+
+if ! dscl . -read "/Groups/$SHARED_GROUP" >/dev/null 2>&1; then
+  # Pick the first unused GID >= 700 (parallels the user-UID strategy above).
+  next_gid=$(dscl . -list /Groups PrimaryGroupID 2>/dev/null \
+    | awk '{print $2}' | sort -n \
+    | awk 'BEGIN{p=699} $1>=700 && $1<1000 {if ($1>p+1){print p+1; exit} else p=$1} END{if (p<999) print p+1}')
+  : "${next_gid:?$PROG: could not find a free GID in 700-999}"
+  dscl . -create "/Groups/$SHARED_GROUP"
+  dscl . -create "/Groups/$SHARED_GROUP" PrimaryGroupID "$next_gid"
+  dscl . -create "/Groups/$SHARED_GROUP" RealName "Subdo agents (shared workspace)"
+  echo "  + created group '$SHARED_GROUP' (gid=$next_gid)"
+else
+  echo "  ~ group '$SHARED_GROUP' exists"
+fi
+
+install -d -m 2770 -o root -g "$SHARED_GROUP" "$SHARED_DIR"
+echo "  + shared dir: $SHARED_DIR mode=2770 owner=root:$SHARED_GROUP"
+
 # --- 1) user --------------------------------------------------------------
 created=0
 if id "$USER_NAME" >/dev/null 2>&1; then
@@ -172,6 +197,16 @@ else
 
   echo "  + created user '$USER_NAME' (uid=$next_uid shell=$SHELL_BIN)"
   created=1
+fi
+
+# Idempotent: ensure secondary 'agents' group membership (creates a no-op
+# entry on refresh; dscl rejects re-adding so we check membership first).
+if ! dscl . -read "/Groups/$SHARED_GROUP" GroupMembership 2>/dev/null \
+     | tr ' ' '\n' | grep -qx "$USER_NAME"; then
+  dscl . -append "/Groups/$SHARED_GROUP" GroupMembership "$USER_NAME"
+  echo "  + added '$USER_NAME' to group '$SHARED_GROUP' (secondary)"
+else
+  echo "  ~ '$USER_NAME' already in group '$SHARED_GROUP'"
 fi
 
 # --- 2) home dir ----------------------------------------------------------
@@ -227,8 +262,9 @@ set_env() {
     printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
   fi
 }
-set_env AGENT_BACKEND "$BACKEND"
-set_env AGENT_MODEL   "$MODEL"
+set_env AGENT_BACKEND    "$BACKEND"
+set_env AGENT_MODEL      "$MODEL"
+set_env AGENT_SHARED_DIR "$SHARED_DIR"
 case "$BACKEND" in
   pu.sh)  set_env AGENT_PROVIDER openai ;;
   ollama) set_env AGENT_PROVIDER ollama ;;
@@ -337,8 +373,11 @@ State:
 
 Tear down with:
   sudo dscl . -delete /Users/$USER_NAME
+  sudo dscl . -delete /Groups/$SHARED_GROUP GroupMembership $USER_NAME 2>/dev/null || true
   sudo rm -rf $HOME_DIR
   sudo rm -f /etc/sudoers.d/agent-$BARE
+  # Shared workspace ($SHARED_DIR) and the '$SHARED_GROUP' group itself
+  # are NOT removed — other agents may still depend on them.
 EOF
   exit 0
 else
