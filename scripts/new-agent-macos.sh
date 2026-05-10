@@ -48,6 +48,9 @@ OPTIONS
                     pu.sh   — cloud LLM via pu.sh (needs API key)
                     ollama  — local model via ollama (needs ollama daemon)
                     pi      — heavier agent loop via pi
+                    apfel   — Apple on-device LLM (macOS 26 + Apple Silicon)
+                    ds4     — DeepSeek V4 Flash via antirez's Metal engine
+                              (1M context, disk-persistent KV cache for sessions)
                     Sets AGENT_BACKEND in the agent's .profile; the
                     system-wide /usr/local/bin/agent-think reads it at exec
                     time. To use a backend not in this list, drop a
@@ -135,13 +138,15 @@ if [[ -z "$MODEL" ]]; then
       fi
       MODEL="${MODEL:-qwen3:0.6b}" ;;
     pi)     MODEL="qwen3:0.6b" ;;
+    apfel)  MODEL="apple-on-device" ;;
+    ds4)    MODEL="deepseek-v4-flash" ;;
     *)      echo "$PROG: unknown backend '$BACKEND'" >&2; exit 2 ;;
   esac
 fi
 
 case "$BACKEND" in
-  pu.sh|ollama|pi) ;;
-  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi)" >&2; exit 2 ;;
+  pu.sh|ollama|pi|apfel|ds4) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi|apfel|ds4)" >&2; exit 2 ;;
 esac
 
 HOME_DIR="/Users/$USER_NAME"

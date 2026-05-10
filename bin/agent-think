@@ -38,11 +38,13 @@ USAGE
   $PROG -h|--help
 
 ENV (set in the agent's .profile, sourced by subdo)
-  AGENT_BACKEND  pu.sh | ollama | pi    (required; selects the dispatcher)
+  AGENT_BACKEND  pu.sh | ollama | pi | apfel | ds4    (required)
   AGENT_MODEL    backend-specific model name
                    pu.sh   → gpt-5.5, gpt-4o, claude-sonnet-4-5, ...
                    ollama  → qwen3:0.6b, llama3.2, mistral-small3.2:24b, ...
                    pi      → ollama/qwen3:0.6b, anthropic/claude-..., ...
+                   apfel   → (no model selection; Apple's on-device 3B)
+                   ds4     → (no model selection; DeepSeek V4 Flash only)
   AGENT_SYSTEM   system prompt (passed to backend)
   AGENT_NAME     agent's identity (used for log lines, audit)
   AGENT_SESSION  optional session id (resumable). Translated to the
@@ -96,12 +98,12 @@ fi
 # --------------------------------------------------------------------------
 if [[ -n "${AGENT_SESSION:-}" ]]; then
   case "$backend" in
-    pi|pu.sh) : ;;  # native session support, handled below
+    pi|pu.sh|ds4) : ;;  # native session support, handled below
     *)
       cat >&2 <<EOF
 $PROG: AGENT_SESSION='$AGENT_SESSION' set, but backend '$backend' has no
 native session mechanism. Either:
-  - switch the agent to a backend with sessions (pi, pu.sh)
+  - switch the agent to a backend with sessions (pi, pu.sh, ds4)
   - drop a custom ~/bin/agent-think that implements sessions for '$backend'
   - call \`agent-think\` directly (stateless) instead of \`agent-think-session\`
 EOF
@@ -232,6 +234,48 @@ case "$backend" in
     exec pi "${flags[@]}" ${forward[@]+"${forward[@]}"} "$@"
     ;;
 
+  apfel)
+    # Tier 1: Apple's on-device 3B model on macOS Tahoe (26+) via the
+    # `apfel` CLI. Free, offline, private. No native sessions — refused
+    # earlier in the session-support gate.
+    command -v apfel >/dev/null 2>&1 || {
+      echo "$PROG: apfel not on PATH (brew install apfel; needs macOS 26 + Apple Silicon)" >&2
+      exit 127
+    }
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+    exec apfel "$prompt"
+    ;;
+
+  ds4)
+    # Tier 1: antirez's native Metal engine for DeepSeek V4 Flash. 1M
+    # context, disk-persistent KV cache for resumable sessions.
+    # AGENT_SESSION=<id> → --kv-disk-dir <root>/<id>; the dir IS the
+    # session (ds4 reloads its KV cache from there next invocation).
+    command -v ds4 >/dev/null 2>&1 || {
+      echo "$PROG: ds4 not on PATH (https://github.com/antirez/ds4)" >&2
+      exit 127
+    }
+    flags=(-p)
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      [[ "$AGENT_SESSION" =~ ^[A-Za-z0-9._-]+$ ]] || {
+        echo "$PROG: invalid AGENT_SESSION '$AGENT_SESSION'" >&2; exit 2;
+      }
+      kv_root="${AGENT_DS4_KV_DIR:-$HOME/.ds4-sessions}"
+      kv_dir="$kv_root/$AGENT_SESSION"
+      mkdir -p "$kv_dir"
+      flags+=(--kv-disk-dir "$kv_dir")
+    fi
+    [[ -n "${AGENT_DS4_CTX:-}" ]] && flags+=(--ctx "$AGENT_DS4_CTX")
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+    exec ds4 "${flags[@]}" "$prompt"
+    ;;
+
   llama-cli|llamafile)
     # Tier 1 local backends — preserved for air-gapped use.
     command -v "$backend" >/dev/null 2>&1 || {
@@ -258,7 +302,7 @@ case "$backend" in
     cat >&2 <<EOF
 $PROG: unknown AGENT_BACKEND='$backend'
 
-Known: pu.sh, ollama, pi, llama-cli, llamafile
+Known: pu.sh, ollama, pi, apfel, ds4, llama-cli, llamafile
 
 For a backend not in this list, drop a custom \`~/bin/agent-think\` in the
 agent's home — it will shadow this dispatcher. See examples/agent-think/ for

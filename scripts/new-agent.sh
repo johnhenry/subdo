@@ -39,10 +39,13 @@ OPTIONS
                    (default: \$SUDO_USER, i.e. whoever invoked sudo)
   --shell SHELL    login shell for the agent              (default: /usr/sbin/nologin)
   --backend NAME   cognition backend (default: pu.sh)
-                   pu.sh / ollama / pi — sets AGENT_BACKEND in .profile;
-                   the system-wide /usr/local/bin/agent-think reads it.
+                   pu.sh  — cloud LLM via pu.sh (needs API key)
+                   ollama — local model via ollama (needs daemon)
+                   pi     — interactive agent loop via pi
+                   apfel  — Apple on-device LLM (macOS 26 + Apple Silicon)
+                   ds4    — DeepSeek V4 Flash, native Metal, 1M context
                    For a custom backend, drop ~/bin/agent-think in the agent's
-                   home — it shadows the system one.
+                   home — it shadows the system /usr/local/bin/agent-think.
   --model MODEL    AGENT_MODEL — backend-specific model name
   --no-sudoers     skip writing /etc/sudoers.d/agent-<bare>
   --no-verify      skip the post-install verification (subdo --dry-run)
@@ -108,14 +111,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$BACKEND" in
-  pu.sh|ollama|pi) ;;
-  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi)" >&2; exit 2 ;;
+  pu.sh|ollama|pi|apfel|ds4) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi|apfel|ds4)" >&2; exit 2 ;;
 esac
 if [[ -z "$MODEL" ]]; then
   case "$BACKEND" in
     pu.sh)  MODEL="gpt-5.5" ;;
     ollama) MODEL="qwen3:0.6b" ;;
     pi)     MODEL="ollama/qwen3:0.6b" ;;
+    apfel)  MODEL="apple-on-device" ;;   # purely informational; apfel ignores it
+    ds4)    MODEL="deepseek-v4-flash" ;; # purely informational; ds4 only runs this
   esac
 fi
 

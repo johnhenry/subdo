@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# agent-think-apfel — cognition ABI implementation backed by `apfel`,
+# the on-device LLM CLI for Apple Silicon (macOS 26 Tahoe+, ~3B model
+# running on the Neural Engine + GPU). See https://apfel.franzai.com.
+#
+# Tier 1 (filter): text in → text out, free, offline, private. Drop-in
+# replacement for agent-think-pu / agent-think-ollama for users on a
+# recent Mac who don't want a network round-trip or API key.
+#
+# Sessions: not supported. apfel's CLI has no session-id concept; its
+# multi-turn lives in interactive `apfel --chat`. AGENT_SESSION is
+# refused (matches the system agent-think behavior for ollama).
+#
+# Copy to ~agent_*/bin/agent-think to use this as the agent's backend.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+case "${1:-}" in
+  -h|--help)
+    cat <<EOF
+$PROG — cognition ABI (Tier 1, filter) backed by apfel (Apple on-device LLM)
+
+USAGE
+  $PROG [task]               # task as argv, or read prompt from stdin
+  cat data | $PROG [task]    # stdin + optional task in argv
+  $PROG -h | --help
+
+ENV (read from agent's .profile via subdo)
+  AGENT_SYSTEM   prepended to the prompt (apfel has no -s for one-shot)
+  AGENT_NAME     identity (used for log lines / audit only)
+  AGENT_SESSION  refused — apfel has no native session mechanism
+
+REQUIREMENTS
+  brew install apfel    # macOS 26 Tahoe + Apple Silicon
+
+EXIT
+  0 success / 2 misconfigured / 127 apfel not installed
+EOF
+    exit 0 ;;
+esac
+
+if ! command -v apfel >/dev/null 2>&1; then
+  cat >&2 <<EOF
+$PROG: apfel not on PATH.
+
+Install (macOS 26 Tahoe + Apple Silicon required):
+  brew install apfel
+
+For older macOS or Intel Macs, switch the agent to ollama or pu.sh.
+EOF
+  exit 127
+fi
+
+# Refuse sessions loudly — same posture as the system dispatcher does
+# for ollama. apfel can do multi-turn via `--chat`, but that's interactive
+# and incompatible with the cognition-ABI one-shot contract.
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  cat >&2 <<EOF
+$PROG: AGENT_SESSION='$AGENT_SESSION' set, but apfel has no native
+session mechanism. Either:
+  - switch the agent to a session-capable backend (pi, pu.sh, ds4)
+  - call agent-think directly (stateless) instead of agent-think-session
+EOF
+  exit 2
+fi
+
+# Compose prompt: optional system + optional task (argv) + optional context
+# (stdin). apfel takes a single positional prompt; we stitch like the
+# system dispatcher does for ollama.
+task="$*"
+if [[ -t 0 ]]; then
+  prompt="$task"
+else
+  body="$(cat)"
+  if [[ -n "$task" ]]; then
+    prompt="$task"$'\n\n---\n'"$body"
+  else
+    prompt="$body"
+  fi
+fi
+
+if [[ -n "${AGENT_SYSTEM:-}" ]]; then
+  prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+fi
+
+# apfel writes plain text to stdout. No streaming-spinner ANSI noise to
+# strip (unlike ollama). Output flows straight through.
+exec apfel "$prompt"

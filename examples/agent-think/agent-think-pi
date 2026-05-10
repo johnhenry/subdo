@@ -63,6 +63,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# AGENT_SESSION → --resume <id>. pi's session storage lives at
+# PI_CODING_AGENT_SESSION_DIR (default ~/.pi/sessions). Don't clobber
+# an explicit --resume / --continue the caller already passed.
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  has_resume=0
+  for f in ${forward[@]+"${forward[@]}"}; do
+    [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1
+  done
+  (( has_resume )) || forward+=(--resume "$AGENT_SESSION")
+fi
+
 # `${forward[@]+"${forward[@]}"}` expands to nothing when the array is
 # empty — needed under `set -u` (bash <4.4 errors on bare "${x[@]}" of
 # an empty array). Same trick on "$@" for safety in callers that source.
