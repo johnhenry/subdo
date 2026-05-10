@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agnt-chat — interactive multi-turn chat with an agent (REPL with --session).
+# agent-chat — interactive multi-turn chat with an agent (REPL with --session).
 #
 # Two modes:
 #   1. one-shot req/resp (default)        — current behavior, blocks
@@ -13,14 +13,14 @@
 #                                            owns session storage.
 #
 # Examples:
-#   echo "summarise yesterday's syslog" | agnt-chat agent_alice
-#   agnt-chat agent_alice <<< "explain this stack trace"
-#   agnt-chat agent_alice                              # one-shot interactive
-#   agnt-chat agent_alice --session sess-42            # REPL with memory
-#   echo "follow-up" | agnt-chat agent_alice --session sess-42  # one turn into existing session
+#   echo "summarise yesterday's syslog" | agent-chat agent_alice
+#   agent-chat agent_alice <<< "explain this stack trace"
+#   agent-chat agent_alice                              # one-shot interactive
+#   agent-chat agent_alice --session sess-42            # REPL with memory
+#   echo "follow-up" | agent-chat agent_alice --session sess-42  # one turn into existing session
 #
-# Internally execs `subdo <agent> agent-ask [task]` (one-shot) or
-# `subdo <agent> agent-ask <id> [task]` (session).
+# Internally execs `subdo <agent> agent-think [task]` (one-shot) or
+# `subdo <agent> agent-think <id> [task]` (session).
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -76,16 +76,16 @@ AGENT="$1"; shift
 # Piped input (stdin not a tty): always one-shot, regardless of REPL'ness.
 if [[ ! -t 0 ]]; then
   if [[ -n "$SESSION" ]]; then
-    exec subdo "$AGENT" agent-ask --session "$SESSION" "$@"
+    exec subdo "$AGENT" agent-think --session "$SESSION" "$@"
   else
-    exec subdo "$AGENT" agent-ask "$@"
+    exec subdo "$AGENT" agent-think "$@"
   fi
 fi
 
 # Interactive, no session → keep the existing one-shot UX (type, ^D).
 if [[ -z "$SESSION" ]]; then
   printf '%s: type message, end with ^D\n' "$PROG" >&2
-  exec subdo "$AGENT" agent-ask "$@"
+  exec subdo "$AGENT" agent-think "$@"
 fi
 
 # Interactive + session → REPL loop. Each line is one turn dispatched
@@ -96,7 +96,7 @@ while IFS= read -r -p "you> " line; do
     /quit|/exit) break ;;
     '')          continue ;;
   esac
-  printf '%s\n' "$line" | subdo "$AGENT" agent-ask --session "$SESSION" "$@" || {
+  printf '%s\n' "$line" | subdo "$AGENT" agent-think --session "$SESSION" "$@" || {
     printf '%s: turn failed (rc=%d) — session preserved, try again\n' "$PROG" "$?" >&2
   }
 done

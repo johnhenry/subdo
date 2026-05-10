@@ -78,7 +78,7 @@ SEE ALSO
   Companion shims (mirror the classic Unix tools they're named after):
     agent-finger <agent>          who is this agent? (.plan / .project)
     agent-write  <agent>          send a one-shot message (write(1))
-    agnt-broadcast   "<prompt>"       broadcast to every agent (wall(1))
+    agent-broadcast   "<prompt>"       broadcast to every agent (wall(1))
     agent-list                       live status: last run + plan per agent
     agent-id     <agent>          agent's view of itself (uid/env/tools)
     agent-log                    invocation history (needs audit wrapper)

@@ -6,4 +6,4 @@ set -euo pipefail
 A="${1:?usage: $0 AGENT_A AGENT_B PROMPT}"
 B="${2:?}"
 P="${3:?}"
-diff <(subdo "$A" agent-ask "$P") <(subdo "$B" agent-ask "$P")
+diff <(agent-ask "$A" "$P") <(agent-ask "$B" "$P")

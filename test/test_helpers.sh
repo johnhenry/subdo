@@ -31,12 +31,12 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-ask agent-doctor subdo-pause subdo-resume; do
+for s in subdo agnt agent-think agent-ask agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor subdo-pause subdo-resume; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 
 # Verification line.
-if [[ "$out" == *"verified : 18/18"* ]]; then ok "reports 18/18 verified"; else bad "reports 18/18 verified" ""; fi
+if [[ "$out" == *"verified : 18/18"* ]]; then ok "reports 18/18 verified (17 shims + 1 alias)"; else bad "reports 18/18 verified" ""; fi
 if [[ "$out" == *"✓ install complete"* ]]; then ok "prints success banner"; else bad "prints success banner" ""; fi
 if [[ "$out" == *"Next steps"* ]]; then ok "prints next-steps block"; else bad "prints next-steps block" ""; fi
 

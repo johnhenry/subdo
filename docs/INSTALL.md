@@ -179,14 +179,14 @@ EOF
 sudo chmod 600 /Users/agent_alice/.pu.env
 
 # 8. First call — subdo defaults to sudo -iu, same as Linux
-subdo agent_alice agent-ask "say hi in five words"
+agent-ask agent_alice "say hi in five words"
 ```
 
 **No-root variant.** If you can't `sudo`, use eval mode:
 ```bash
 PREFIX=$HOME/.local ./install.sh
 mkdir -p ~/agents-eval && cp -r agents/. ~/agents-eval/
-SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval subdo alice agent-ask "..."
+SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval agent-ask alice "..."
 ```
 The `local` backend runs as you with the agent's `.profile` sourced and
 `HOME` pointed at the agent dir. No sudoers, no real Unix user, no
@@ -197,7 +197,7 @@ production setup.
 
 - `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`.
   Creates a real macOS user via `dscl`, mode-750 home under `/Users/<name>/`,
-  picks a `~/bin/agent-ask` dispatcher per `--backend`, and writes
+  picks a `~/bin/agent-think` dispatcher per `--backend`, and writes
   `/etc/sudoers.d/agent-<bare>`. Idempotent.
 - `scripts/setup-pi-ollama.sh` — discovers your installed ollama models
   via `ollama list` and writes an `ollama` provider entry into pi's

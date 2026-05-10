@@ -2,7 +2,7 @@
 
 These five wrappers all implement the [cognition ABI](../../docs/COGNITION-ABI.md):
 the same shape (`stdin/argv/env → stdout/stderr/exit`), different backends.
-Drop the right one into each agent's `~/bin/agent-ask` and every caller writes:
+Drop the right one into each agent's `~/bin/agent-think` and every caller writes:
 
 ```bash
 subdo agent_alice agent-ask "task"
@@ -15,9 +15,9 @@ call site stays the same.
 
 ```bash
 # Pick a backend per agent and install:
-sudo install -m 0755 agent-ask-pu     ~agent_alice/bin/agent-ask     # cheap filter
-sudo install -m 0755 agent-ask-pi     ~agent_judge/bin/agent-ask     # synthesis
-sudo install -m 0755 agent-ask-claude ~agent_carla/bin/agent-ask     # refactor
+sudo install -m 0755 agent-think-pu     ~agent_alice/bin/agent-ask     # cheap filter
+sudo install -m 0755 agent-think-pi     ~agent_judge/bin/agent-ask     # synthesis
+sudo install -m 0755 agent-think-claude ~agent_carla/bin/agent-ask     # refactor
 sudo chown agent_alice:agent_alice ~agent_alice/bin/agent-ask
 sudo chown agent_judge:agent_judge ~agent_judge/bin/agent-ask
 sudo chown agent_carla:agent_carla ~agent_carla/bin/agent-ask
@@ -30,11 +30,11 @@ Each agent's `.profile` already puts `~/bin` first on `$PATH`, so
 
 | File | Tier | Backend | Use when |
 |---|---|---|---|
-| [`agent-ask-pu`](agent-ask-pu) | 1 (filter) | `pu.sh --pipe` | Default. Cheap, fast, composable. Pipelines, batch, summaries. |
-| [`agent-ask-pi`](agent-ask-pi) | 2 (interactive) | `pi -p` | Need AGENTS.md context, lightweight tool use, sessions. |
-| [`agent-ask-claude`](agent-ask-claude) | 3 (agentic) | `claude -p` | Multi-file refactors, test-loops, anything needing the agent loop. |
-| [`agent-ask-local`](agent-ask-local) | 1 (filter) | llama-cli / ollama / llamafile | Air-gapped, cost-sensitive, or when network is unreliable. |
-| [`agent-ask-human`](agent-ask-human) | — | A real person at the terminal | High-stakes, kill-switch, ground-truth generation. |
+| [`agent-think-pu`](agent-think-pu) | 1 (filter) | `pu.sh --pipe` | Default. Cheap, fast, composable. Pipelines, batch, summaries. |
+| [`agent-think-pi`](agent-think-pi) | 2 (interactive) | `pi -p` | Need AGENTS.md context, lightweight tool use, sessions. |
+| [`agent-think-claude`](agent-think-claude) | 3 (agentic) | `claude -p` | Multi-file refactors, test-loops, anything needing the agent loop. |
+| [`agent-think-local`](agent-think-local) | 1 (filter) | llama-cli / ollama / llamafile | Air-gapped, cost-sensitive, or when network is unreliable. |
+| [`agent-think-human`](agent-think-human) | — | A real person at the terminal | High-stakes, kill-switch, ground-truth generation. |
 
 ## Verifying ABI compliance
 
@@ -46,13 +46,13 @@ for t in think-*; do
 done
 
 # Every wrapper should accept "task" via argv:
-echo "" | agent-ask-pu "say hello"
+echo "" | agent-think-pu "say hello"
 
 # Every wrapper should accept the prompt via stdin (with no argv):
-echo "say hello" | agent-ask-pu
+echo "say hello" | agent-think-pu
 
 # Every wrapper should fail with exit 127 if the backend isn't installed:
-PATH=/usr/bin agent-ask-claude "task"     # → exit 127, useful error message
+PATH=/usr/bin agent-think-claude "task"     # → exit 127, useful error message
 ```
 
 ## Writing your own
@@ -68,7 +68,7 @@ exec your-favourite-llm-cli "$@"
 
 The reference implementations add: `--help`, missing-backend detection
 with hints, env-var translation to backend-native flags, optional
-streaming/JSON modes. Copy `agent-ask-pu` as your starting point.
+streaming/JSON modes. Copy `agent-think-pu` as your starting point.
 
 ## See also
 

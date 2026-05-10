@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+# agent-think — system-wide cognition ABI dispatcher (the primitive).
+#
+# Reads the *agent's* identity from env (AGENT_BACKEND, AGENT_MODEL,
+# AGENT_SYSTEM, ...) and forwards the call to the right backend. The
+# agent's per-invocation env comes from `subdo` sourcing their .profile
+# before exec'ing this binary; that's the whole point of subdo.
+#
+# Why a system-wide dispatcher (vs. a per-agent ~/bin/agent-think): the dispatch
+# logic — "look at AGENT_BACKEND, exec pu.sh / ollama / pi accordingly" —
+# is the same for every agent. Keeping it in /usr/local/bin/agent-think means
+# one copy to maintain, and updates to dispatch (new backend, better
+# stdin handling) reach every agent immediately. Per-agent customization
+# is the *config*, not the *script*; subdo applies that config.
+#
+# Per-agent override: an agent that drops a `~/bin/agent-think` of their own
+# shadows this one (since `.profile` puts ~/bin first on PATH). Useful
+# for sandboxes that want to lock cognition down or stub it out.
+#
+# Cognition ABI contract — see docs/COGNITION-ABI.md:
+#   stdin  : optional context (logs, code, etc.)
+#   argv   : optional task instruction
+#   stdout : the response
+#   stderr : diagnostics, never the response
+#   exit 0 success / 1 reasoning failure / 2 backend missing or misconfigured
+#          126 invocation error / 127 backend binary not on PATH
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — cognition ABI dispatcher (system-wide)
+
+USAGE
+  $PROG [task]              # task as argv, or read prompt from stdin
+  cat data | $PROG [task]   # data on stdin, optional task in argv
+  $PROG -h|--help
+
+ENV (set in the agent's .profile, sourced by subdo)
+  AGENT_BACKEND  pu.sh | ollama | pi | apfel | ds4    (required)
+  AGENT_MODEL    backend-specific model name
+                   pu.sh   → gpt-5.5, gpt-4o, claude-sonnet-4-5, ...
+                   ollama  → qwen3:0.6b, llama3.2, mistral-small3.2:24b, ...
+                   pi      → ollama/qwen3:0.6b, anthropic/claude-..., ...
+                   apfel   → (no model selection; Apple's on-device 3B)
+
+  AGENT_APFEL_SERVER  apfel server URL (e.g. http://127.0.0.1:11434/v1).
+                      When set, apfel calls go through curl/jq to the
+                      OpenAI-compatible endpoint instead of running the
+                      apfel CLI. Required for subdo agent users on macOS
+                      because Apple Intelligence is gated per-user.
+  AGENT_APFEL_TOKEN   bearer token, if \`apfel --serve --token <T>\` was used.
+                   ds4     → (no model selection; DeepSeek V4 Flash only)
+  AGENT_SYSTEM   system prompt (passed to backend)
+  AGENT_NAME     agent's identity (used for log lines, audit)
+  AGENT_SESSION  optional session id (resumable). Translated to the
+                 backend's native session mechanism. Backends without
+                 native sessions refuse with exit 2 — see agent-think.
+
+Per-backend extras:
+  pu.sh   → AGENT_LOG, AGENT_HISTORY, AGENT_TEMPERATURE, AGENT_MAX_TOKENS
+            (read directly by pu.sh from env)
+  ollama  → AGENT_TEMPERATURE, AGENT_MAX_TOKENS
+  pi      → PI_CODING_AGENT_SESSION_DIR; pass --continue/--resume to
+            $PROG to continue a session
+
+OVERRIDE
+  An agent that drops a custom \`~/bin/agent-think\` shadows this dispatcher.
+  Use that to lock cognition down, stub it out, or switch to a backend
+  this dispatcher doesn't know about (e.g. a fine-tuned local model).
+
+EXAMPLES (run via subdo, which sources the agent's .profile):
+  subdo agent_alice agent-think "summarize logs"
+  echo "errors: 5 OOM, 3 timeout" | subdo agent_alice agent-think "rank severity"
+  subdo agent_bob --env TASK="extract" think "\$TASK"
+EOF
+}
+
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
+
+# --session <id>: sugar for setting AGENT_SESSION before dispatching to
+# the backend (collapsed from the old agent-think-session wrapper).
+# Backends without native sessions still refuse downstream — same env
+# contract, just exposed as a flag too. Honors caller's explicit
+# AGENT_SESSION env (don't clobber).
+if [[ "${1:-}" == "--session" ]]; then
+  [[ $# -ge 2 ]] || { echo "$PROG: --session requires an id" >&2; exit 2; }
+  : "${AGENT_SESSION:=$2}"
+  export AGENT_SESSION
+  shift 2
+elif [[ "${1:-}" == --session=* ]]; then
+  : "${AGENT_SESSION:=${1#--session=}}"
+  export AGENT_SESSION
+  shift
+fi
+
+backend="${AGENT_BACKEND:-}"
+if [[ -z "$backend" ]]; then
+  cat >&2 <<EOF
+$PROG: AGENT_BACKEND not set.
+
+This means either:
+  - the agent's .profile didn't load (are you running via subdo?)
+  - the .profile loaded but doesn't export AGENT_BACKEND.
+
+Add to ~agent_*/.profile one of:
+  export AGENT_BACKEND=pu.sh    AGENT_MODEL=gpt-5.5
+  export AGENT_BACKEND=ollama   AGENT_MODEL=qwen3:0.6b
+  export AGENT_BACKEND=pi       AGENT_MODEL=ollama/qwen3:0.6b
+
+Or run with an explicit override:
+  subdo <agent> --env AGENT_BACKEND=ollama --env AGENT_MODEL=qwen3:0.6b think "..."
+EOF
+  exit 2
+fi
+
+# --------------------------------------------------------------------------
+# Session support — refuse early if the chosen backend has no native
+# session mechanism. Each backend translates AGENT_SESSION below.
+# --------------------------------------------------------------------------
+if [[ -n "${AGENT_SESSION:-}" ]]; then
+  case "$backend" in
+    pi|pu.sh|ds4) : ;;  # native session support, handled below
+    *)
+      cat >&2 <<EOF
+$PROG: AGENT_SESSION='$AGENT_SESSION' set, but backend '$backend' has no
+native session mechanism. Either:
+  - switch the agent to a backend with sessions (pi, pu.sh, ds4)
+  - drop a custom ~/bin/agent-think that implements sessions for '$backend'
+  - call \`agent-think\` directly (stateless) instead of \`agent-think\`
+EOF
+      exit 2 ;;
+  esac
+fi
+
+# --------------------------------------------------------------------------
+# Dispatch
+# --------------------------------------------------------------------------
+case "$backend" in
+
+  pu.sh)
+    command -v pu.sh >/dev/null 2>&1 || {
+      echo "$PROG: pu.sh not on PATH (install: curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh && chmod +x /usr/local/bin/pu.sh)" >&2
+      exit 127
+    }
+    # pu.sh reads AGENT_SYSTEM, AGENT_MODEL, AGENT_LOG, AGENT_HISTORY,
+    # AGENT_TEMPERATURE, AGENT_MAX_TOKENS, etc. directly from env. We
+    # just need to forward stdin (--pipe) and argv (the task).
+    #
+    # AGENT_SESSION → AGENT_HISTORY: pu.sh's persistent history file is
+    # its native session mechanism. One file per session id. We don't
+    # clobber an explicit AGENT_HISTORY the agent already set.
+    if [[ -n "${AGENT_SESSION:-}" && -z "${AGENT_HISTORY:-}" ]]; then
+      mkdir -p "$HOME/.agent-sessions"
+      export AGENT_HISTORY="$HOME/.agent-sessions/${AGENT_SESSION}.jsonl"
+    fi
+    exec pu.sh --pipe "$@"
+    ;;
+
+  ollama)
+    command -v ollama >/dev/null 2>&1 || {
+      echo "$PROG: ollama not on PATH (brew install ollama, then: ollama serve)" >&2
+      exit 127
+    }
+    : "${AGENT_MODEL:?$PROG: AGENT_MODEL required for ollama backend (e.g. qwen3:0.6b)}"
+
+    sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+
+    # Stitch task (argv) and context (stdin) into a single prompt for
+    # `ollama run`, which doesn't have a separate stdin/argv split.
+    task="$*"
+    if [[ -t 0 ]]; then
+      prompt="$task"
+    else
+      body="$(cat)"
+      if [[ -n "$task" ]]; then
+        prompt="$task"$'\n\n---\n'"$body"
+      else
+        prompt="$body"
+      fi
+    fi
+
+    # ollama's CLI took a system-prompt flag in some versions; for
+    # portability we prefix the system prompt onto the user prompt.
+    #
+    # Reasoning models (qwen3, deepseek-r1, gpt-oss) leak their chain-of-
+    # thought to stdout by default; in a pipeline that trace becomes the
+    # next agent's input and confuses smaller models downstream. ollama
+    # 0.9+ exposes --hidethinking which suppresses both formats
+    # (<think> XML and qwen3's "Thinking... / ...done thinking." markers)
+    # at the source. Set AGENT_KEEP_THINK=1 to keep reasoning (debugging).
+    flags=()
+    [[ "${AGENT_KEEP_THINK:-0}" == "1" ]] || flags+=(--hidethinking)
+
+    # Strip ANSI escape sequences from ollama's stdout. ollama 0.23.1
+    # emits cursor-control codes (\e[<n>D, \e[K) for streaming UX even
+    # when piped — the bytes survive a pipe, and downstream agents see
+    # garbage like "1DK" / "7DK" mid-output. The sed pattern matches
+    # CSI sequences (ESC[ ... letter); BSD and GNU sed both accept the
+    # \x1b escape inside an ANSI-C $'...' string.
+    #
+    # Three modes:
+    #  1. Interactive (stdout is a tty)   — exec direct, keep streaming UX.
+    #  2. Pipeline (stdout is not a tty)  — strip ANSI from stdout AND
+    #                                        discard ollama's spinner on
+    #                                        stderr (it'd pollute logs and
+    #                                        any 2>&1 merge). Exit code
+    #                                        still propagates.
+    #  3. AGENT_VERBOSE=1                 — keep stderr visible regardless
+    #                                        (debugging, latency hunts).
+    if [[ -t 1 ]]; then
+      exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+    elif [[ "${AGENT_VERBOSE:-0}" == "1" ]]; then
+      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
+        | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
+    else
+      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" 2>/dev/null \
+        | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
+    fi
+    ;;
+
+  pi)
+    command -v pi >/dev/null 2>&1 || {
+      echo "$PROG: pi not on PATH (npm i -g @mariozechner/pi-coding-agent)" >&2
+      exit 127
+    }
+
+    # Deterministic single-shot mode by default (cron / CI / pipelines).
+    flags=(-p --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files)
+    [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--append-system-prompt "$AGENT_SYSTEM")
+    [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
+
+    # Pass through --continue / --resume / -c / -r if the caller wants
+    # session continuity. (--no-session lives in flags above for default.)
+    forward=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --continue|-c|--resume|-r) forward+=("$1"); shift ;;
+        --) shift; break ;;
+        *)  break ;;
+      esac
+    done
+    # AGENT_SESSION → --resume <id>. Honors caller's explicit --resume
+    # in argv (don't clobber). pi treats --resume as the resumable
+    # session pointer; storage lives in PI_CODING_AGENT_SESSION_DIR.
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      has_resume=0
+      for f in "${forward[@]}"; do
+        [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1
+      done
+      (( has_resume )) || forward+=(--resume "$AGENT_SESSION")
+    fi
+
+    # `${forward[@]+"${forward[@]}"}` expands to nothing when empty —
+    # required under set -u (bash <4.4 errors on bare "${x[@]}" empty).
+    exec pi "${flags[@]}" ${forward[@]+"${forward[@]}"} "$@"
+    ;;
+
+  apfel)
+    # Tier 1: Apple's on-device 3B model on macOS Tahoe (26+).
+    # No native sessions — refused earlier in the session-support gate.
+    #
+    # Apple Intelligence is gated PER MACOS USER. A subdo agent (a
+    # separate Unix user with no GUI login) can't flip the toggle and
+    # the framework reports "not enabled" when the agent calls apfel
+    # directly. Two execution modes:
+    #
+    #   1. CLI mode (default) — runs `apfel "<prompt>"` as the agent.
+    #      Works only when the agent's UID has Apple Intelligence
+    #      enabled (typically: the operator's own account; doesn't
+    #      work for sudo'd-into agent_* users).
+    #
+    #   2. Server mode (AGENT_APFEL_SERVER set) — routes through a
+    #      loopback HTTP bridge. The server runs under a user where
+    #      AI IS enabled (typically you, started with `apfel --serve`),
+    #      agent users connect as ordinary HTTP clients via curl.
+    #      Sidesteps the per-user gate entirely.
+    #
+    # Recommended for any subdo agent (non-operator UID): start
+    # `apfel --serve` in your own session and set in the agent's
+    # .profile:  export AGENT_APFEL_SERVER=http://127.0.0.1:11434/v1
+    if [[ -n "${AGENT_APFEL_SERVER:-}" ]]; then
+      command -v curl >/dev/null 2>&1 || { echo "$PROG: curl required for apfel server mode" >&2; exit 127; }
+      command -v jq   >/dev/null 2>&1 || { echo "$PROG: jq required for apfel server mode" >&2; exit 127; }
+      task="$*"
+      if [[ -t 0 ]]; then user_msg="$task"
+      else body="$(cat)"; user_msg="${task:+$task$'\n\n---\n'}$body"; fi
+      [[ -n "$user_msg" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+      sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+      payload=$(jq -cn --arg s "$sys" --arg u "$user_msg" \
+        '{model:"apple-foundationmodel", messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
+      auth_hdr=()
+      [[ -n "${AGENT_APFEL_TOKEN:-}" ]] && auth_hdr=(-H "Authorization: Bearer $AGENT_APFEL_TOKEN")
+      resp=$(curl -fsS -X POST "${AGENT_APFEL_SERVER%/}/chat/completions" \
+        -H "Content-Type: application/json" \
+        ${auth_hdr[@]+"${auth_hdr[@]}"} -d "$payload") || {
+          echo "$PROG: apfel server unreachable at $AGENT_APFEL_SERVER (is 'apfel --serve' running?)" >&2
+          exit 1
+      }
+      printf '%s' "$resp" | jq -er '.choices[0].message.content' || {
+        echo "$PROG: malformed response from apfel server: $resp" >&2; exit 1
+      }
+    else
+      command -v apfel >/dev/null 2>&1 || {
+        echo "$PROG: apfel not on PATH (brew install apfel; needs macOS 26 + Apple Silicon)" >&2
+        exit 127
+      }
+      task="$*"
+      if [[ -t 0 ]]; then prompt="$task"
+      else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+      [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+      exec apfel "$prompt"
+    fi
+    ;;
+
+  ds4)
+    # Tier 1: antirez's native Metal engine for DeepSeek V4 Flash. 1M
+    # context, disk-persistent KV cache for resumable sessions.
+    # AGENT_SESSION=<id> → --kv-disk-dir <root>/<id>; the dir IS the
+    # session (ds4 reloads its KV cache from there next invocation).
+    command -v ds4 >/dev/null 2>&1 || {
+      echo "$PROG: ds4 not on PATH (https://github.com/antirez/ds4)" >&2
+      exit 127
+    }
+    flags=(-p)
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      [[ "$AGENT_SESSION" =~ ^[A-Za-z0-9._-]+$ ]] || {
+        echo "$PROG: invalid AGENT_SESSION '$AGENT_SESSION'" >&2; exit 2;
+      }
+      kv_root="${AGENT_DS4_KV_DIR:-$HOME/.ds4-sessions}"
+      kv_dir="$kv_root/$AGENT_SESSION"
+      mkdir -p "$kv_dir"
+      flags+=(--kv-disk-dir "$kv_dir")
+    fi
+    [[ -n "${AGENT_DS4_CTX:-}" ]] && flags+=(--ctx "$AGENT_DS4_CTX")
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
+    exec ds4 "${flags[@]}" "$prompt"
+    ;;
+
+  llama-cli|llamafile)
+    # Tier 1 local backends — preserved for air-gapped use.
+    command -v "$backend" >/dev/null 2>&1 || {
+      echo "$PROG: $backend not on PATH" >&2; exit 127
+    }
+    : "${LOCAL_MODEL:?$PROG: LOCAL_MODEL required for $backend backend}"
+    sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
+    max="${AGENT_MAX_TOKENS:-512}"
+    temp="${AGENT_TEMPERATURE:-0.2}"
+
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+
+    if [[ "$backend" == "llama-cli" ]]; then
+      exec llama-cli -m "$LOCAL_MODEL" --system-prompt "$sys" \
+                     -p "$prompt" -n "$max" --temp "$temp" --no-display-prompt 2>/dev/null
+    else
+      exec llamafile --temp "$temp" -n "$max" --system-prompt "$sys" -p "$prompt"
+    fi
+    ;;
+
+  *)
+    cat >&2 <<EOF
+$PROG: unknown AGENT_BACKEND='$backend'
+
+Known: pu.sh, ollama, pi, apfel, ds4, llama-cli, llamafile
+
+For a backend not in this list, drop a custom \`~/bin/agent-think\` in the
+agent's home — it will shadow this dispatcher. See examples/agent-think/ for
+templates (agent-think-claude, agent-think-human, agent-think-redacted, ...).
+EOF
+    exit 2
+    ;;
+esac

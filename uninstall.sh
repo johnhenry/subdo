@@ -17,9 +17,10 @@ PURGE=0
 
 removed=0
 for shim in \
-    subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler \
+    subdo agnt \
+    agent-ask agent-think agent-chat agent-broadcast agent-a2a-handler \
     agent-finger agent-id agent-list agent-log \
-    agent-export agent-import agent-service agent-card agent-ask \
+    agent-export agent-import agent-service agent-card \
     agent-doctor \
     subdo-pause subdo-resume; do
   f="$PREFIX/bin/$shim"

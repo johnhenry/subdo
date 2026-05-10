@@ -12,7 +12,12 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo agnt agnt-ask agnt-chat agnt-broadcast agnt-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-ask agent-doctor subdo-pause subdo-resume)
+SHIMS=(subdo agnt agent-think agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor subdo-pause subdo-resume)
+
+# Aliases: friendlier names that point at one of the SHIMS via symlink.
+# `agent-ask` is the user-facing reading of `agent-think` — same binary,
+# same ABI, two names. Documented in COGNITION-ABI.md.
+ALIASES=("agent-ask:agent-think")
 
 # Sanity: source files exist.
 for s in "${SHIMS[@]}"; do
@@ -39,13 +44,21 @@ for s in "${SHIMS[@]}"; do
   total=$((total+1))
 done
 
+# Aliases — friendly-name symlinks. `ln -sf` is idempotent.
+for entry in "${ALIASES[@]}"; do
+  alias_name="${entry%:*}"
+  target="${entry#*:}"
+  ln -sf "$target" "$PREFIX/bin/$alias_name"
+  echo "  aliased    $PREFIX/bin/$alias_name -> $target"
+done
+
 # Verify: every shim should respond to --help with exit 0 (now that they all
 # implement it). A failure here means the install copied a broken script.
 echo
 ok=0
 fail=0
 fail_names=()
-for s in "${SHIMS[@]}"; do
+for s in "${SHIMS[@]}" $(printf '%s\n' "${ALIASES[@]}" | cut -d: -f1); do
   if "$PREFIX/bin/$s" --help >/dev/null 2>&1; then
     ok=$((ok+1))
   else
@@ -61,8 +74,8 @@ case ":$PATH:" in
 esac
 
 echo "Summary"
-total_n="${#SHIMS[@]}"
-echo "  copied   : $total/$total_n"
+total_n=$(( ${#SHIMS[@]} + ${#ALIASES[@]} ))
+echo "  copied   : $total/${#SHIMS[@]} (+${#ALIASES[@]} alias$([[ ${#ALIASES[@]} -gt 1 ]] && echo es))"
 echo "  verified : $ok/$total_n  (each shim responds to --help)"
 if [[ "$fail" -gt 0 ]]; then
   echo "  FAILED   : ${fail_names[*]}" >&2

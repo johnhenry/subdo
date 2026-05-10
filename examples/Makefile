@@ -12,12 +12,12 @@
 LOG ?= /var/log/syslog
 
 # Final synthesis is the expensive, judgment-heavy step. judge's
-# ~/bin/agent-ask is agent-ask-pi (Tier 2) by default; install agent-ask-claude
+# ~/bin/agent-ask is agent-think-pi (Tier 2) by default; install agent-think-claude
 # instead if you want it to also propose remediation patches.
 report.txt: summary.txt
 	subdo agent_judge agent-ask "Read $< and produce an exec-ready incident report"
 
-# Filter steps. Bob's ~/bin/agent-ask is agent-ask-pu (Tier 1, cheap).
+# Filter steps. Bob's ~/bin/agent-ask is agent-think-pu (Tier 1, cheap).
 summary.txt: anomalies.txt
 	subdo agent_bob agent-ask "Summarize the anomalies in <= 10 bullets" < $< > $@
 

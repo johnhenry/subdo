@@ -81,7 +81,7 @@ done
 
 # 2. Every shim has a working --help (exit 0). ----------------------------
 section "Shim --help"
-for s in bin/subdo bin/agnt bin/agnt-ask bin/agnt-chat bin/agnt-broadcast bin/agnt-a2a-handler bin/agent-finger bin/agent-id bin/agent-list bin/agent-log bin/agent-export bin/agent-import bin/agent-service bin/agent-card bin/agent-ask bin/agent-doctor bin/subdo-pause bin/subdo-resume; do
+for s in bin/subdo bin/agnt bin/agent-think bin/agent-ask bin/agent-chat bin/agent-broadcast bin/agent-a2a-handler bin/agent-finger bin/agent-id bin/agent-list bin/agent-log bin/agent-export bin/agent-import bin/agent-service bin/agent-card bin/agent-doctor bin/subdo-pause bin/subdo-resume; do
   check "$s --help"  "$s" --help
 done
 
