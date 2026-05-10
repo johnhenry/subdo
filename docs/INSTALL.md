@@ -4,7 +4,7 @@ This is the long-form install. The README's quick-tour assumes everything
 on this page; come here when something doesn't work or you want to know
 exactly what's happening.
 
-> **TL;DR:** `sudo ./install.sh` copies 7 scripts to `/usr/local/bin/` and
+> **TL;DR:** `sudo ./install.sh` copies 17 binaries (+1 alias) to `/usr/local/bin/` and
 > verifies they all respond to `--help`. That's it. The rest of this doc is
 > about prerequisites, API keys, sudoers, agent users, and platform notes.
 
@@ -105,7 +105,7 @@ This is the production path.
 # 1. Get the source
 git clone https://github.com/johnhenry/subdo.git && cd subdo
 
-# 2. Install the binaries (system-wide; copies 14 shims into /usr/local/bin)
+# 2. Install the binaries (system-wide; copies 17 binaries (+1 alias) into /usr/local/bin)
 sudo ./install.sh
 
 # 3. Confirm
@@ -153,7 +153,7 @@ the bootstrap differs: `dscl` instead of `useradd`.
 git clone https://github.com/johnhenry/subdo.git && cd subdo
 brew install bash jq socat                # bash 4+, jq for setup-pi-ollama, socat for tests
 
-# 2. Install the binaries (system-wide; copies 14 shims into /usr/local/bin)
+# 2. Install the binaries (system-wide; copies 17 binaries (+1 alias) into /usr/local/bin)
 sudo ./install.sh
 
 # 3. Confirm
@@ -381,7 +381,7 @@ subdo --help
 
 # Level 2 — full smoke test (no LLM calls)
 bash scripts/check.sh
-# Expect: ✓ all checks passed (82 total)
+# Expect: ✓ all checks passed (122 total)
 
 # Level 3 — end-to-end (needs API key + an installed agent)
 sudo scripts/new-agent.sh agent_test
