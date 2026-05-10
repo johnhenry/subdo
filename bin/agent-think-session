@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# think-session — stateful sibling of `think`. Thin wrapper: sets
-# AGENT_SESSION=<id> and execs `think`. The chosen backend handles
+# agent-think-session — stateful sibling of `agent-think`. Thin wrapper: sets
+# AGENT_SESSION=<id> and execs `agent-think`. The chosen backend handles
 # session storage natively (pi --resume, claude code --resume,
 # pu.sh AGENT_HISTORY, ...). Backends without native sessions
 # (ollama, llama-cli, llamafile) refuse loudly — drop a custom
-# ~/bin/think if you need session emulation for those.
+# ~/bin/agent-think if you need session emulation for those.
 #
 # Layered design:
 #   think                         stateless one-shot (the ABI primitive)
-#   think-session <id>            stateful one-shot (this program)
-#   agent-talk --session <id>     REPL loop on top of think-session
+#   agent-think-session <id>            stateful one-shot (this program)
+#   agent-talk --session <id>     REPL loop on top of agent-think-session
 #
 # Why a wrapper instead of a flag on think: keeps the cognition ABI
-# (docs/COGNITION-ABI.md) one binary, one job. think-session is just
-# sugar so callers can write `think-session foo` instead of
+# (docs/COGNITION-ABI.md) one binary, one job. agent-think-session is just
+# sugar so callers can write `agent-think-session foo` instead of
 # `AGENT_SESSION=foo think`.
 
 set -euo pipefail

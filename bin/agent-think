@@ -6,14 +6,14 @@
 # agent's per-invocation env comes from `subdo` sourcing their .profile
 # before exec'ing this binary; that's the whole point of subdo.
 #
-# Why a system-wide dispatcher (vs. a per-agent ~/bin/think): the dispatch
+# Why a system-wide dispatcher (vs. a per-agent ~/bin/agent-think): the dispatch
 # logic — "look at AGENT_BACKEND, exec pu.sh / ollama / pi accordingly" —
-# is the same for every agent. Keeping it in /usr/local/bin/think means
+# is the same for every agent. Keeping it in /usr/local/bin/agent-think means
 # one copy to maintain, and updates to dispatch (new backend, better
 # stdin handling) reach every agent immediately. Per-agent customization
 # is the *config*, not the *script*; subdo applies that config.
 #
-# Per-agent override: an agent that drops a `~/bin/think` of their own
+# Per-agent override: an agent that drops a `~/bin/agent-think` of their own
 # shadows this one (since `.profile` puts ~/bin first on PATH). Useful
 # for sandboxes that want to lock cognition down or stub it out.
 #
@@ -47,7 +47,7 @@ ENV (set in the agent's .profile, sourced by subdo)
   AGENT_NAME     agent's identity (used for log lines, audit)
   AGENT_SESSION  optional session id (resumable). Translated to the
                  backend's native session mechanism. Backends without
-                 native sessions refuse with exit 2 — see think-session.
+                 native sessions refuse with exit 2 — see agent-think-session.
 
 Per-backend extras:
   pu.sh   → AGENT_LOG, AGENT_HISTORY, AGENT_TEMPERATURE, AGENT_MAX_TOKENS
@@ -57,13 +57,13 @@ Per-backend extras:
             $PROG to continue a session
 
 OVERRIDE
-  An agent that drops a custom \`~/bin/think\` shadows this dispatcher.
+  An agent that drops a custom \`~/bin/agent-think\` shadows this dispatcher.
   Use that to lock cognition down, stub it out, or switch to a backend
   this dispatcher doesn't know about (e.g. a fine-tuned local model).
 
 EXAMPLES (run via subdo, which sources the agent's .profile):
-  subdo agent_alice think "summarize logs"
-  echo "errors: 5 OOM, 3 timeout" | subdo agent_alice think "rank severity"
+  subdo agent_alice agent-think "summarize logs"
+  echo "errors: 5 OOM, 3 timeout" | subdo agent_alice agent-think "rank severity"
   subdo agent_bob --env TASK="extract" think "\$TASK"
 EOF
 }
@@ -102,8 +102,8 @@ if [[ -n "${AGENT_SESSION:-}" ]]; then
 $PROG: AGENT_SESSION='$AGENT_SESSION' set, but backend '$backend' has no
 native session mechanism. Either:
   - switch the agent to a backend with sessions (pi, pu.sh)
-  - drop a custom ~/bin/think that implements sessions for '$backend'
-  - call \`think\` directly (stateless) instead of \`think-session\`
+  - drop a custom ~/bin/agent-think that implements sessions for '$backend'
+  - call \`agent-think\` directly (stateless) instead of \`agent-think-session\`
 EOF
       exit 2 ;;
   esac
@@ -260,9 +260,9 @@ $PROG: unknown AGENT_BACKEND='$backend'
 
 Known: pu.sh, ollama, pi, llama-cli, llamafile
 
-For a backend not in this list, drop a custom \`~/bin/think\` in the
-agent's home — it will shadow this dispatcher. See examples/think/ for
-templates (think-claude, think-human, think-redacted, ...).
+For a backend not in this list, drop a custom \`~/bin/agent-think\` in the
+agent's home — it will shadow this dispatcher. See examples/agent-think/ for
+templates (agent-think-claude, agent-think-human, agent-think-redacted, ...).
 EOF
     exit 2
     ;;

@@ -8,7 +8,7 @@
 #                                            agent replies, type again,
 #                                            ^D or /quit to exit. Each
 #                                            turn dispatches through
-#                                            `think-session`, so the
+#                                            `agent-think-session`, so the
 #                                            backend (pi, pu.sh, ...)
 #                                            owns session storage.
 #
@@ -19,8 +19,8 @@
 #   agent-talk agent_alice --session sess-42            # REPL with memory
 #   echo "follow-up" | agent-talk agent_alice --session sess-42  # one turn into existing session
 #
-# Internally execs `subdo <agent> think [task]` (one-shot) or
-# `subdo <agent> think-session <id> [task]` (session).
+# Internally execs `subdo <agent> agent-think [task]` (one-shot) or
+# `subdo <agent> agent-think-session <id> [task]` (session).
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -39,7 +39,7 @@ OPTIONS
   --session <id>   resume / start a named session. The agent's backend
                    stores the transcript natively (pi --resume, pu.sh
                    AGENT_HISTORY, ...). Backends without sessions
-                   refuse — see think-session(1).
+                   refuse — see agent-think-session(1).
 
 INTERACTIVE BINDINGS (REPL mode, when stdin is a tty + --session)
   /quit, /exit     leave the REPL
@@ -76,27 +76,27 @@ AGENT="$1"; shift
 # Piped input (stdin not a tty): always one-shot, regardless of REPL'ness.
 if [[ ! -t 0 ]]; then
   if [[ -n "$SESSION" ]]; then
-    exec subdo "$AGENT" think-session "$SESSION" "$@"
+    exec subdo "$AGENT" agent-think-session "$SESSION" "$@"
   else
-    exec subdo "$AGENT" think "$@"
+    exec subdo "$AGENT" agent-think "$@"
   fi
 fi
 
 # Interactive, no session → keep the existing one-shot UX (type, ^D).
 if [[ -z "$SESSION" ]]; then
   printf '%s: type message, end with ^D\n' "$PROG" >&2
-  exec subdo "$AGENT" think "$@"
+  exec subdo "$AGENT" agent-think "$@"
 fi
 
 # Interactive + session → REPL loop. Each line is one turn dispatched
-# through think-session, so backend memory carries forward.
+# through agent-think-session, so backend memory carries forward.
 printf '%s: session=%s (^D or /quit to exit)\n' "$PROG" "$SESSION" >&2
 while IFS= read -r -p "you> " line; do
   case "$line" in
     /quit|/exit) break ;;
     '')          continue ;;
   esac
-  printf '%s\n' "$line" | subdo "$AGENT" think-session "$SESSION" "$@" || {
+  printf '%s\n' "$line" | subdo "$AGENT" agent-think-session "$SESSION" "$@" || {
     printf '%s: turn failed (rc=%d) — session preserved, try again\n' "$PROG" "$?" >&2
   }
 done

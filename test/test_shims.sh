@@ -115,8 +115,8 @@ mft="$(tar -tzf "$SNAP_TMP/alice.tar.gz" 2>/dev/null | head -20)"
 if [[ "$mft" == *".subdo-snapshot.manifest.json"* ]]; then ok "tarball includes manifest"; else bad "tarball manifest" ""; fi
 if [[ "$mft" == *".profile"* ]]; then ok "tarball includes .profile"; else bad "tarball .profile" ""; fi
 # The agent's ~/bin holds custom per-agent tools (alice ships grep-errors,
-# notify-judge, summarize-window). `think` itself moved to system-wide
-# /usr/local/bin/think after AGENT_BACKEND was introduced.
+# notify-judge, summarize-window). `agent-think` itself moved to system-wide
+# /usr/local/bin/agent-think after AGENT_BACKEND was introduced.
 if [[ "$mft" == *"bin/grep-errors"* ]]; then ok "tarball includes ~/bin/ tools"; else bad "tarball ~/bin tools" ""; fi
 
 # Verify-only path.
@@ -135,27 +135,27 @@ fi
 
 rm -rf "$SNAP_TMP"
 
-# -- think-budgeted -------------------------------------------------------
-run_check "budgeted --help works"  "budget"  bash examples/think/think-budgeted --help
+# -- agent-think-budgeted -------------------------------------------------------
+run_check "budgeted --help works"  "budget"  bash examples/agent-think/agent-think-budgeted --help
 
 BTMP="$(mktemp -d)"
-cat > "$BTMP/think-fake" <<'FAKE'
+cat > "$BTMP/agent-think-fake" <<'FAKE'
 #!/usr/bin/env bash
 echo "ok: $*"
 FAKE
-chmod +x "$BTMP/think-fake"
+chmod +x "$BTMP/agent-think-fake"
 
 # No budget file → passthrough.
-out="$(HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "x" </dev/null 2>&1)"; rc=$?
+out="$(HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "x" </dev/null 2>&1)"; rc=$?
 if [[ "$rc" == 0 && "$out" == "ok: x" ]]; then ok "budgeted: no budget file = passthrough"
 else bad "budgeted passthrough" "rc=$rc out='$out'"; fi
 
 # daily_calls=1: first passes, second is rejected with rc=3.
 echo "daily_calls=1" > "$BTMP/.budget"
 rm -f "$BTMP/.budget.spent"
-HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "1" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 0 ]] && ok "budgeted: first call within limit" || bad "budgeted first call" "rc=$rc"
-HOME="$BTMP" THINK_REAL="$BTMP/think-fake" bash examples/think/think-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
+HOME="$BTMP" THINK_REAL="$BTMP/agent-think-fake" bash examples/agent-think/agent-think-budgeted "2" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 3 ]] && ok "budgeted: second call rejected (rc=3 policy_denied)" || bad "budgeted second call" "rc=$rc"
 
 # Verify .budget.spent state was updated.
@@ -213,44 +213,44 @@ run_check "pause --list works (read-only, any platform)" "" \
 run_status "pause as non-root exits 1"   1  "$BIN/subdo-pause"  agent_alice
 run_status "resume as non-root exits 1"  1  "$BIN/subdo-resume" agent_alice
 
-# -- think-redacted -------------------------------------------------------
+# -- agent-think-redacted -------------------------------------------------------
 echo
-echo "[think-redacted]"
-run_check "redacted --help works"  "redact"  bash examples/think/think-redacted --help
+echo "[agent-think-redacted]"
+run_check "redacted --help works"  "redact"  bash examples/agent-think/agent-think-redacted --help
 
 RTMP="$(mktemp -d)"
-cat > "$RTMP/think-leaky" <<'LEAKY'
+cat > "$RTMP/agent-think-leaky" <<'LEAKY'
 #!/usr/bin/env bash
 echo "key=sk-ant-AbCdEfGh12345678901234567890abcdef and aws AKIAIOSFODNN7EXAMPLE"
 echo "ghp_abc123def456ghi789jkl012mno345pqr678"
 echo "Contact ops@example.com / 555-867-5309"
 LEAKY
-chmod +x "$RTMP/think-leaky"
+chmod +x "$RTMP/agent-think-leaky"
 
 # Default: redact secrets, NOT PII.
-out="$(THINK_REAL="$RTMP/think-leaky" bash examples/think/think-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-think-leaky" bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:anthropic_key]"* ]]; then ok "redacts anthropic API key"; else bad "anthropic redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:aws_key]"* ]]; then ok "redacts AWS access key"; else bad "aws redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:github_token]"* ]]; then ok "redacts GitHub token"; else bad "gh redact" "$out"; fi
 if [[ "$out" == *"ops@example.com"* ]]; then ok "leaves email alone by default (PII off)"; else bad "email leak" "$out"; fi
 
 # With PII enabled.
-out="$(THINK_REAL="$RTMP/think-leaky" REDACT_PII=1 bash examples/think/think-redacted "x" </dev/null 2>/dev/null)"
+out="$(THINK_REAL="$RTMP/agent-think-leaky" REDACT_PII=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>/dev/null)"
 if [[ "$out" == *"[REDACTED:email]"* ]]; then ok "redacts email when REDACT_PII=1"; else bad "email redact" "$out"; fi
 if [[ "$out" == *"[REDACTED:phone]"* ]]; then ok "redacts phone when REDACT_PII=1"; else bad "phone redact" "$out"; fi
 
 # Report goes to stderr.
-err="$(THINK_REAL="$RTMP/think-leaky" REDACT_REPORT=1 bash examples/think/think-redacted "x" </dev/null 2>&1 >/dev/null)"
+err="$(THINK_REAL="$RTMP/agent-think-leaky" REDACT_REPORT=1 bash examples/agent-think/agent-think-redacted "x" </dev/null 2>&1 >/dev/null)"
 if [[ "$err" == *"redacted"* ]]; then ok "summary report on stderr (REDACT_REPORT=1)"; else bad "report" "$err"; fi
 
-# Exit code propagates from underlying think.
-cat > "$RTMP/think-fail" <<'F'
+# Exit code propagates from underlying agent-think.
+cat > "$RTMP/agent-think-fail" <<'F'
 #!/usr/bin/env bash
 echo "answer"
 exit 7
 F
-chmod +x "$RTMP/think-fail"
-THINK_REAL="$RTMP/think-fail" bash examples/think/think-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
+chmod +x "$RTMP/agent-think-fail"
+THINK_REAL="$RTMP/agent-think-fail" bash examples/agent-think/agent-think-redacted "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ "$rc" == 7 ]] && ok "propagates underlying exit code (rc=7)" || bad "exit propagation" "rc=$rc"
 
 rm -rf "$RTMP"
@@ -279,9 +279,9 @@ for field in name description version provider url capabilities skills; do
   fi
 done
 
-# Skills include "think" (always synthesised) and the agent's ~/bin tools.
-if echo "$card_json" | python3 -c 'import sys,json; c=json.load(sys.stdin); names=[s["name"] for s in c["skills"]]; sys.exit(0 if "think" in names and "grep-errors" in names else 1)' 2>/dev/null; then
-  ok "card skills include 'think' + ~/bin entries"
+# Skills include "agent-think" (always synthesised) and the agent's ~/bin tools.
+if echo "$card_json" | python3 -c 'import sys,json; c=json.load(sys.stdin); names=[s["name"] for s in c["skills"]]; sys.exit(0 if "agent-think" in names and "grep-errors" in names else 1)' 2>/dev/null; then
+  ok "card skills include 'agent-think' + ~/bin entries"
 else
   bad "card skills" ""
 fi
@@ -315,20 +315,20 @@ else
 fi
 rm -rf "$PTMP"
 
-# -- think-a2a (outbound) -------------------------------------------------
+# -- agent-think-a2a (outbound) -------------------------------------------------
 echo
-echo "[think-a2a (outbound A2A client)]"
-run_check "think-a2a --help works"  "A2A"  bash examples/think/think-a2a --help
+echo "[agent-think-a2a (outbound A2A client)]"
+run_check "agent-think-a2a --help works"  "A2A"  bash examples/agent-think/agent-think-a2a --help
 
 # No endpoint configured → exit 126 (bad config).
 ( unset THINK_A2A_ENDPOINT THINK_A2A_TARGET HOME
-  HOME=/nonexistent bash examples/think/think-a2a "test" </dev/null >/dev/null 2>&1
+  HOME=/nonexistent bash examples/agent-think/agent-think-a2a "test" </dev/null >/dev/null 2>&1
 ); rc=$?
 [[ $rc == 126 ]] && ok "exits 126 when no endpoint configured" || bad "no endpoint" "rc=$rc"
 
 # Bogus endpoint → curl fails → exit 1.
 THINK_A2A_ENDPOINT="http://127.0.0.1:1/" \
-  bash examples/think/think-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
+  bash examples/agent-think/agent-think-a2a "x" </dev/null >/dev/null 2>&1; rc=$?
 [[ $rc == 1 ]] && ok "exits 1 on connection failure" || bad "conn failure" "rc=$rc"
 
 # Round-trip against a mock A2A server.
@@ -363,7 +363,7 @@ MOCKPY
     bad "mock A2A server failed to start" "see $MOCK.out: $(cat "$MOCK.out" 2>/dev/null)"
   else
     out="$(THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/think/think-a2a "ping" </dev/null 2>/dev/null)"
+          bash examples/agent-think/agent-think-a2a "ping" </dev/null 2>/dev/null)"
     if [[ "$out" == "echo:ping" ]]; then
       ok "round-trips a message through a real A2A server (argv)"
     else
@@ -371,7 +371,7 @@ MOCKPY
     fi
 
     out="$(echo "data" | THINK_A2A_ENDPOINT="http://127.0.0.1:$PORT/" \
-          bash examples/think/think-a2a "task" 2>/dev/null)"
+          bash examples/agent-think/agent-think-a2a "task" 2>/dev/null)"
     if [[ "$out" == *"task"* && "$out" == *"data"* ]]; then
       ok "round-trips with both stdin and argv"
     else

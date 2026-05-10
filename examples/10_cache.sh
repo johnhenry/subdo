@@ -16,5 +16,5 @@ file="$CACHE/$key"
 if [[ -s "$file" ]]; then
   cat "$file"
 else
-  subdo "$AGENT" think "$INPUT" | tee "$file"
+  subdo "$AGENT" agent-think "$INPUT" | tee "$file"
 fi

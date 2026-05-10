@@ -22,7 +22,7 @@ FIFO="/tmp/${AGENT}_in"
 exec 3<>"$FIFO"
 while IFS= read -r line <&3; do
   [[ -z "$line" ]] && continue
-  subdo "$AGENT" think "$line"
+  subdo "$AGENT" agent-think "$line"
 done
 
 # Senders just do:  echo "summarize logs" > /tmp/agent_alice_in

@@ -55,14 +55,14 @@ ENVIRONMENT
 
 EXAMPLES
   # Run cognition with alice's identity (her ~/.profile is loaded;
-  # ~/bin/think dispatches to her chosen backend — pu.sh, pi, claude, ...)
-  $PROG agent_alice think "summarize logs"
+  # ~/bin/agent-think dispatches to her chosen backend — pu.sh, pi, claude, ...)
+  $PROG agent_alice agent-think "summarize logs"
 
   # Inject task context per-invocation
-  $PROG agent_alice --env TASK="analyze /var/log/syslog" think "\$TASK"
+  $PROG agent_alice --env TASK="analyze /var/log/syslog" agent-think "\$TASK"
 
-  # Pipe data into an agent — `think` handles the stdin convention
-  cat logs.txt | $PROG agent_alice think "extract anomalies"
+  # Pipe data into an agent — `agent-think` handles the stdin convention
+  cat logs.txt | $PROG agent_alice agent-think "extract anomalies"
 
   # Inspect what an agent's shell looks like
   $PROG agent_alice env
@@ -70,9 +70,9 @@ EXAMPLES
 
   # Multi-agent pipeline — same shape regardless of each agent's backend
   cat raw.txt \\
-    | $PROG agent_alice think "extract data" \\
-    | $PROG agent_bob   think "summarize"    \\
-    | $PROG agent_judge think "format report"
+    | $PROG agent_alice agent-think "extract data" \\
+    | $PROG agent_bob   agent-think "summarize"    \\
+    | $PROG agent_judge agent-think "format report"
 
 SEE ALSO
   Companion shims (mirror the classic Unix tools they're named after):

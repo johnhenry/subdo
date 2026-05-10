@@ -10,4 +10,4 @@ FILE="${2:-/var/log/syslog}"
 
 grep -i -E -C 2 "$QUERY" "$FILE" \
   | head -n 200 \
-  | subdo agent_alice think "Given these matched log lines, explain what's happening and what to do."
+  | subdo agent_alice agent-think "Given these matched log lines, explain what's happening and what to do."

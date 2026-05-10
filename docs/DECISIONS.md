@@ -126,15 +126,15 @@ state is what you can't get from `pu.sh` filters.
 **Original decision:** install both `pu.sh` (filter) and `pi` (interactive),
 default to `pu.sh`, escalate to `pi`.
 
-**Superseded by D18 (cognition ABI) and D19 (`think` indirection).**
+**Superseded by D18 (cognition ABI) and D19 (`agent-think` indirection).**
 The original framing leaked the backend choice into every caller. Current
-position: any number of cognition backends sit behind a uniform `think`
+position: any number of cognition backends sit behind a uniform `agent-think`
 wrapper in each agent's `~/bin`. Three tiers (filter / interactive /
 agentic) describe the *shape* of the work, not which binary handles it.
 
 The original D6 reasoning (don't pick "just pi" or "just pu.sh") still
 holds — but the right way to honour it is now: pick the right tier per
-*agent*, install the matching `think-*` wrapper, and let callers stay
+*agent*, install the matching `agent-think-*` wrapper, and let callers stay
 uniform.
 
 See [`docs/COGNITION-ABI.md`](COGNITION-ABI.md) and § 3 of GUIDE.md.
@@ -391,15 +391,15 @@ This decision **supersedes D6** and is the parent of D19.
 
 ---
 
-## D19 — `think` indirection, not direct CLI invocation
+## D19 — `agent-think` indirection, not direct CLI invocation
 
-**Decision:** every agent has a `~/bin/think` (an executable on its
+**Decision:** every agent has a `~/bin/agent-think` (an executable on its
 `$PATH`) that satisfies the cognition ABI by exec'ing some specific
-backend. Callers always write `subdo <agent> think "..."` — never
+backend. Callers always write `subdo <agent> agent-think "..."` — never
 `subdo <agent> pu.sh ...` or `subdo <agent> pi -p ...`.
 
-**Reference implementations** in [`examples/think/`](../examples/think/):
-`think-pu`, `think-pi`, `think-claude`, `think-local`, `think-human`.
+**Reference implementations** in [`examples/agent-think/`](../examples/agent-think/):
+`agent-think-pu`, `agent-think-pi`, `agent-think-claude`, `agent-think-local`, `agent-think-human`.
 Operators install the right one into each agent.
 
 **Rejected:**
@@ -408,20 +408,20 @@ Operators install the right one into each agent.
   cron line, and pipeline. When the agent's identity should drive the
   choice (it should — the agent is the policy boundary), the caller
   shouldn't.
-- *A symlink farm (`/usr/local/bin/think → /usr/local/bin/pu.sh`).*
-  Global, not per-agent. Doesn't allow alice to use `think-pu` while
-  carla uses `think-claude` in the same DAG.
+- *A symlink farm (`/usr/local/bin/agent-think → /usr/local/bin/pu.sh`).*
+  Global, not per-agent. Doesn't allow alice to use `agent-think-pu` while
+  carla uses `agent-think-claude` in the same DAG.
 - *An env var (`COGNITION_BACKEND=pu.sh`).* Fragile — easy to forget,
   invisible in process listing, and doesn't compose with sudoers'
   `env_reset`.
 
 **Why files-on-PATH:** the agent's `.profile` already puts `~/bin` first.
-`which think` and `ls ~/bin/` are the introspection commands. Both `pu.sh`
+`which agent-think` and `ls ~/bin/` are the introspection commands. Both `pu.sh`
 and `pi` resolve their internal `bash` tools through the same `$PATH`,
 so per-agent shadowing is enforcement everywhere.
 
-**Side effect:** the same agent identity can carry `think`, `think-deep`,
-`think-act`, etc. — variants in `~/bin/` map to different cognition
+**Side effect:** the same agent identity can carry `agent-think`, `think-deep`,
+`agent-think-act`, etc. — variants in `~/bin/` map to different cognition
 tiers without spawning new agents. See § 11 of GUIDE.md.
 
 ---
@@ -442,7 +442,7 @@ not a runtime that owns LLM cognition.
 | Policy enforcement & quotas | Hide subdo behind RPC |
 | Multi-agent workflows | "AI Kubernetes" |
 
-The invariant from D7 holds: `subdo <agent> think` remains the only
+The invariant from D7 holds: `subdo <agent> agent-think` remains the only
 thing that actually *executes* as an agent. `agentd` decides which
 `subdo` to call next; it doesn't replace it.
 
@@ -497,7 +497,7 @@ considered alternatives:
   alternatives are cleaner but harder to think with.
 - The risk of overpromising is mitigated by the rest of the docs being
   honest about what's actually underneath: a Unix UID, a `~/.profile`,
-  a `~/bin/think`, and sudoers. Anyone who reads
+  a `~/bin/agent-think`, and sudoers. Anyone who reads
   [GUIDE.md § 0–2](GUIDE.md#0-mental-model) sees the mechanism in 20
   minutes.
 - The naming question matters because "naming shapes architecture" — true.
@@ -540,7 +540,7 @@ These were considered and explicitly **postponed** rather than rejected:
 - **Resource accounting.** `AGENT_BUDGET_USD`, `AGENT_MAX_TOKENS` are in
   the ABI as optional but no enforcement layer. Cron-based wrappers can
   cap; daemon-level enforcement waits for D9.
-- **Federated cognition.** `ssh agenthost subdo alice think` works today
+- **Federated cognition.** `ssh agenthost subdo alice agent-think` works today
   in principle (it's just SSH). A real federation protocol — capability
   delegation, identity assertion, cross-host trust — is much bigger and
   not on the path.

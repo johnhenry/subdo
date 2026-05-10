@@ -5,20 +5,20 @@
 #
 # Each line is just a normal cron entry that calls subdo+think. Cron
 # handles all scheduling and retry-on-next-tick; subdo handles identity
-# and env; the agent's ~/bin/think handles cognition.
+# and env; the agent's ~/bin/agent-think handles cognition.
 
 # Minute  Hour  Dom Mon Dow  Command
 
 # Every 10 minutes — alice triages recent log activity.
-*/10 *   *   *   *   subdo agent_alice think "check the last 10m of /var/log/syslog for anomalies" >> /var/log/agents/alice.log 2>&1
+*/10 *   *   *   *   subdo agent_alice agent-think "check the last 10m of /var/log/syslog for anomalies" >> /var/log/agents/alice.log 2>&1
 
 # Hourly — bob compresses alice's findings into a brief.
-5    *   *   *   *   tail -n 200 /var/log/agents/alice.log | subdo agent_bob think "summarise into <= 10 bullets" >> /var/log/agents/brief.log 2>&1
+5    *   *   *   *   tail -n 200 /var/log/agents/alice.log | subdo agent_bob agent-think "summarise into <= 10 bullets" >> /var/log/agents/brief.log 2>&1
 
 # Daily 09:00 — judge produces a one-page report. Judge's think is Tier 2
-# (interactive) by default — replace with Tier 3 (think-claude) if you
+# (interactive) by default — replace with Tier 3 (agent-think-claude) if you
 # want the report to include remediation PRs.
-0    9   *   *   *   subdo agent_judge think "produce a 1-page exec report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
+0    9   *   *   *   subdo agent_judge agent-think "produce a 1-page exec report from /var/log/agents/brief.log" > /var/reports/$(date +\%F).md
 
 # One-shot via `at`:
-#   echo 'subdo agent_alice think "deep-dive on the 4am spike"' | at 04:30
+#   echo 'subdo agent_alice agent-think "deep-dive on the 4am spike"' | at 04:30

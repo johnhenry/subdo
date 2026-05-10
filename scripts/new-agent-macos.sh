@@ -3,7 +3,7 @@
 #
 # Mirrors scripts/new-agent.sh (Linux) but uses dscl + macOS sudoers instead
 # of useradd. Same end state: a real Unix user with $HOME, .profile,
-# ~/bin/think dispatcher, and a /etc/sudoers.d drop-in that lets one named
+# ~/bin/agent-think dispatcher, and a /etc/sudoers.d drop-in that lets one named
 # operator `subdo` into the agent. After this runs, `subdo agent_alice ...`
 # uses the standard sudo backend — same security model as Linux.
 #
@@ -18,8 +18,8 @@
 # What it does:
 #   1. dscl: create user (UID auto-picked 700-999, GID 20=staff, hidden)
 #   2. mkdir + chown $HOME, mode 750
-#   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/think)
-#   4. install ~/bin/think matching --backend (pu.sh|ollama|pi)
+#   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/agent-think)
+#   4. install ~/bin/agent-think matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
 #   6. write /etc/sudoers.d/agent-<bare>; visudo -c
 #   7. verify subdo --list, agent-finger, and a real `sudo -iu <user> id`
@@ -49,9 +49,9 @@ OPTIONS
                     ollama  — local model via ollama (needs ollama daemon)
                     pi      — heavier agent loop via pi
                     Sets AGENT_BACKEND in the agent's .profile; the
-                    system-wide /usr/local/bin/think reads it at exec
+                    system-wide /usr/local/bin/agent-think reads it at exec
                     time. To use a backend not in this list, drop a
-                    custom ~/bin/think in the agent's home — it shadows
+                    custom ~/bin/agent-think in the agent's home — it shadows
                     the system one.
   --model MODEL     AGENT_MODEL — backend-specific model name
   --no-sudoers      skip /etc/sudoers.d/agent-<bare>
@@ -202,15 +202,15 @@ chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
-# Earlier versions of this bootstrap installed examples/think/think-* into
-# ~agent_*/bin/think. Now `think` is system-wide (/usr/local/bin/think) and
-# reads AGENT_BACKEND from .profile. A stale ~/bin/think shadows the
+# Earlier versions of this bootstrap installed examples/agent-think/agent-think-* into
+# ~agent_*/bin/agent-think. Now `agent-think` is system-wide (/usr/local/bin/agent-think) and
+# reads AGENT_BACKEND from .profile. A stale ~/bin/agent-think shadows the
 # system one, leaving the agent stuck on the old dispatcher and missing
 # fixes (--hidethinking, new backends, ...). Remove it; users who *want*
 # a custom override can re-add their own after.
-if [[ -f "$HOME_DIR/bin/think" ]]; then
-  rm -f "$HOME_DIR/bin/think"
-  echo "  - removed legacy ~/bin/think (system-wide /usr/local/bin/think now in use)"
+if [[ -f "$HOME_DIR/bin/agent-think" ]]; then
+  rm -f "$HOME_DIR/bin/agent-think"
+  echo "  - removed legacy ~/bin/agent-think (system-wide /usr/local/bin/agent-think now in use)"
 fi
 
 # --- 5) patch .profile -----------------------------------------------------
@@ -323,7 +323,7 @@ if [[ "$verify_ok" == 1 ]]; then
 ✓ agent ready: $USER_NAME
 
 Try it (as the operator '$OPERATOR'):
-  subdo $USER_NAME think "hello world"
+  subdo $USER_NAME agent-think "hello world"
   agent-finger $USER_NAME
   agent-w
 

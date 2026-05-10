@@ -21,7 +21,7 @@ for shim in \
     agent-finger agent-id agent-w agent-talk agent-wall agent-last \
     agent-dump agent-restore agent-svc agent-card agent-a2a-handler \
     subdo-pause subdo-resume \
-    think think-session; do
+    agent-think agent-think-session; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
     rm -f "$f" && echo "removed: $f" && removed=$((removed+1))

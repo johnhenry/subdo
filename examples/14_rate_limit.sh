@@ -15,6 +15,6 @@ INTERVAL="${3:-1}"
 
 while IFS= read -r task; do
   [[ -z "$task" ]] && continue
-  subdo "$AGENT" think "$task"
+  subdo "$AGENT" agent-think "$task"
   sleep "$INTERVAL"
 done < "$TASKS"
