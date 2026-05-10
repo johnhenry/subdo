@@ -267,6 +267,7 @@ set_env() {
     printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
   fi
 }
+set_env AGENT_NAME       "$BARE"
 set_env AGENT_BACKEND    "$BACKEND"
 set_env AGENT_MODEL      "$MODEL"
 set_env AGENT_SHARED_DIR "$SHARED_DIR"
