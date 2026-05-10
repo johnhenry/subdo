@@ -31,14 +31,14 @@ out="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
 [[ "$rc" == 0 ]] && ok "fresh install exits 0" || bad "fresh install exits 0" "rc=$rc"
 
 # Each shim is present and executable.
-for s in subdo agent-finger agent-write agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler; do
+for s in subdo agent-finger agent-talk agent-wall agent-w agent-id agent-last agent-dump agent-restore agent-svc subdo-pause subdo-resume agent-card agent-a2a-handler agent-think agent-think-session; do
   if [[ -x "$PREFIX/bin/$s" ]]; then ok "copied: $s"; else bad "copied: $s" "missing"; fi
 done
 
 # Verification line.
-if [[ "$out" == *"verified : 14/14"* ]]; then ok "reports 14/14 verified"; else bad "reports 14/14 verified" ""; fi
+if [[ "$out" == *"verified : 16/16"* ]]; then ok "reports 16/16 verified"; else bad "reports 16/16 verified" ""; fi
 if [[ "$out" == *"✓ install complete"* ]]; then ok "prints success banner"; else bad "prints success banner" ""; fi
-if [[ "$out" == *"Next steps:"* ]]; then ok "prints next-steps block"; else bad "prints next-steps block" ""; fi
+if [[ "$out" == *"Next steps"* ]]; then ok "prints next-steps block"; else bad "prints next-steps block" ""; fi
 
 # Re-run is idempotent.
 out2="$(PREFIX="$PREFIX" bash install.sh 2>&1)"; rc=$?
@@ -81,11 +81,11 @@ PREFIX="$TMP/uninst"
 PREFIX="$PREFIX" bash install.sh >/dev/null 2>&1
 
 before=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$before" == 14 ]] && ok "pre-uninstall: 14 binaries present" || bad "pre-uninstall count" "got $before"
+[[ "$before" == 16 ]] && ok "pre-uninstall: 16 binaries present" || bad "pre-uninstall count" "got $before"
 
 PREFIX="$PREFIX" bash uninstall.sh >/dev/null 2>&1
 after=$(ls "$PREFIX/bin/" 2>/dev/null | wc -l | tr -d ' ')
-[[ "$after" == 0 ]] && ok "uninstall removes all 14 binaries" || bad "uninstall count" "got $after"
+[[ "$after" == 0 ]] && ok "uninstall removes all 16 binaries" || bad "uninstall count" "got $after"
 
 # --purge prints state-dir hints (does not actually delete).
 purge_out="$(PREFIX="$PREFIX" bash uninstall.sh --purge 2>&1)"
@@ -110,7 +110,10 @@ case "$(uname -s)" in
     out="$(bash scripts/new-agent.sh agent_alice 2>&1)"; rc=$?
     [[ "$rc" == 2 ]] && ok "macOS: real invocation exits 2" || bad "macOS exit" "rc=$rc"
     if [[ "$out" == *"macOS detected"* ]]; then ok "macOS: prints platform message"; else bad "macOS msg" ""; fi
-    if [[ "$out" == *"SUBDO_AGENT_DIR"* ]]; then ok "macOS: hints at SUBDO_AGENT_DIR workaround"; else bad "macOS workaround hint" ""; fi
+    # As of 953b04c the macOS branch points at scripts/new-agent-macos.sh
+    # (which does the same dscl+sudoers flow as Linux's useradd) instead
+    # of recommending the SUBDO_AGENT_DIR sandbox.
+    if [[ "$out" == *"new-agent-macos.sh"* ]]; then ok "macOS: points at new-agent-macos.sh"; else bad "macOS bootstrap hint" ""; fi
     ;;
   Linux)
     # Need root to actually create a user; just verify preflight.

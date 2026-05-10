@@ -53,10 +53,20 @@ show_one() {
   }
 
   # Canonical finger view first (the real tool if present, fallback otherwise).
+  #
+  # Subtlety: macOS finger writes "no such user" to *stderr* and exits 0
+  # when the user isn't in passwd. Eval-mode agents (under SUBDO_AGENT_DIR
+  # without a real Unix user — see `subdo`'s `local` backend, c. 1cdde0e)
+  # always hit this path. Plain `finger ... || fallback` doesn't trigger
+  # the fallback because finger exited 0. So: capture stdout, check
+  # whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
-    # `finger user` reads passwd + ~/.plan + ~/.project. On macOS and most
-    # Linux distros it works locally with no daemon. We let it speak.
-    finger "$user" 2>/dev/null || render_finger_fallback "$user" "$home"
+    finger_out="$(finger "$user" 2>/dev/null || true)"
+    if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
+      printf '%s\n' "$finger_out"
+    else
+      render_finger_fallback "$user" "$home"
+    fi
   else
     render_finger_fallback "$user" "$home"
   fi
