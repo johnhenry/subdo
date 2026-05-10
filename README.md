@@ -65,7 +65,7 @@ SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-list
 
 # Run the full smoke test (32 tests, 0 deps beyond bash):
 bash scripts/check.sh
-# → ✓ all checks passed (82 total)
+# → ✓ all checks passed (122 total)
 ```
 
 If those work, the rest of the install will too.
@@ -95,13 +95,13 @@ Optional: `pi` (heavier agent harness), `jq`, `redis`, `tmux`, GNU `parallel`
 # 1. Get the source
 git clone https://github.com/johnhenry/subdo.git && cd subdo
 
-# 2. Install the binaries (copies 7 scripts to /usr/local/bin, that's it)
+# 2. Install the binaries (copies 17 binaries (+1 alias) to /usr/local/bin, that's it)
 sudo ./install.sh
 # → "✓ install complete" with a 6-step "next steps" block
 
 # 3. Verify
 subdo --version
-bash scripts/check.sh           # → ✓ all checks passed (82 total)
+bash scripts/check.sh           # → ✓ all checks passed (122 total)
 
 # 4. Install the sudoers drop-in (lets non-root operators subdo into agents)
 sudo install -m 0440 -o root -g root \
@@ -148,7 +148,7 @@ git clone https://github.com/johnhenry/subdo.git && cd subdo
 # 2. Prereqs (bash 4+ for the scripts; jq + socat for tests + setup-pi-ollama)
 brew install bash jq socat
 
-# 3. Install (system-wide; copies 14 shims into /usr/local/bin)
+# 3. Install (system-wide; copies 17 binaries (+1 alias) into /usr/local/bin)
 sudo ./install.sh
 
 # 4. Install pu.sh (the LLM CLI subdo dispatches to)
