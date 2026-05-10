@@ -202,7 +202,8 @@ subdo agent_alice which pu.sh               # is her ~/bin shadowing system pu.s
 subdo agent_alice --env TASK="x" pu.sh "$TASK"  # ephemeral task injection
 subdo --list                                # all agents on this box
 subdo-finger agent_alice                    # introspect identity + plan
-echo "summarise this" | subdo-write agent_alice  # one-shot notification UX
+echo "summarise this" | subdo-talk agent_alice   # synchronous: get her reply
+echo "look at the 3am logs" | mail agent_alice   # async: drop a note in her mailbox
 ```
 
 ### Real `finger(1)` integration
@@ -240,11 +241,17 @@ already type when investigating a problem.
 |---|---|---|
 | `subdo`            | `sudo` / `su -` | "run a command as this agent" |
 | `subdo-finger`     | `finger(1)`     | "who is this agent and what is it doing?" |
-| `subdo-write`      | `write(1)`      | "send this agent a one-shot message" |
+| `subdo-talk`       | `talk(1)`       | "ask this agent something and wait for the reply" |
 | `subdo-wall`       | `wall(1)`       | "broadcast this prompt to every agent" |
 | `subdo-w`          | `w(1)`          | "what is each agent doing right now?" |
 | `subdo-id`         | `id(1)`         | "what does this agent see — uid, env, tools, callers?" |
 | `subdo-last`       | `last(1)`       | "what did each agent recently run?" |
+
+For "drop a note in this agent's inbox, no reply expected", just use plain
+`mail(1)` — agent users have `/var/mail/<name>` like any Unix account.
+Send: `echo "msg" | mail agent_alice`. Read (as the agent): `subdo
+agent_alice -- mail`. We removed an earlier `subdo-write` because it was
+just a worse version of `mail`.
 
 ### Read-only by convention
 
@@ -283,12 +290,20 @@ Bonus: because each agent's `~/.plan` is a real file, the system's *own*
 sections (system prompt, AGENTS.md preview); `finger` gives you the classic
 view.
 
-`subdo-write` — `write user` for one-shot prompts:
+`subdo-talk` — `talk user` for synchronous one-shot prompts (you ask,
+agent processes, agent's reply prints on stdout):
 
 ```bash
-echo "explain this stack trace" | subdo-write agent_alice
-subdo-write agent_alice <<< "what went wrong with deploy 4f3a?"
-cat task.txt | subdo-write agent_alice "format the answer as JSON"
+echo "explain this stack trace" | subdo-talk agent_alice
+subdo-talk agent_alice <<< "what went wrong with deploy 4f3a?"
+cat task.txt | subdo-talk agent_alice "format the answer as JSON"
+```
+
+For async drop-a-note, use plain `mail` — no wrapper needed:
+
+```bash
+echo "look at the 3am logs when you have a minute" | mail agent_alice
+subdo agent_alice -- mail            # alice reads her inbox
 ```
 
 Internally it's `subdo agent_alice think` — the agent's `~/bin/think`
@@ -475,7 +490,7 @@ account."
 **Q: Can agents leave notes for humans?**
 **A: Yes.** `mail operator` from inside `subdo agent_alice ...` works.
 Or write to a file the humans watch (`/var/log/agents/alice.findings`).
-Or use `subdo-write operator` if you've made operator a notional "agent"
+Or use `mail operator` if you've made operator a notional "agent"
 just to receive messages — abuse the metaphor however helps.
 
 **Q: Should I anthropomorphise the agents?**
@@ -934,18 +949,31 @@ formail -s sh -c '
 You get a real persistent inbox for free; `mail` was designed for exactly
 this. Survives reboots, doesn't require both ends running simultaneously.
 
-### 6.2 `subdo-write` — the one-shot notification shim
+### 6.2 `subdo-talk` and plain `mail(1)` — sync vs async
 
-The `write(1)` UX from the early conversation, ported to agents:
+For "ask the agent something and want her answer right now," use
+`subdo-talk` (talk(1) UX, synchronous):
 
 ```bash
-echo "explain this stack trace" | subdo-write agent_alice
-subdo-write agent_alice <<< "what went wrong with deploy 4f3a?"
+echo "explain this stack trace" | subdo-talk agent_alice
+subdo-talk agent_alice <<< "what went wrong with deploy 4f3a?"
 ```
 
-It's a thin wrapper around `subdo agent pu.sh --pipe`, but having a tool
-literally named `subdo-write` keeps the Unix metaphor (`finger` /
-`subdo-finger`, `write` / `subdo-write`) intact.
+It's a thin wrapper around `subdo agent_X think ...`. The wait is real —
+control returns when the agent finishes.
+
+For "drop a note in the agent's inbox, no reply expected" — that's
+literally what `mail(1)` is for. Don't write a wrapper:
+
+```bash
+echo "look at the 3am logs when you have time" | mail agent_alice
+subdo agent_alice -- mail   # alice reads her inbox via the standard tool
+```
+
+An earlier `subdo-write` shim tried to be `write(1)` for agents but the
+substrate (file inbox vs TTY) made it actually `mail`-shaped — at which
+point you might as well just use `mail`. The shim got removed; the
+metaphor stays in `subdo-talk` (synchronous) + `mail` (async).
 
 ### 6.3 FIFOs for streaming  ([`06_fifo_messaging.sh`](../examples/06_fifo_messaging.sh))
 

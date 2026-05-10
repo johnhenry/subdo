@@ -236,7 +236,8 @@ subdo/
 ├── bin/                 # the shim family — see docs/GUIDE.md § 2.5
 │   ├── subdo            # sudo / su -            run as agent w/ login env
 │   ├── subdo-finger     # finger(1)              who is this agent, what's its plan
-│   ├── subdo-write      # write(1)               one-shot prompt to an agent
+│   ├── subdo-talk       # talk(1)                ask agent, wait for reply (sync)
+│   │   # for async: just use plain mail(1)       echo msg | mail agent_alice
 │   ├── subdo-wall       # wall(1)                broadcast a prompt to all agents
 │   ├── subdo-w          # w(1)                   live status board (last run + plan)
 │   ├── subdo-id         # id(1)                  agent's view of itself (env, tools, callers)
