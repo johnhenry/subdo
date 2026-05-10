@@ -121,6 +121,14 @@ edit a template and want to ship the diff to all running agents.
 | `bin/` | per-agent toolbox; `.profile` puts it on `$PATH` |
 | `.memory/` | append-only state (created by `.profile`) |
 
+Plus one location *outside* the agent's home: **`$AGENT_SHARED_DIR`**
+(default `/var/lib/agents/shared`, mode `2770`, group `agents`).
+`new-agent.sh` adds every agent to the `agents` group as a **secondary**
+membership, so each agent can read/write the shared dir but their own
+home stays private (mode `700`, primary group per-agent). Use the shared
+dir for inter-agent coordination — drop-files, common caches, audit
+trails. Don't put secrets there: anyone in `agents` can read them.
+
 ### How `pu.sh` finds its prompt
 
 `pu.sh` reads its system prompt from the **`AGENT_SYSTEM` env var**, not a file
@@ -564,6 +572,8 @@ one. [`examples/agent-think/`](../examples/agent-think/) ships ready-to-use vari
 | `agent-think-pu` | Tier 1 | `pu.sh --pipe` | hardcoded pu.sh (matches system default for AGENT_BACKEND=pu.sh) |
 | `agent-think-pi` | Tier 2 | `pi -p` | hardcoded pi (matches system default for AGENT_BACKEND=pi) |
 | `agent-think-local` | Tier 1 | `llama-cli` / `ollama` / `llamafile` | air-gapped, cost-sensitive (matches system default for AGENT_BACKEND=ollama, plus llama-cli/llamafile) |
+| `agent-think-apfel` | Tier 1 | `apfel` (Apple on-device 3B, macOS 26+) | offline + free + zero-config on a recent Mac |
+| `agent-think-ds4` | Tier 1 | `ds4` (DeepSeek V4 Flash, antirez's Metal engine) | 1M context + disk-persistent KV-cache sessions; needs ≥128GB RAM |
 | `agent-think-claude` | Tier 3 | Claude Code (`claude`) | multi-file refactor, test loops |
 | `agent-think-human` | — | a real person at the terminal | high-stakes, kill-switch |
 
@@ -961,6 +971,20 @@ agent-talk agent_alice <<< "what went wrong with deploy 4f3a?"
 
 It's a thin wrapper around `subdo agent_X agent-think ...`. The wait is real —
 control returns when the agent finishes.
+
+For an actual back-and-forth — type, wait, type again, with the agent
+remembering the last few turns — pass `--session <id>`:
+
+```bash
+agent-talk agent_alice --session sess-42       # interactive REPL
+echo "follow-up" | agent-talk agent_alice --session sess-42  # one stateful turn
+```
+
+Each turn dispatches through `agent-think-session`, which sets
+`AGENT_SESSION` and execs `agent-think`. The backend handles storage
+natively (`pi --resume`, `claude --resume`, `pu.sh AGENT_HISTORY`, ds4
+KV-cache dir). Backends without sessions (ollama, apfel, llama-cli)
+refuse with exit 2; for those, switch backend or use plain `agent-talk`.
 
 For "drop a note in the agent's inbox, no reply expected" — that's
 literally what `mail(1)` is for. Don't write a wrapper:

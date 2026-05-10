@@ -77,6 +77,8 @@ documents support.
 | `AGENT_TEMPERATURE` | sampling temperature, 0.0–2.0 |
 | `AGENT_MAX_TOKENS` | hard cap on response length |
 | `AGENT_BUDGET_USD` | cost ceiling for this invocation |
+| `AGENT_SESSION` | resumable session id; backend translates natively (pi/claude → `--resume`, pu.sh → `AGENT_HISTORY` file, ds4 → `--kv-disk-dir`); ollama/apfel/llama-cli refuse with exit 2. Set by `agent-think-session <id>` (which is just sugar for `AGENT_SESSION=<id> exec agent-think`). |
+| `AGENT_SHARED_DIR` | shared workspace for inter-agent coordination (default: `/var/lib/agents/shared`, mode `2770`, group `agents`). Set by `new-agent.sh`. |
 
 ### Exit codes
 
@@ -153,15 +155,17 @@ The same `agent-think` invocation can dispatch to any tier — alice's
 
 ## Reference implementations
 
-Five canonical wrappers in [`examples/agent-think/`](../examples/agent-think/):
+Canonical wrappers in [`examples/agent-think/`](../examples/agent-think/):
 
-| File | Tier | Backend |
-|---|---|---|
-| [`agent-think-pu`](../examples/agent-think/agent-think-pu) | 1 (filter) | `pu.sh --pipe` |
-| [`agent-think-pi`](../examples/agent-think/agent-think-pi) | 2 (interactive) | `pi -p` |
-| [`agent-think-claude`](../examples/agent-think/agent-think-claude) | 3 (agentic) | Claude Code (`claude`) |
-| [`agent-think-local`](../examples/agent-think/agent-think-local) | 1 (filter) | `llama-cli` (or any local CLI) |
-| [`agent-think-human`](../examples/agent-think/agent-think-human) | — | a real person at the terminal |
+| File | Tier | Backend | Sessions |
+|---|---|---|---|
+| [`agent-think-pu`](../examples/agent-think/agent-think-pu) | 1 (filter) | `pu.sh --pipe` | yes (`AGENT_HISTORY`) |
+| [`agent-think-pi`](../examples/agent-think/agent-think-pi) | 2 (interactive) | `pi -p` | yes (`--resume <id>`) |
+| [`agent-think-claude`](../examples/agent-think/agent-think-claude) | 3 (agentic) | Claude Code (`claude`) | yes (`--resume <id>`) |
+| [`agent-think-apfel`](../examples/agent-think/agent-think-apfel) | 1 (filter) | `apfel` — Apple on-device 3B (macOS 26 + Apple Silicon) | no |
+| [`agent-think-ds4`](../examples/agent-think/agent-think-ds4) | 1 (filter) | `ds4` — DeepSeek V4 Flash via antirez's Metal engine, 1M context | yes (`--kv-disk-dir`) |
+| [`agent-think-local`](../examples/agent-think/agent-think-local) | 1 (filter) | `llama-cli` (or any local CLI) | no |
+| [`agent-think-human`](../examples/agent-think/agent-think-human) | — | a real person at the terminal | n/a |
 
 Plus two **decorators** that wrap any other agent-think and adjust how exit
 code 4 (`uncertain`) is handled:
