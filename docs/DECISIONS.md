@@ -646,6 +646,13 @@ subdo internally and fails with a clear error when subdo is absent.
   primitive. If an agent wants `~/bin/agent-ask` to also resolve to
   their override, they `ln -s agent-think ~/bin/agent-ask` once;
   most won't bother since the override mechanism is rarely used.
+- `bin/agent-ask` is shipped as a git-tracked symlink (mode `120000`);
+  `install.sh` also recreates it at `$PREFIX/bin/` from the `ALIASES`
+  array, so deployments are correct even on filesystems that don't
+  preserve symlinks at checkout time (e.g. Windows NTFS without
+  Developer Mode — irrelevant for subdo itself, since it requires
+  Linux/macOS to function, but matters for contributors browsing the
+  source tree on other platforms).
 
 **When this might be revisited:** if the verbosity of
 `subdo agent_X agent-ask "task"` becomes painful in scripts, we
