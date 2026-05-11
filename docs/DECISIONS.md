@@ -198,27 +198,39 @@ transition.
 
 ---
 
-## D10 — Separate scripts, not `subdo` subcommands
+## D10 — Separate scripts, not folded subcommands
 
-**Decision:** the shim family is seven separate executables (`subdo`,
-`agent-finger`, `agent-write`, `agent-broadcast`, `agent-list`, `agent-id`,
-`agent-log`), not a single `subdo` binary with `subdo finger`,
-`subdo write`, etc.
+**Decision:** the shim family is N separate executables (currently 17 +
+1 alias: `subdo`, `subdo-pause`, `subdo-resume`, `agent-finger`,
+`agent-id`, `agent-list`, `agent-log`, `agent-chat`, `agent-broadcast`,
+`agent-export`, `agent-import`, `agent-service`, `agent-card`,
+`agent-a2a-handler`, `agent-doctor`, `agent-think`, `agent-ask` [symlink
+→ `agent-think`]). Not a single binary with internal subcommands.
 
-**Rejected:** the `git`/`docker`/`kubectl` subcommand pattern.
+**Rejected:** folding the shims into one binary with `git`/`docker`/
+`kubectl`-style internal dispatch.
 
 **Why:**
 
-- The shims mirror **separate Unix tools**: `finger`, `write`, `w`, `id`,
-  `last` are all their own binaries. The metaphor demands the same.
-- Tab-completion. `subdo-<TAB>` lists every shim; `subdo <TAB>` would have
-  to be hand-rolled.
-- Each shim can be installed/removed independently. Audit-conscious sites
-  can drop `agent-write` and keep the rest.
+- The shims mirror **separate Unix tools**: `finger`, `w`, `id`, `last`
+  are all their own binaries. The metaphor demands the same.
+- Tab-completion. `agent-<TAB>` lists every shim from `$PATH` for free;
+  internal subcommand dispatch would have to be hand-rolled.
+- Each shim can be installed/removed independently. Audit-conscious
+  sites can drop any one and keep the rest.
 - `subdo` itself stays trivially small — no dispatch table, no plugin
   loader.
+- **Per-agent override surface stays free.** Folding the shims into one
+  binary would break the cognition-ABI promise that an agent can drop
+  `~/bin/agent-think` to shadow the system implementation
+  (D15/D18/D19). Separate binaries on `$PATH` preserve it.
 
-**Trade-off:** seven `man` pages instead of one. We have zero `man` pages
+**The git-style dispatcher we DID add:** `agnt` (D23) gives operators
+the `git foo` UX — `agnt foo` execs `agent-foo` — without merging
+behavior. The shims remain independent files; discovery and tab
+completion get cleaner.
+
+**Trade-off:** many `man` pages instead of one. We have zero `man` pages
 (D11), so this is moot for now.
 
 ---
@@ -693,6 +705,11 @@ These were considered and explicitly **postponed** rather than rejected:
 - **A `--local` no-root mode** for evaluating `subdo` on a laptop without
   sudoers. Genuine usability gap; not built because it touches D1, D3, and
   D7 simultaneously.
-- **Pseudo-TTY for `agent-write`** so it feels exactly like `write(1)`.
-  The conversation flagged this as v2 / "advanced"; the FIFO and tmux
-  patterns cover the use case.
+- **Pseudo-TTY for an `agent-write`-style notify** so it'd feel exactly
+  like `write(1)`. Now doubly moot: (a) the original conversation
+  flagged this as v2 / "advanced" and the FIFO/tmux patterns cover the
+  use case; (b) the `agent-write` shim itself was later removed —
+  `mail(1)` already does async perfectly (`echo "msg" | mail
+  agent_alice` then `subdo agent_alice -- mail`), and `agent-chat`
+  covers the synchronous case. So there's no `agent-write` left for
+  this PTY work to attach to.
