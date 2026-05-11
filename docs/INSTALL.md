@@ -91,10 +91,10 @@ one), see [docs/GUIDE.md § Appendix A](GUIDE.md#appendix-a--push-reference-card
 
 ## Step-by-step install
 
-The two paths share `install.sh` (it copies the same 14 shims either way),
-but they diverge sharply on agent creation: Linux uses real Unix users +
-sudoers; macOS uses a directory-based sandbox with no privileged steps.
-Pick the section for your OS.
+The two paths share `install.sh` (it copies the same 17 binaries +1 alias
+either way), but they diverge sharply on agent creation: Linux uses real
+Unix users + sudoers; macOS uses a directory-based sandbox with no
+privileged steps. Pick the section for your OS.
 
 ### Linux
 

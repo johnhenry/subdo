@@ -50,9 +50,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-# subdo-a2a-handler reads the agent's home and PATH; ProtectHome=read-only
+# agent-a2a-handler reads the agent's home and PATH; ProtectHome=read-only
 # is the right granularity (the agent's ~/.memory writes happen inside
 # the subdo subprocess, which has its own process tree).
 
 # The actual handler invocation. %i is the bare agent name.
-ExecStart=/usr/local/bin/subdo-a2a-handler %i
+ExecStart=/usr/local/bin/agent-a2a-handler %i

@@ -236,24 +236,57 @@ to yours, including over the network if you're brave enough to run fingerd.
 
 ## 2.5 The shim family
 
-The `subdo-*` shims exist for one reason: **to let agents feel like Unix
-users to the system, and let the system's own tools-of-last-resort
-(`finger`, `who`, `id`, `last`, ...) keep working when the "user" is an LLM.**
+The `agent-*` and `subdo-*` shims exist for one reason: **to let agents
+feel like Unix users to the system, and let the system's own
+tools-of-last-resort (`finger`, `who`, `id`, `last`, ...) keep working
+when the "user" is an LLM.**
 
 The conversation called this out as the entire point — *"Unix already solved
 multi-actor systems, just for humans; swap humans for agents and keep the
 primitives."* Each shim corresponds to a system command an admin would
 already type when investigating a problem.
 
-| Shim | Mirrors | Asks |
+The family is two namespaces that pair with each other:
+
+- **`subdo`, `subdo-pause`, `subdo-resume`** — touch the auth/sudoers
+  layer. These are the privileged ops.
+- **`agent-*`** — operate on or as an agent. Read-mostly; never edit
+  sudoers; never need root. Verbs read naturally as "agent &lt;verb&gt;"
+  and most mirror a Unix command of the same role.
+
+Plus one entry point that's neither — **`agnt`** is a git-style
+dispatcher: `agnt foo` looks up `agent-foo` on `$PATH` and exec's it
+([D23](DECISIONS.md#d23--agnt-git-style-dispatcher-not-a-monolithic-binary)).
+Convenience for tab completion and discovery; doesn't add behavior.
+
+### The shims at a glance (17 binaries + 1 alias)
+
+| Shim | Mirrors | Asks / does |
 |---|---|---|
-| `subdo`            | `sudo` / `su -` | "run a command as this agent" |
-| `agent-finger`     | `finger(1)`     | "who is this agent and what is it doing?" |
-| `agent-chat`       | `talk(1)`       | "ask this agent something and wait for the reply" |
-| `agent-broadcast`       | `wall(1)`       | "broadcast this prompt to every agent" |
-| `agent-list`          | `w(1)`          | "what is each agent doing right now?" |
-| `agent-id`         | `id(1)`         | "what does this agent see — uid, env, tools, callers?" |
-| `agent-log`       | `last(1)`       | "what did each agent recently run?" |
+| `subdo`            | `sudo` / `su -`     | "run a command as this agent" |
+| `subdo-pause`      | (sudoers kill switch) | "stop letting anyone subdo into this agent (atomic, reversible)" |
+| `subdo-resume`     | (sudoers kill switch) | "lift the pause" |
+| `agnt`             | `git(1)` dispatcher | `agnt foo` execs `agent-foo` (discovery + UX) |
+| `agent-think`      | (cognition primitive) | the binary every backend implements (the cognition ABI) |
+| `agent-ask`        | symlink → `agent-think` | reads as a verb-object: `subdo agent_alice agent-ask "task"` |
+| `agent-chat`       | `talk(1)`           | "REPL with this agent" (`--session <id>` for memory) |
+| `agent-broadcast`  | `wall(1)`           | "fan a prompt out to every agent" |
+| `agent-list`       | `w(1)`              | "what is each agent doing right now?" |
+| `agent-finger`     | `finger(1)`         | "who is this agent — plan, project, prompt, last login?" |
+| `agent-id`         | `id(1)`             | "what does this agent see — uid, env, tools, callers?" |
+| `agent-log`        | `last(1)`           | "what did each agent recently run?" (needs audit log) |
+| `agent-export`     | `dump(8)`-shaped    | "snapshot this agent's identity to a tarball" |
+| `agent-import`     | `restore(8)`-shaped | "restore from an `agent-export` tarball (sha256-verified)" |
+| `agent-service`    | `systemctl` / `launchctl` | "manage this agent's long-lived worker (start/stop/status/logs)" |
+| `agent-card`       | (A2A v1.0)          | "publish this agent's `agent-card.json`" |
+| `agent-a2a-handler`| (A2A v1.0 inbound)  | per-connection JSON-RPC handler — socket-activated, no daemon (see § 11.5) |
+| `agent-doctor`     | (health check)      | OK/WARN/FAIL per agent with actionable `fix:` hints — **first thing to run when something's off** |
+
+For "drop a note in this agent's inbox, no reply expected", just use plain
+`mail(1)` — agent users have `/var/mail/<name>` like any Unix account.
+Send: `echo "msg" | mail agent_alice`. Read (as the agent): `subdo
+agent_alice -- mail`. We removed an earlier `agent-write` because it was
+just a worse version of `mail`.
 
 For "drop a note in this agent's inbox, no reply expected", just use plain
 `mail(1)` — agent users have `/var/mail/<name>` like any Unix account.

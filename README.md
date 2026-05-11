@@ -234,22 +234,26 @@ agent-broadcast "what's the most likely cause of the 3am latency spike?"
 
 ```
 subdo/
-├── bin/                 # the shim family — see docs/GUIDE.md § 2.5
-│   ├── subdo            # sudo / su -            run as agent w/ login env
-│   ├── agent-finger     # finger(1)              who is this agent, what's its plan
-│   ├── agent-chat       # talk(1)                ask agent, wait for reply (sync)
-│   │   # for async: just use plain mail(1)       echo msg | mail agent_alice
-│   ├── agent-broadcast       # wall(1)                broadcast a prompt to all agents
-│   ├── agent-list          # w(1)                   live status board (last run + plan)
-│   ├── agent-id         # id(1)                  agent's view of itself (env, tools, callers)
-│   ├── agent-log       # last(1)                invocation history (needs audit log)
-│   ├── agent-export   # tar(1)-shaped          capture agent identity to .tar.gz
-│   ├── agent-import    # tar(1)-shaped          restore from snapshot, sha256-verified
-│   ├── agent-service        # systemctl-shaped       start/stop/status/logs for long-lived agent workers
-│   ├── subdo-pause      # sudoers kill switch    temporarily revoke an agent's sudoers grant
-│   ├── subdo-resume     # sudoers kill switch    lift the pause
-│   ├── agent-card       # A2A v1.0 agent card    emit /.well-known/agent-card.json per agent
-│   └── agent-a2a-handler  # A2A v1.0 inbound      per-connection JSON-RPC handler (no daemon, socket-activated)
+├── bin/                 # the shim family (17 binaries + 1 alias) — see docs/GUIDE.md § 2.5
+│   ├── subdo            # sudo / su -            run a command as an agent w/ login env
+│   ├── agnt             # git(1)-style dispatcher  `agnt foo` execs `agent-foo`
+│   ├── agent-think      # cognition ABI primitive  the binary every backend implements
+│   ├── agent-ask        # symlink → agent-think    reads as a verb-object ("subdo alice ask X")
+│   ├── agent-chat       # talk(1)                  REPL with --session; sync exchange
+│   │   # for async, just use plain mail(1)         echo msg | mail agent_alice
+│   ├── agent-broadcast  # wall(1)                  fan a prompt out to many agents
+│   ├── agent-list       # w(1)                     live status board (last run + plan)
+│   ├── agent-finger     # finger(1)                who is this agent, what's its plan
+│   ├── agent-id         # id(1)                    agent's view of itself (env, tools, callers)
+│   ├── agent-log        # last(1)                  invocation history (needs audit log)
+│   ├── agent-export     # dump(8)-shaped           capture agent identity to .tar.gz
+│   ├── agent-import     # restore(8)-shaped        restore from snapshot, sha256-verified
+│   ├── agent-service    # systemctl/launchctl      start/stop/status/logs for long-lived workers
+│   ├── agent-card       # A2A v1.0 agent card      emit /.well-known/agent-card.json per agent
+│   ├── agent-a2a-handler # A2A v1.0 inbound        per-connection JSON-RPC handler (socket-activated, no daemon)
+│   ├── agent-doctor     # health check             OK/WARN/FAIL per agent w/ actionable `fix:` hints
+│   ├── subdo-pause      # sudoers kill switch      temporarily revoke an agent's sudoers grant
+│   └── subdo-resume     # sudoers kill switch      lift the pause
 ├── agents/              # sample agent home-dir templates
 │   ├── alice/           # log analyst — has its own ~/bin tools
 │   ├── bob/             # summarizer
