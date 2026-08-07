@@ -35,7 +35,7 @@ $PROG — create or refresh a real macOS agent user (dscl + sudoers).
 USAGE
   sudo $PROG <user> [--template DIR] [--operator USER] [--shell SHELL]
        [--backend pu.sh|ollama|pi] [--model MODEL]
-       [--no-sudoers] [--no-verify]
+       [--no-sudoers] [--no-verify] [--dry-run]
 
 OPTIONS
   --template DIR    template directory to copy   (default: ./agents/<bare-name>)
@@ -59,6 +59,10 @@ OPTIONS
   --model MODEL     AGENT_MODEL — backend-specific model name
   --no-sudoers      skip /etc/sudoers.d/agent-<bare>
   --no-verify       skip post-install verification
+  --dry-run         print the planned dscl / file / sudoers operations and
+                    exit without changing anything. Needs no root and runs
+                    on any platform — useful to preview a provisioning run,
+                    and how the test suite exercises this script.
   -h, --help
 
 EXAMPLES
@@ -71,17 +75,24 @@ EOF
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
 # --- platform check --------------------------------------------------------
-case "$(uname -s)" in
-  Darwin) ;;
-  Linux)
-    cat <<EOF >&2
+# --dry-run is exempt: it executes nothing, so it stays runnable (and
+# testable) on any platform. Detected before the real arg parse below.
+DRY_RUN_EARLY=0
+for _a in "$@"; do [[ "$_a" == "--dry-run" ]] && DRY_RUN_EARLY=1; done
+
+if [[ "$DRY_RUN_EARLY" == 0 ]]; then
+  case "$(uname -s)" in
+    Darwin) ;;
+    Linux)
+      cat <<EOF >&2
 $PROG: macOS bootstrap; on Linux use:
   sudo scripts/new-agent.sh "${1:-agent_alice}"
 Same shape (real user + sudoers), Linux-native tooling (useradd).
 EOF
-    exit 2 ;;
-  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
-esac
+      exit 2 ;;
+    *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+  esac
+fi
 
 # --- arg parse -------------------------------------------------------------
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
@@ -109,6 +120,12 @@ BACKEND="pu.sh"
 MODEL=""
 WRITE_SUDOERS=1
 DO_VERIFY=1
+DRY_RUN=0
+
+# Directory-service command, indirected so a stub can capture the calls in
+# tests (and so an operator can point it at a non-default dscl). Reads go
+# through it too, so the provisioning flow can be exercised off-macOS.
+DSCL="${DSCL:-dscl}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -119,13 +136,33 @@ while [[ $# -gt 0 ]]; do
     --model)       MODEL="$2"; shift 2 ;;
     --no-sudoers)  WRITE_SUDOERS=0; shift ;;
     --no-verify)   DO_VERIFY=0; shift ;;
+    --dry-run)     DRY_RUN=1; shift ;;
     -h|--help)     usage; exit 0 ;;
     *)             echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
 
+# run — execute a mutating command, or print it under --dry-run.
+# Read-only probes (dscl -read/-list, id, ...) are deliberately NOT routed
+# through this: they must still run so a dry-run reflects real current state.
+run() {
+  if [[ "$DRY_RUN" == 1 ]]; then
+    printf '  would:'; printf ' %q' "$@"; printf '\n'
+    return 0
+  fi
+  "$@"
+}
+
 # --- preflight -------------------------------------------------------------
-[[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+# --dry-run changes nothing, so it deliberately does not require root — that
+# is what makes this path testable at any privilege level (issue #3).
+if [[ "$DRY_RUN" == 1 ]]; then
+  echo "$PROG: --dry-run — no user, file, or sudoers change will be made"
+  OPERATOR="${OPERATOR:-${USER:-operator}}"
+  DO_VERIFY=0   # verification shells into a user that was never created
+else
+  [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+fi
 [[ -d "$TEMPLATE" ]] || {
   if [[ -d "$REPO_ROOT/agents/alice" ]]; then
     echo "  ~ template '$TEMPLATE' not found; falling back to agents/alice"
@@ -177,21 +214,21 @@ HOME_DIR="/Users/$USER_NAME"
 SHARED_GROUP="agents"
 SHARED_DIR="/var/lib/agents/shared"
 
-if ! dscl . -read "/Groups/$SHARED_GROUP" >/dev/null 2>&1; then
+if ! "$DSCL" . -read "/Groups/$SHARED_GROUP" >/dev/null 2>&1; then
   # Pick the first unused GID >= 700 (parallels the user-UID strategy above).
-  next_gid=$(dscl . -list /Groups PrimaryGroupID 2>/dev/null \
+  next_gid=$("$DSCL" . -list /Groups PrimaryGroupID 2>/dev/null \
     | awk '{print $2}' | sort -n \
     | awk '$1>=700 && $1<1000 {seen[$1]=1} END{for (i=700; i<1000; i++) if (!seen[i]) {print i; exit}}')
   : "${next_gid:?$PROG: could not find a free GID in 700-999}"
-  dscl . -create "/Groups/$SHARED_GROUP"
-  dscl . -create "/Groups/$SHARED_GROUP" PrimaryGroupID "$next_gid"
-  dscl . -create "/Groups/$SHARED_GROUP" RealName "Subdo agents (shared workspace)"
+  run "$DSCL" . -create "/Groups/$SHARED_GROUP"
+  run "$DSCL" . -create "/Groups/$SHARED_GROUP" PrimaryGroupID "$next_gid"
+  run "$DSCL" . -create "/Groups/$SHARED_GROUP" RealName "Subdo agents (shared workspace)"
   echo "  + created group '$SHARED_GROUP' (gid=$next_gid)"
 else
   echo "  ~ group '$SHARED_GROUP' exists"
 fi
 
-install -d -m 2770 -o root -g "$SHARED_GROUP" "$SHARED_DIR"
+run install -d -m 2770 -o root -g "$SHARED_GROUP" "$SHARED_DIR"
 echo "  + shared dir: $SHARED_DIR mode=2770 owner=root:$SHARED_GROUP"
 
 # --- 1) user --------------------------------------------------------------
@@ -200,18 +237,18 @@ if id "$USER_NAME" >/dev/null 2>&1; then
   echo "  ~ user '$USER_NAME' exists, refreshing"
 else
   # Pick the first unused UID >= 700 (above macOS daemon range, below 1000).
-  next_uid=$(dscl . -list /Users UniqueID 2>/dev/null \
+  next_uid=$("$DSCL" . -list /Users UniqueID 2>/dev/null \
     | awk '{print $2}' | sort -n \
     | awk '$1>=700 && $1<1000 {seen[$1]=1} END{for (i=700; i<1000; i++) if (!seen[i]) {print i; exit}}')
   : "${next_uid:?$PROG: could not find a free UID in 700-999}"
 
-  dscl . -create "/Users/$USER_NAME"
-  dscl . -create "/Users/$USER_NAME" UserShell    "$SHELL_BIN"
-  dscl . -create "/Users/$USER_NAME" RealName     "Agent ${BARE}"
-  dscl . -create "/Users/$USER_NAME" UniqueID     "$next_uid"
-  dscl . -create "/Users/$USER_NAME" PrimaryGroupID 20         # staff
-  dscl . -create "/Users/$USER_NAME" NFSHomeDirectory "$HOME_DIR"
-  dscl . -create "/Users/$USER_NAME" IsHidden     1            # hide from login window
+  run "$DSCL" . -create "/Users/$USER_NAME"
+  run "$DSCL" . -create "/Users/$USER_NAME" UserShell    "$SHELL_BIN"
+  run "$DSCL" . -create "/Users/$USER_NAME" RealName     "Agent ${BARE}"
+  run "$DSCL" . -create "/Users/$USER_NAME" UniqueID     "$next_uid"
+  run "$DSCL" . -create "/Users/$USER_NAME" PrimaryGroupID 20         # staff
+  run "$DSCL" . -create "/Users/$USER_NAME" NFSHomeDirectory "$HOME_DIR"
+  run "$DSCL" . -create "/Users/$USER_NAME" IsHidden     1            # hide from login window
   # No password set — account is unable to authenticate via password.
   # sudoers gates access from the operator. We deliberately don't run
   # `dscl . -passwd ... '*'` because macOS's password-quality check
@@ -224,9 +261,9 @@ fi
 
 # Idempotent: ensure secondary 'agents' group membership (creates a no-op
 # entry on refresh; dscl rejects re-adding so we check membership first).
-if ! dscl . -read "/Groups/$SHARED_GROUP" GroupMembership 2>/dev/null \
+if ! "$DSCL" . -read "/Groups/$SHARED_GROUP" GroupMembership 2>/dev/null \
      | tr ' ' '\n' | grep -qx "$USER_NAME"; then
-  dscl . -append "/Groups/$SHARED_GROUP" GroupMembership "$USER_NAME"
+  run "$DSCL" . -append "/Groups/$SHARED_GROUP" GroupMembership "$USER_NAME"
   echo "  + added '$USER_NAME' to group '$SHARED_GROUP' (secondary)"
 else
   echo "  ~ '$USER_NAME' already in group '$SHARED_GROUP'"
@@ -234,10 +271,10 @@ fi
 
 # --- 2) home dir ----------------------------------------------------------
 if [[ ! -d "$HOME_DIR" ]]; then
-  mkdir -p "$HOME_DIR"
+  run mkdir -p "$HOME_DIR"
 fi
-chown -R "$USER_NAME:staff" "$HOME_DIR"
-chmod 750 "$HOME_DIR"
+run chown -R "$USER_NAME:staff" "$HOME_DIR"
+run chmod 750 "$HOME_DIR"
 echo "  + home: $HOME_DIR mode=750 owner=$USER_NAME:staff"
 
 # --- 3) template ----------------------------------------------------------
@@ -247,16 +284,16 @@ copied=0
   src="$TEMPLATE/$rel"
   dest="$HOME_DIR/$rel"
   if [[ -d "$src" ]]; then
-    install -m 0755 -d "$dest"
+    run install -m 0755 -d "$dest"
   else
     [[ -e "$dest" ]] && continue
-    install -m 0644 "$src" "$dest"
+    run install -m 0644 "$src" "$dest"
     # `&& cmd` returns nonzero when the test fails; under set -e that
     # would abort the script. The trailing || true is the canonical fix.
-    [[ -x "$src" ]] && chmod 0755 "$dest" || true
+    [[ -x "$src" ]] && run chmod 0755 "$dest" || true
   fi
 done
-chown -R "$USER_NAME:staff" "$HOME_DIR"
+run chown -R "$USER_NAME:staff" "$HOME_DIR"
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
@@ -267,18 +304,24 @@ echo "  + template applied from $TEMPLATE"
 # fixes (--hidethinking, new backends, ...). Remove it; users who *want*
 # a custom override can re-add their own after.
 if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then
-  rm -f "$HOME_DIR/bin/agent-ask"
+  run rm -f "$HOME_DIR/bin/agent-ask"
   echo "  - removed legacy ~/bin/agent-ask (system-wide /usr/local/bin/agent-ask now in use)"
 fi
 
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
-if [[ ! -f "$PROFILE" ]]; then
+if [[ "$DRY_RUN" == 0 && ! -f "$PROFILE" ]]; then
   printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"
-  chown "$USER_NAME:staff" "$PROFILE"
+  run chown "$USER_NAME:staff" "$PROFILE"
 fi
 set_env() {
   local key="$1" val="$2"
+  # These are in-place edits of a file that, under --dry-run, was never
+  # created — report the intent instead of writing.
+  if [[ "$DRY_RUN" == 1 ]]; then
+    printf '  would: set %s="%s" in %s\n' "$key" "$val" "$PROFILE"
+    return 0
+  fi
   if grep -qE "^export $key=" "$PROFILE"; then
     sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$PROFILE" && rm -f "$PROFILE.bak"
   else
@@ -311,7 +354,7 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
   if visudo -cf "$tmp" >/dev/null 2>&1; then
-    install -m 0440 -o root -g wheel "$tmp" "$drop"
+    run install -m 0440 -o root -g wheel "$tmp" "$drop"
     rm -f "$tmp"
     sudoers_path="$drop"
     echo "  + sudoers: $drop  ($OPERATOR -> $USER_NAME, NOPASSWD)"
@@ -386,7 +429,24 @@ fi
 for m in "${verify_msgs[@]}"; do echo "  $m"; done
 echo
 
-if [[ "$verify_ok" == 1 ]]; then
+if [[ "$DRY_RUN" == 1 ]]; then
+  # Never claim success for work that did not happen.
+  cat <<EOF
+✓ dry run complete: nothing was created, copied, or granted.
+
+Re-run without --dry-run (as root) to apply:
+  sudo $PROG $USER_NAME --operator $OPERATOR${WRITE_SUDOERS:+}
+
+Planned state:
+  user    : $USER_NAME (not created)
+  home    : $HOME_DIR
+  shell   : $SHELL_BIN
+  backend : $BACKEND ($MODEL)
+  sudoers : ${sudoers_path:-<none>}
+  template: $TEMPLATE
+EOF
+  exit 0
+elif [[ "$verify_ok" == 1 ]]; then
   cat <<EOF
 ✓ agent ready: $USER_NAME
 

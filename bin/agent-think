@@ -122,12 +122,22 @@ fi
 # --------------------------------------------------------------------------
 if [[ -n "${AGENT_SESSION:-}" ]]; then
   case "$backend" in
-    pi|pu.sh|ds4) : ;;  # native session support, handled below
+    # Native session support, translated in each backend's dispatch below:
+    #   pi / pu.sh        — native session ids
+    #   ds4               — --kv-disk-dir <root>/<id>
+    #   claude / copilot  — --resume <id>
+    #   cursor-agent      — --resume <id>
+    #   codex             — `codex resume <id>` subcommand (not `codex exec`)
+    # The four agentic CLIs landed in #2 with session handling in their case
+    # blocks, but were never added here — so this guard rejected them first
+    # and that code was unreachable. Covered now by test/test_backends.sh.
+    pi|pu.sh|ds4|claude|codex|copilot|cursor-agent) : ;;
     *)
       cat >&2 <<EOF
 $PROG: AGENT_SESSION='$AGENT_SESSION' set, but backend '$backend' has no
 native session mechanism. Either:
-  - switch the agent to a backend with sessions (pi, pu.sh, ds4)
+  - switch the agent to a backend with sessions (pi, pu.sh, ds4, claude,
+    codex, copilot, cursor-agent)
   - drop a custom ~/bin/agent-think that implements sessions for '$backend'
   - call \`agent-think\` directly (stateless) instead of \`agent-think\`
 EOF
