@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# agent-new — create or refresh an agent user (idempotent upsert).
+#
+# Thin dispatcher over scripts/new-agent.sh (Linux) or
+# scripts/new-agent-macos.sh (macOS). All flags pass through unchanged;
+# re-running with different flags updates the agent in place — the
+# underlying scripts are already idempotent. There is no separate
+# `agent-update`: `agent-new` IS the update path. For targeted field
+# edits (just bump the backend, say) use `agent-set` instead.
+#
+# Interactive by default: when stdin is a tty and -y/--non-interactive is
+# absent, prompts for any field not supplied as a flag (name, backend,
+# model, operator) and shows a confirmation summary before executing.
+# Use -y to accept-defaults-and-go, or pipe input (non-tty) for scripts.
+#
+# Auto-elevates: if not root, re-execs under sudo so users don't have to
+# remember which command needs it.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+$PROG — create or refresh an agent user (idempotent upsert)
+
+USAGE
+  $PROG [<user>] [--backend pu.sh|ollama|pi|claude|codex|copilot|cursor-agent|apfel|ds4] [--model MODEL]
+        [--template DIR] [--operator USER] [--shell SHELL]
+        [--no-sudoers] [--no-verify] [-y|--non-interactive]
+
+DESCRIPTION
+  Interactive by default: prompts for any field not given on the command
+  line (when run from a terminal). Use -y / --non-interactive to skip
+  prompts and accept defaults — required when stdin is not a tty.
+
+  Re-running on an existing agent updates affected fields (backend/model
+  /.profile/sudoers) without resetting state — the intended "update"
+  path. Auto-elevates to root via sudo.
+
+EXAMPLES
+  agnt new                                # fully interactive
+  agnt new alice                          # prompts for backend/model/...
+  agnt new alice -y                       # silent, all defaults
+  agnt new bob --backend ollama -y        # silent with overrides
+  agnt new carla --operator deploy --template agents/bob -y
+
+SEE ALSO
+  agnt set <agent> <field>=<value> — targeted field-level edits
+  agnt doctor <agent>              — verify the agent's state
+EOF
+}
+
+# ── arg parse (capture, then forward) ────────────────────────────────────
+USER_NAME=""
+BACKEND=""
+MODEL=""
+OPERATOR=""
+TEMPLATE=""
+SHELL_BIN=""
+NO_SUDOERS=0
+NO_VERIFY=0
+INTERACTIVE=1
+FORCE_SELF=0
+
+# If stdin isn't a tty we can't prompt — default to non-interactive.
+[[ -t 0 ]] || INTERACTIVE=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)            usage; exit 0 ;;
+    -y|--non-interactive|--yes) INTERACTIVE=0; shift ;;
+    -i|--interactive)     INTERACTIVE=1; shift ;;
+    --backend)            BACKEND="$2"; shift 2 ;;
+    --model)              MODEL="$2"; shift 2 ;;
+    --operator)           OPERATOR="$2"; shift 2 ;;
+    --template)           TEMPLATE="$2"; shift 2 ;;
+    --shell)              SHELL_BIN="$2"; shift 2 ;;
+    --no-sudoers)         NO_SUDOERS=1; shift ;;
+    --no-verify)          NO_VERIFY=1; shift ;;
+    --force-self)         FORCE_SELF=1; shift ;;
+    --)                   shift; break ;;
+    -*)                   echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
+    *)
+      if [[ -z "$USER_NAME" ]]; then
+        USER_NAME="$1"; shift
+      else
+        echo "$PROG: unexpected positional '$1'" >&2; exit 2
+      fi ;;
+  esac
+done
+
+# ── interactive prompts ──────────────────────────────────────────────────
+# Prompt only for fields the user didn't supply. All prompts read from
+# /dev/tty so they survive `agnt new | tee log` etc.
+ask() {
+  # ask VAR "prompt" "default"
+  local __var="$1" __prompt="$2" __default="$3" __reply
+  if [[ "$INTERACTIVE" == 0 ]]; then
+    printf -v "$__var" '%s' "$__default"
+    return
+  fi
+  if [[ -n "$__default" ]]; then
+    printf '%s [%s]: ' "$__prompt" "$__default" > /dev/tty
+  else
+    printf '%s: ' "$__prompt" > /dev/tty
+  fi
+  IFS= read -r __reply < /dev/tty || __reply=""
+  printf -v "$__var" '%s' "${__reply:-$__default}"
+}
+
+ask_enum() {
+  # ask_enum VAR "prompt" "default" "a b c"
+  local __var="$1" __prompt="$2" __default="$3" __choices="$4" __reply
+  if [[ "$INTERACTIVE" == 0 ]]; then
+    printf -v "$__var" '%s' "$__default"
+    return
+  fi
+  while :; do
+    printf '%s {%s} [%s]: ' "$__prompt" "${__choices// /|}" "$__default" > /dev/tty
+    IFS= read -r __reply < /dev/tty || __reply=""
+    __reply="${__reply:-$__default}"
+    for c in $__choices; do
+      if [[ "$c" == "$__reply" ]]; then
+        printf -v "$__var" '%s' "$__reply"
+        return
+      fi
+    done
+    printf '  not one of: %s\n' "$__choices" > /dev/tty
+  done
+}
+
+# 1. agent name (positional). Strip an agent_ prefix if the user typed it,
+#    we'll re-add for the bootstrap call.
+if [[ -z "$USER_NAME" ]]; then
+  ask USER_NAME "Agent username (e.g. donna)" ""
+  [[ -n "$USER_NAME" ]] || { echo "$PROG: agent name required" >&2; exit 2; }
+fi
+# No prefix coercion: agents are regular Unix users. `agnt new donna`
+# creates `donna`. The bootstrap script still accepts legacy `agent_*`
+# names and falls back to the agents/<bare> template for them.
+
+# Refuse to operate on the invoking user — running the bootstrap on your
+# own account would chmod 700 your home, drop agent template files in,
+# patch your .profile, and write a sudoers drop-in for you. All reversible
+# but rarely intended. --force-self overrides.
+invoker="${SUDO_USER:-$USER}"
+if [[ "$USER_NAME" == "$invoker" && "$FORCE_SELF" != 1 ]]; then
+  cat >&2 <<EOF
+$PROG: refusing to bootstrap '$USER_NAME' — that's the invoking user.
+       Running this on your own account would chmod 700 \$HOME, drop
+       template files into it, patch ~/.profile, and write a sudoers
+       drop-in granting yourself access to yourself.
+       Pick a different name, or pass --force-self if you really mean it.
+EOF
+  exit 2
+fi
+
+# 2. backend
+if [[ -z "$BACKEND" ]]; then
+  ask_enum BACKEND "Cognition backend" "pu.sh" "pu.sh ollama pi claude codex copilot cursor-agent apfel ds4"
+fi
+
+# 3. model — leave empty to let the bootstrap script pick the per-platform
+#    default for the chosen backend. Duplicating that table here invited
+#    drift between Linux/macOS (e.g. pi → ollama/qwen3:0.6b vs qwen3:0.6b).
+if [[ -z "$MODEL" ]]; then
+  ask MODEL "Model (blank = backend default)" ""
+fi
+
+# 4. operator — who'll be allowed to subdo into this agent.
+if [[ -z "$OPERATOR" ]]; then
+  default_op="${SUDO_USER:-$USER}"
+  ask OPERATOR "Operator (who can subdo into this agent)" "$default_op"
+fi
+
+# ── confirmation summary ─────────────────────────────────────────────────
+if [[ "$INTERACTIVE" == 1 ]]; then
+  cat > /dev/tty <<EOF
+
+Plan:
+  user      $USER_NAME
+  backend   $BACKEND
+  model     ${MODEL:-<backend default>}
+  operator  $OPERATOR
+  template  ${TEMPLATE:-<default: agents/$USER_NAME>}
+  sudoers   $( [[ "$NO_SUDOERS" == 1 ]] && echo "skip" || echo "write /etc/sudoers.d/$USER_NAME (or refresh legacy agent-* drop-in)" )
+  verify    $( [[ "$NO_VERIFY"  == 1 ]] && echo "skip" || echo "run" )
+
+EOF
+  printf 'Proceed? [Y/n]: ' > /dev/tty
+  IFS= read -r reply < /dev/tty || reply=""
+  case "${reply:-y}" in
+    y|Y|yes|YES) ;;
+    *) echo "$PROG: aborted" > /dev/tty; exit 1 ;;
+  esac
+fi
+
+# ── resolve bootstrap script ─────────────────────────────────────────────
+here="$(cd "$(dirname "$0")" && pwd)"
+case "$(uname -s)" in
+  Linux)  script="new-agent.sh" ;;
+  Darwin) script="new-agent-macos.sh" ;;
+  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+esac
+
+bootstrap=""
+for candidate in \
+  "${SUBDO_REPO:-}/scripts/$script" \
+  "$here/../scripts/$script" \
+  "/usr/local/share/subdo/scripts/$script"
+do
+  [[ -n "$candidate" && -x "$candidate" ]] || continue
+  bootstrap="$candidate"
+  break
+done
+
+if [[ -z "$bootstrap" ]]; then
+  cat >&2 <<EOF
+$PROG: bootstrap script '$script' not found.
+
+Looked in:
+  \$SUBDO_REPO/scripts/$script   (\$SUBDO_REPO=${SUBDO_REPO:-<unset>})
+  $here/../scripts/$script
+  /usr/local/share/subdo/scripts/$script
+
+If you installed from a worktree, set SUBDO_REPO to the repo root.
+EOF
+  exit 1
+fi
+
+# ── assemble bootstrap argv ──────────────────────────────────────────────
+args=("$USER_NAME" --backend "$BACKEND" --operator "$OPERATOR")
+[[ -n "$MODEL"     ]] && args+=(--model "$MODEL")
+[[ -n "$TEMPLATE"  ]] && args+=(--template "$TEMPLATE")
+[[ -n "$SHELL_BIN" ]] && args+=(--shell "$SHELL_BIN")
+[[ "$NO_SUDOERS" == 1 ]] && args+=(--no-sudoers)
+[[ "$NO_VERIFY"  == 1 ]] && args+=(--no-verify)
+
+# ── auto-elevate and exec ────────────────────────────────────────────────
+if [[ "$EUID" -ne 0 ]]; then
+  exec sudo -E "$bootstrap" "${args[@]}"
+fi
+exec "$bootstrap" "${args[@]}"

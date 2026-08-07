@@ -58,14 +58,12 @@ git clone https://github.com/johnhenry/subdo.git && cd subdo
 # Read every shim's --help (they don't need to be installed):
 for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 
-# Walk the included sample agents (no /home/agent_*, no sudo, nothing installed):
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-list
+# See what subdo would run, without running it:
+bash bin/subdo --dry-run "$USER" -- env
 
-# Run the full smoke test (32 tests, 0 deps beyond bash):
+# Run the full smoke test (0 deps beyond bash, no root):
 bash scripts/check.sh
-# → ✓ all checks passed (122 total)
+# → ✓ all checks passed (124 total)
 ```
 
 If those work, the rest of the install will too.
@@ -168,10 +166,8 @@ subdo agent_alice agent-ask "say hi in five words"
 ```
 
 Per-user (no-root) install: `PREFIX=$HOME/.local ./install.sh` for the
-shims only. To run agents without `sudoers`/real users, use the eval-mode
-`local` backend explicitly: `SUBDO_BACKEND=local subdo <name> ...` with
-the agent dir under `$SUBDO_AGENT_DIR`. Useful for quick iteration; not a
-production setup.
+shims only. Running agents still needs real Unix users and a sudoers
+drop-in — use the bootstrap script for your platform below.
 
 Two scripts, one per platform — same security model:
 
@@ -273,8 +269,8 @@ subdo/
 │   ├── TROUBLESHOOTING.md  # organised by error-string you actually see
 │   └── DECISIONS.md     # design rationale: 17 decisions with rejected alternatives
 ├── test/
-│   ├── test_subdo.sh    # 8 tests for subdo
-│   ├── test_shims.sh    # 27 tests for the shim family
+│   ├── test_subdo.sh    # tests for subdo
+│   ├── test_helpers.sh  # install/uninstall/new-agent/check smoke tests
 │   └── test_doclinks.sh # markdown-link lint
 ├── install.sh
 ├── uninstall.sh
@@ -305,7 +301,7 @@ For a brand-new install, read in this order:
 ## Status
 
 Pre-1.0. Tested on Linux (Debian/Ubuntu/Arch) and macOS (zsh + bash users).
-35 smoke tests across `test/test_subdo.sh` and `test/test_shims.sh`; 82
+Smoke tests in `test/test_subdo.sh` and `test/test_helpers.sh`; 124
 cross-cutting checks in `scripts/check.sh`. Examples assume `pu.sh`
 (install: `curl -sL pu.dev/pu.sh -o /usr/local/bin/pu.sh && chmod +x …`)
 and, where flagged, `pi`. Adapt to whichever versions you have installed

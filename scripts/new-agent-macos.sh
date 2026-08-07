@@ -86,9 +86,23 @@ esac
 # --- arg parse -------------------------------------------------------------
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 USER_NAME="$1"; shift
-BARE="${USER_NAME#agent_}"
+# BARE is the identity label used for AGENT_NAME and template lookup.
+# Historically the convention was `agent_<bare>` (e.g. agent_alice → alice);
+# now agents are regular users with no prefix required. BARE = literal user
+# for new-style agents (donna → donna); the legacy strip is left in only as
+# a fallback for the template-dir lookup below.
+BARE="$USER_NAME"
 
-TEMPLATE="$REPO_ROOT/agents/$BARE"
+# Template lookup: prefer agents/<user> for new-style agents; fall back to
+# agents/<stripped> so legacy `agent_alice → agents/alice` keeps resolving.
+if [[ -d "$REPO_ROOT/agents/$USER_NAME" ]]; then
+  TEMPLATE="$REPO_ROOT/agents/$USER_NAME"
+elif [[ -d "$REPO_ROOT/agents/${USER_NAME#agent_}" ]]; then
+  TEMPLATE="$REPO_ROOT/agents/${USER_NAME#agent_}"
+  BARE="${USER_NAME#agent_}"   # match the template's bare name
+else
+  TEMPLATE="$REPO_ROOT/agents/$USER_NAME"  # will fail preflight w/ clear error
+fi
 OPERATOR="${SUDO_USER:-}"
 SHELL_BIN="/bin/bash"
 BACKEND="pu.sh"
@@ -140,13 +154,17 @@ if [[ -z "$MODEL" ]]; then
     pi)     MODEL="qwen3:0.6b" ;;
     apfel)  MODEL="apple-on-device" ;;
     ds4)    MODEL="deepseek-v4-flash" ;;
+    claude) MODEL="claude-sonnet-4-6" ;;
+    codex)  MODEL="gpt-5.1-codex" ;;
+    copilot) MODEL="" ;;                # copilot picks its own default
+    cursor-agent) MODEL="" ;;
     *)      echo "$PROG: unknown backend '$BACKEND'" >&2; exit 2 ;;
   esac
 fi
 
 case "$BACKEND" in
-  pu.sh|ollama|pi|apfel|ds4) ;;
-  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi|apfel|ds4)" >&2; exit 2 ;;
+  pu.sh|ollama|pi|apfel|ds4|claude|codex|copilot|cursor-agent) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (pu.sh|ollama|pi|apfel|ds4|claude|codex|copilot|cursor-agent)" >&2; exit 2 ;;
 esac
 
 HOME_DIR="/Users/$USER_NAME"
@@ -281,7 +299,15 @@ echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 # --- 6) sudoers -----------------------------------------------------------
 sudoers_path=""
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
-  drop="/etc/sudoers.d/agent-$BARE"
+  # Sudoers drop-in: filename is the username itself, matching the
+  # "agents are regular users" model. Keep the legacy `agent-<bare>`
+  # filename if it already exists so an in-place refresh doesn't leave
+  # a stale duplicate.
+  if [[ -f "/etc/sudoers.d/agent-$BARE" ]]; then
+    drop="/etc/sudoers.d/agent-$BARE"
+  else
+    drop="/etc/sudoers.d/$USER_NAME"
+  fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
   if visudo -cf "$tmp" >/dev/null 2>&1; then
@@ -381,7 +407,7 @@ Tear down with:
   sudo dscl . -delete /Users/$USER_NAME
   sudo dscl . -delete /Groups/$SHARED_GROUP GroupMembership $USER_NAME 2>/dev/null || true
   sudo rm -rf $HOME_DIR
-  sudo rm -f /etc/sudoers.d/agent-$BARE
+  sudo rm -f /etc/sudoers.d/$USER_NAME /etc/sudoers.d/agent-$BARE
   # Shared workspace ($SHARED_DIR) and the '$SHARED_GROUP' group itself
   # are NOT removed — other agents may still depend on them.
 EOF

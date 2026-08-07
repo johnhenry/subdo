@@ -11,7 +11,7 @@
 #   bash scripts/check.sh --quick   # skip slow checks
 #
 # Designed to run anywhere the repo lives — does not require root, does not
-# require a real /home/agent_* setup (uses SUBDO_AGENT_DIR fixtures).
+# require any real agent users to be provisioned.
 
 set -uo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
@@ -98,7 +98,6 @@ done
 # Run it separately: `bash test/test_helpers.sh`.
 section "Test suites"
 check "test/test_subdo.sh"   bash test/test_subdo.sh
-check "test/test_shims.sh"   bash test/test_shims.sh
 
 # 5. Doc links resolve. ---------------------------------------------------
 if [[ "$QUICK" == 0 ]]; then

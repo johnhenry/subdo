@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# agent-set — targeted field updates on an existing agent.
+#
+# `agent-new` is the upsert path (it re-runs the full bootstrap). When you
+# only want to flip one field on a live agent — bump the backend, replace
+# the system prompt, change the .plan — `agent-set` is the surgical tool.
+# It edits files in the agent's home directly and exits.
+#
+# Syntax mirrors shell assignment so multiple fields compose:
+#   agent-set alice backend=ollama model=qwen3:0.6b
+#   agent-set bob   prompt=./prompts/bob.md plan="reviewing PRs today"
+#
+# Auto-elevates to root: agent homes are 700 + owned by the agent, so an
+# operator-side process can't write them without sudo.
+
+set -euo pipefail
+PROG="${0##*/}"
+
+# Fields the user is allowed to set. Each entry is "key:kind" where kind is
+# one of: env-string, env-enum, file-copy, file-text.
+#   env-string  → export KEY="VAL" in .profile (any value)
+#   env-enum    → like env-string but VAL must match a whitelist
+#   file-copy   → copy a file from VAL into $HOME/<dest>
+#   file-text   → write VAL verbatim into $HOME/<dest>
+declare -A FIELDS=(
+  [backend]="env-enum:AGENT_BACKEND:pu.sh,ollama,pi,claude,codex,copilot,cursor-agent,apfel,ds4"
+  [model]="env-string:AGENT_MODEL"
+  [provider]="env-enum:AGENT_PROVIDER:openai,ollama,anthropic"
+  [prompt]="file-copy:.pu_prompt"
+  [agents]="file-copy:AGENTS.md"
+  [plan]="file-text:.plan"
+  [project]="file-text:.project"
+)
+
+usage() {
+  cat <<EOF
+$PROG — targeted field updates on an existing agent
+
+USAGE
+  $PROG <agent> <field>=<value> [<field>=<value> ...]
+  $PROG --list-fields
+  $PROG -h | --help
+
+DESCRIPTION
+  Updates one or more fields on an existing agent in place. Unlike
+  'agent-new' (which re-runs the full bootstrap), this only touches the
+  field you name. Auto-elevates to root.
+
+FIELDS
+  backend=<name>      AGENT_BACKEND in .profile
+                      (pu.sh|ollama|pi|claude|codex|copilot|cursor-agent|apfel|ds4)
+  model=<name>        AGENT_MODEL in .profile    (backend-specific)
+  provider=<name>     AGENT_PROVIDER in .profile (openai|ollama|anthropic)
+  prompt=<file|->     copy <file> to ~/.pu_prompt (use '-' for stdin)
+  agents=<file|->     copy <file> to ~/AGENTS.md  (use '-' for stdin)
+  plan=<text>         write <text> verbatim to ~/.plan
+  project=<text>      write <text> verbatim to ~/.project
+
+EXAMPLES
+  agnt set alice backend=ollama model=qwen3:0.6b
+  agnt set bob   plan="reviewing PRs for ship/no-ship today"
+  echo "You are a syslog analyzer." | agnt set carla prompt=-
+
+  # Combine multiple edits atomically:
+  agnt set dave backend=pi model=ollama/qwen3:0.6b provider=ollama
+
+SEE ALSO
+  agnt new <user>             create or refresh an agent
+  agnt finger <agent>         inspect current state
+EOF
+}
+
+list_fields() {
+  local k
+  printf '%-12s  %s\n' "FIELD" "TARGET"
+  for k in backend model provider prompt agents plan project; do
+    printf '%-12s  %s\n' "$k" "${FIELDS[$k]}"
+  done
+}
+
+case "${1:-}" in
+  ''|-h|--help) usage; exit 0 ;;
+  --list-fields) list_fields; exit 0 ;;
+esac
+
+agent="$1"; shift
+[[ $# -gt 0 ]] || { usage >&2; exit 2; }
+
+# Strip a single optional --force-self anywhere in the remaining argv.
+FORCE_SELF=0
+new_args=()
+for a in "$@"; do
+  if [[ "$a" == "--force-self" ]]; then FORCE_SELF=1; else new_args+=("$a"); fi
+done
+set -- ${new_args[@]+"${new_args[@]}"}
+
+invoker="${SUDO_USER:-$USER}"
+if [[ "$agent" == "$invoker" && "$FORCE_SELF" != 1 ]]; then
+  # Self-target: agent-set's operations are additive + reversible (no
+  # chmod, no sudoers, no group changes — just .profile env appends and
+  # text/file writes under $HOME). Soft-confirm instead of refusing.
+  printf '%s: target is the invoking user (%s). This will:\n' "$PROG" "$agent" >&2
+  for a in "$@"; do
+    printf '  - apply %s\n' "$a" >&2
+  done
+  if [[ -t 0 ]]; then
+    printf 'Proceed? [y/N]: ' >&2
+    IFS= read -r reply < /dev/tty || reply=""
+    case "$reply" in
+      y|Y|yes|YES) ;;
+      *) echo "$PROG: aborted" >&2; exit 1 ;;
+    esac
+  else
+    cat >&2 <<EOF
+$PROG: refusing to edit '$agent' non-interactively. Either run from a
+       terminal to confirm, or pass --force-self to skip the prompt.
+EOF
+    exit 2
+  fi
+fi
+
+# Resolve agent's home dir + ownership.
+case "$(uname -s)" in
+  Darwin)
+    home="$(dscl . -read "/Users/$agent" NFSHomeDirectory 2>/dev/null \
+      | awk '/NFSHomeDirectory:/ {print $2}')"
+    owner_group="staff"
+    ;;
+  Linux)
+    home="$(getent passwd "$agent" 2>/dev/null | cut -d: -f6)"
+    owner_group="$agent"
+    ;;
+  *) echo "$PROG: unsupported platform '$(uname -s)'" >&2; exit 2 ;;
+esac
+
+if [[ -z "$home" || ! -d "$home" ]]; then
+  echo "$PROG: agent '$agent' has no resolvable home dir" >&2
+  exit 1
+fi
+
+# Auto-elevate; agent home is mode 700, so we need root to write.
+# Pass --force-self through: any self-guard prompt already happened above
+# (or the parent was invoked with --force-self), so the post-sudo child
+# must not re-prompt.
+if [[ "$EUID" -ne 0 ]]; then
+  exec sudo -E "$0" "$agent" --force-self "$@"
+fi
+
+profile="$home/.profile"
+
+# Ensure .profile exists so set_env has something to edit.
+if [[ ! -f "$profile" ]]; then
+  printf 'export AGENT_NAME="%s"\n' "$agent" > "$profile"
+  chown "$agent:$owner_group" "$profile"
+  chmod 0644 "$profile"
+fi
+
+# Mirrors the set_env helper in scripts/new-agent*.sh so behavior matches.
+set_env() {
+  local key="$1" val="$2"
+  if grep -qE "^export $key=" "$profile"; then
+    sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$profile" \
+      && rm -f "$profile.bak"
+  else
+    printf 'export %s="%s"\n' "$key" "$val" >> "$profile"
+  fi
+}
+
+write_file() {
+  local dest="$1" mode="$2"; shift 2
+  local content="$1"
+  printf '%s' "$content" > "$dest"
+  chown "$agent:$owner_group" "$dest"
+  chmod "$mode" "$dest"
+}
+
+copy_file() {
+  local src="$1" dest="$2"
+  if [[ "$src" == "-" ]]; then
+    cat > "$dest"
+  else
+    [[ -f "$src" ]] || { echo "$PROG: source file not found: $src" >&2; return 1; }
+    install -m 0644 "$src" "$dest"
+  fi
+  chown "$agent:$owner_group" "$dest"
+}
+
+changes=0
+errors=0
+
+for arg in "$@"; do
+  if [[ "$arg" != *=* ]]; then
+    echo "$PROG: bad assignment '$arg' (expected key=value)" >&2
+    errors=$((errors+1)); continue
+  fi
+  key="${arg%%=*}"
+  val="${arg#*=}"
+
+  spec="${FIELDS[$key]:-}"
+  if [[ -z "$spec" ]]; then
+    echo "$PROG: unknown field '$key' (try '$PROG --list-fields')" >&2
+    errors=$((errors+1)); continue
+  fi
+
+  kind="${spec%%:*}"
+  rest="${spec#*:}"
+
+  case "$kind" in
+    env-string)
+      env_key="$rest"
+      set_env "$env_key" "$val"
+      echo "  ~ .profile: $env_key=\"$val\""
+      changes=$((changes+1)) ;;
+    env-enum)
+      env_key="${rest%%:*}"
+      allowed="${rest#*:}"
+      if ! grep -qE "(^|,)$val(,|$)" <<<"$allowed"; then
+        echo "$PROG: $key='$val' not in {$allowed}" >&2
+        errors=$((errors+1)); continue
+      fi
+      set_env "$env_key" "$val"
+      echo "  ~ .profile: $env_key=\"$val\""
+      changes=$((changes+1)) ;;
+    file-copy)
+      dest="$home/$rest"
+      if copy_file "$val" "$dest"; then
+        echo "  + $dest  (← ${val/#-/stdin})"
+        changes=$((changes+1))
+      else
+        errors=$((errors+1))
+      fi ;;
+    file-text)
+      dest="$home/$rest"
+      write_file "$dest" 0644 "$val"
+      echo "  + $dest  (${#val} bytes)"
+      changes=$((changes+1)) ;;
+    *)
+      echo "$PROG: internal: unknown kind '$kind' for field '$key'" >&2
+      errors=$((errors+1)) ;;
+  esac
+done
+
+echo
+if [[ "$errors" -gt 0 ]]; then
+  echo "$PROG: $changes change(s) applied, $errors error(s)" >&2
+  exit 1
+fi
+echo "$PROG: $changes change(s) applied to $agent"
+exit 0

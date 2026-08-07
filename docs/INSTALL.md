@@ -26,10 +26,10 @@ exactly what's happening.
 
 | Component | Linux | macOS | Notes |
 |---|:---:|:---:|---|
-| `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (Linux default), `su -` (Linux as root), `local` (auto-selected on macOS when `SUBDO_AGENT_DIR` is set). |
-| `agent-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch; honor `SUBDO_AGENT_DIR` for portable evaluation. |
+| `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (default), `su -` (when root). |
+| `agent-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch over real Unix users. |
 | `scripts/new-agent.sh`        | ✅ | ❌ | Linux bootstrap: `useradd` + sudoers + verify. The script detects macOS and points at the macOS bootstrap. |
-| `scripts/new-agent-macos.sh`  | ❌ | ✅ | macOS bootstrap: agent dir under `$SUBDO_AGENT_DIR`, no real user, no sudoers. |
+| `scripts/new-agent-macos.sh`  | ❌ | ✅ | macOS bootstrap: `dscl` + sudoers + verify. Same shape as Linux. |
 | `scripts/setup-pi-ollama.sh`  | ✅ | ✅ | Registers an `ollama` provider in pi's `models.json`; pure jq + `ollama list`. |
 | `examples/15_systemd_unit.service`     | ✅ | ❌ | systemd is Linux-only; macOS uses launchd. |
 | `examples/04_watcher_inotify.sh`       | ✅ | ⚠️  | `inotifywait` is Linux; the script auto-detects `fswatch` on macOS. |
@@ -182,16 +182,9 @@ sudo chmod 600 /Users/agent_alice/.pu.env
 subdo agent_alice agent-ask "say hi in five words"
 ```
 
-**No-root variant.** If you can't `sudo`, use eval mode:
-```bash
-PREFIX=$HOME/.local ./install.sh
-mkdir -p ~/agents-eval && cp -r agents/. ~/agents-eval/
-SUBDO_BACKEND=local SUBDO_AGENT_DIR=~/agents-eval agent-ask alice "..."
-```
-The `local` backend runs as you with the agent's `.profile` sourced and
-`HOME` pointed at the agent dir. No sudoers, no real Unix user, no
-operator-to-agent boundary. Useful for iterating on dotfiles; not a
-production setup.
+<!-- The `local` backend / SUBDO_AGENT_DIR eval flow was retired. Agents are
+     real Unix users on both platforms; use the bootstrap scripts above. -->
+
 
 **What each macOS-specific script does:**
 
@@ -332,13 +325,7 @@ bash bin/subdo --dry-run $USER -- env
 # Read the help for every shim:
 for s in bin/subdo*; do echo "=== $s ==="; bash "$s" --help; echo; done
 
-# Inspect the included sample agents (treats agents/ as if it were /home):
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/subdo --list
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-finger alice
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-list
-SUBDO_AGENT_DIR="$PWD/agents" bash bin/agent-id alice
-
-# Run the test suite — 32 tests, no root, no LLM API keys
+# Run the test suite — no root required (--dry-run paths only)
 bash scripts/check.sh
 ```
 

@@ -12,7 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo agnt agent-think agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor subdo-pause subdo-resume)
+SHIMS=(subdo agnt agent-think agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor agent-new agent-set subdo-pause subdo-resume)
 
 # Aliases: friendlier names that point at one of the SHIMS via symlink.
 # `agent-ask` is the user-facing reading of `agent-think` — same binary,
@@ -94,32 +94,30 @@ echo
 case "$(uname -s)" in
   Darwin)
     cat <<EOF
-Next steps (macOS — no useradd / no sudoers):
+Next steps (macOS):
   1. Verify              : subdo --version && subdo --help
-  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_shims.sh
-  3. Persistent agent dir: echo 'export SUBDO_AGENT_DIR="\$HOME/agents-eval"' >> ~/.zshrc
+  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_helpers.sh
+  3. Install sudoers     : sudo install -m 0440 -o root -g wheel \\
+                              examples/sudoers.d-agents /etc/sudoers.d/agents
+                           sudo visudo -c
   4. Pick a backend:
      • ollama (local)    : brew install --cask ollama && ollama serve &
                            ollama pull qwen3:0.6b
                            scripts/setup-pi-ollama.sh
-                           scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
+                           sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
      • pu.sh (cloud)     : curl -sL pu.dev/pu.sh -o $PREFIX/bin/pu.sh && chmod +x $PREFIX/bin/pu.sh
-                           scripts/new-agent-macos.sh agent_alice --backend pu.sh
-                           echo 'OPENAI_API_KEY=sk-…' > ~/agents-eval/agent_alice/.pu.env
-                           chmod 600 ~/agents-eval/agent_alice/.pu.env
+                           sudo scripts/new-agent-macos.sh agent_alice --backend pu.sh
+                           echo 'OPENAI_API_KEY=sk-…' | sudo tee /Users/agent_alice/.pu.env
+                           sudo chmod 600 /Users/agent_alice/.pu.env
   5. First call          : subdo agent_alice agent-ask "hello"
-                           (auto-selects backend=local on macOS — no sudo,
-                            no sudoers; runs as you with the agent's
-                            .profile sourced and HOME pointed at the agent dir)
-
-  For multi-user isolation, deploy on Linux (sudo, real Unix users, sudoers).
+                           (uses sudo -iu, same as Linux)
 EOF
     ;;
   *)
     cat <<EOF
 Next steps (Linux):
   1. Verify              : subdo --version && subdo --help
-  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_shims.sh
+  2. Run smoke tests     : bash test/test_subdo.sh && bash test/test_helpers.sh
   3. Install sudoers     : sudo install -m 0440 -o root -g root \\
                               examples/sudoers.d-agents /etc/sudoers.d/agents
                            sudo visudo -c

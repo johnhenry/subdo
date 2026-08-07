@@ -21,7 +21,7 @@ for shim in \
     agent-ask agent-think agent-chat agent-broadcast agent-a2a-handler \
     agent-finger agent-id agent-list agent-log \
     agent-export agent-import agent-service agent-card \
-    agent-doctor \
+    agent-doctor agent-new agent-set \
     subdo-pause subdo-resume; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
