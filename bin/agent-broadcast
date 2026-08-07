@@ -61,7 +61,9 @@ agents=()
 if [[ -n "$ONLY" ]]; then
   IFS=',' read -r -a bares <<<"$ONLY"
   for b in "${bares[@]}"; do
-    case "$b" in agent_*) agents+=("$b") ;; *) agents+=("agent_$b") ;; esac
+    # Use the literal name; agents are regular Unix users. Legacy
+    # `agent_*` names also pass through verbatim.
+    agents+=("$b")
   done
 else
   while IFS=$'\t' read -r u _; do agents+=("$u"); done < <("$DIR/subdo" --list)

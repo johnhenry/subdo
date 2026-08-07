@@ -87,8 +87,20 @@ esac
 
 USER="$1"; shift
 
-BARE="${USER#agent_}"                            # alice from agent_alice
-TEMPLATE="$REPO_ROOT/agents/$BARE"
+# BARE is the identity label used for AGENT_NAME and template lookup.
+# Historically the convention was `agent_<bare>` (e.g. agent_alice → alice);
+# now agents are regular users with no prefix required. BARE = literal user
+# for new-style agents; legacy strip kept as a template-dir fallback only.
+BARE="$USER"
+
+if [[ -d "$REPO_ROOT/agents/$USER" ]]; then
+  TEMPLATE="$REPO_ROOT/agents/$USER"
+elif [[ -d "$REPO_ROOT/agents/${USER#agent_}" ]]; then
+  TEMPLATE="$REPO_ROOT/agents/${USER#agent_}"
+  BARE="${USER#agent_}"   # match the template's bare name
+else
+  TEMPLATE="$REPO_ROOT/agents/$USER"  # fails preflight with clear error
+fi
 OPERATOR="${SUDO_USER:-$USER}"
 SHELL_BIN="/usr/sbin/nologin"
 BACKEND="pu.sh"
@@ -111,8 +123,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$BACKEND" in
-  pu.sh|ollama|pi|apfel|ds4) ;;
-  *) echo "$PROG: unknown backend '$BACKEND' (use pu.sh|ollama|pi|apfel|ds4)" >&2; exit 2 ;;
+  pu.sh|ollama|pi|apfel|ds4|claude|codex|copilot|cursor-agent) ;;
+  *) echo "$PROG: unknown backend '$BACKEND' (pu.sh|ollama|pi|apfel|ds4|claude|codex|copilot|cursor-agent)" >&2; exit 2 ;;
 esac
 if [[ -z "$MODEL" ]]; then
   case "$BACKEND" in
@@ -121,12 +133,27 @@ if [[ -z "$MODEL" ]]; then
     pi)     MODEL="ollama/qwen3:0.6b" ;;
     apfel)  MODEL="apple-on-device" ;;   # purely informational; apfel ignores it
     ds4)    MODEL="deepseek-v4-flash" ;; # purely informational; ds4 only runs this
+    claude) MODEL="claude-sonnet-4-6" ;;
+    codex)  MODEL="gpt-5.1-codex" ;;
+    copilot) MODEL="" ;;                # copilot picks its own default
+    cursor-agent) MODEL="" ;;
   esac
 fi
 
 # --- preflight -------------------------------------------------------------
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
-[[ -d "$TEMPLATE" ]] || { echo "$PROG: template not found: $TEMPLATE" >&2; exit 1; }
+if [[ ! -d "$TEMPLATE" ]]; then
+  # Mirror the macOS bootstrap: fall back to agents/alice as the default
+  # template when the user-specific one is missing. Agents are regular
+  # users; not every new agent will ship with a pre-baked template dir.
+  if [[ -d "$REPO_ROOT/agents/alice" ]]; then
+    echo "  ~ template '$TEMPLATE' not found; falling back to agents/alice"
+    TEMPLATE="$REPO_ROOT/agents/alice"
+  else
+    echo "$PROG: template not found: $TEMPLATE (and no agents/alice fallback)" >&2
+    exit 1
+  fi
+fi
 command -v useradd >/dev/null || { echo "$PROG: useradd(8) not found" >&2; exit 1; }
 command -v visudo  >/dev/null || { echo "$PROG: visudo not found"  >&2; exit 1; }
 
@@ -224,7 +251,11 @@ echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 # --- 4) sudoers -----------------------------------------------------------
 sudoers_path=""
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
-  drop="/etc/sudoers.d/agent-$BARE"
+  if [[ -f "/etc/sudoers.d/agent-$BARE" ]]; then
+    drop="/etc/sudoers.d/agent-$BARE"
+  else
+    drop="/etc/sudoers.d/$USER"
+  fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER" > "$tmp"
   if visudo -cf "$tmp" >/dev/null; then
@@ -258,7 +289,7 @@ else
     verify_msgs+=("subdo not found in PATH or $REPO_ROOT/bin — run install.sh first")
   else
     # 5a) home dir resolves
-    if SUBDO_AGENT_DIR="$(dirname "$HOME_DIR")" "$SUBDO_BIN" --list 2>/dev/null | grep -q "^$USER\b"; then
+    if "$SUBDO_BIN" --list 2>/dev/null | grep -q "^$USER\b"; then
       verify_msgs+=("subdo --list sees the agent")
     else
       verify_ok=0

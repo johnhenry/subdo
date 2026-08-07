@@ -48,9 +48,9 @@ Re-clone the repo and re-run install.sh. If it persists, file an issue with
 
 ### `macOS detected — bootstrap is Linux-only`
 
-Expected on macOS. See [INSTALL.md § macOS](INSTALL.md#macos--evaluation-only)
-for the evaluation flow using `SUBDO_AGENT_DIR`. For real agent deployment
-you need Linux.
+Expected on macOS. Use `scripts/new-agent-macos.sh` (or `agnt new`) — it
+provisions a real macOS user via `dscl` + writes the same sudoers drop-in
+as the Linux flow.
 
 ---
 
@@ -124,8 +124,10 @@ read the verification block at the end.
 The script ran but verification failed. Read the messages above the `✗`
 line — they'll say which of these is wrong:
 
-- `subdo --list does NOT see agent_alice` → home dir not in `/home/` and
-  `SUBDO_AGENT_DIR` not set. Fix the home location.
+- `subdo --list does NOT see agent_alice` → the user exists but the home
+  dir lacks `.pu_prompt`/`AGENTS.md`/`.plan` (the marker files that
+  identify a directory as an agent home), or the home dir is outside
+  `/home` and `/Users`.
 - `subdo --dry-run failed` → the operator user can't `sudo -iu agent_alice`.
   Sudoers is wrong. Run `sudo -ln` to confirm.
 - `login env did NOT set AGENT_NAME` → the template didn't get copied or
@@ -295,21 +297,21 @@ Substitute `xargs -P N` for simpler cases (see
 Run each suite individually to localise the failure:
 
 ```bash
-bash test/test_subdo.sh    # 8 tests
-bash test/test_shims.sh    # 27 tests
+bash test/test_subdo.sh     # subdo's own behaviour
+bash test/test_helpers.sh   # install/uninstall/new-agent/check
 ```
 
 Then run the failing suite with `-x`:
 
 ```bash
-bash -x test/test_shims.sh 2>&1 | grep -E 'FAIL|^\+ check' | head -40
+bash -x test/test_subdo.sh 2>&1 | grep -E 'FAIL|^\+ check' | head -40
 ```
 
 Most-likely causes:
 
 - bash too old (`bash --version` should report 4.0+)
-- `getent` not present (you're on macOS — that's fine, the shims have a
-  fallback that uses `SUBDO_AGENT_DIR` and `/Users` lookups)
+- `getent` not present (you're on macOS — that's fine, the shims fall back
+  to scanning `/Users` directly)
 - a stale `~/.cache/subdo/` from a prior install
 
 ### Tests pass locally but fail in CI

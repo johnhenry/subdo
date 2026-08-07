@@ -111,8 +111,7 @@ case "$(uname -s)" in
     [[ "$rc" == 2 ]] && ok "macOS: real invocation exits 2" || bad "macOS exit" "rc=$rc"
     if [[ "$out" == *"macOS detected"* ]]; then ok "macOS: prints platform message"; else bad "macOS msg" ""; fi
     # As of 953b04c the macOS branch points at scripts/new-agent-macos.sh
-    # (which does the same dscl+sudoers flow as Linux's useradd) instead
-    # of recommending the SUBDO_AGENT_DIR sandbox.
+    # (which does the same dscl+sudoers flow as Linux's useradd).
     if [[ "$out" == *"new-agent-macos.sh"* ]]; then ok "macOS: points at new-agent-macos.sh"; else bad "macOS bootstrap hint" ""; fi
     ;;
   Linux)
