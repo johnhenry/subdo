@@ -12,7 +12,7 @@ set -euo pipefail
 
 PREFIX="${PREFIX:-/usr/local}"
 SRC="$(cd "$(dirname "$0")" && pwd)/bin"
-SHIMS=(subdo agnt agent-think agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor subdo-pause subdo-resume)
+SHIMS=(subdo agnt agent-think agent-chat agent-broadcast agent-a2a-handler agent-finger agent-id agent-list agent-log agent-export agent-import agent-service agent-card agent-doctor agent-new agent-set subdo-pause subdo-resume)
 
 # Aliases: friendlier names that point at one of the SHIMS via symlink.
 # `agent-ask` is the user-facing reading of `agent-think` — same binary,
