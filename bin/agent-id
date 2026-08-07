@@ -49,9 +49,7 @@ done
 # Resolve identity facts. Avoid actually launching subdo (which would log/audit);
 # we want a read-only inspection, so use getent + filesystem reads.
 home=""
-if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$AGENT" ]]; then
-  home="$SUBDO_AGENT_DIR/$AGENT"
-elif h="$(getent passwd "$AGENT" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
+if h="$(getent passwd "$AGENT" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
   home="$h"
 else
   for r in /home /Users; do

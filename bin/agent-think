@@ -38,7 +38,8 @@ USAGE
   $PROG -h|--help
 
 ENV (set in the agent's .profile, sourced by subdo)
-  AGENT_BACKEND  pu.sh | ollama | pi | apfel | ds4    (required)
+  AGENT_BACKEND  pu.sh | ollama | pi | apfel | ds4
+                 | claude | codex | copilot | cursor-agent    (required)
   AGENT_MODEL    backend-specific model name
                    pu.sh   → gpt-5.5, gpt-4o, claude-sonnet-4-5, ...
                    ollama  → qwen3:0.6b, llama3.2, mistral-small3.2:24b, ...
@@ -341,6 +342,107 @@ case "$backend" in
     exec ds4 "${flags[@]}" "$prompt"
     ;;
 
+  claude)
+    # Tier 3: Anthropic's Claude Code. Agentic loop (plans + tool use +
+    # file edits) via the `claude` CLI's print mode (-p).
+    command -v claude >/dev/null 2>&1 || {
+      echo "$PROG: claude not on PATH (curl -fsSL https://claude.ai/install.sh | bash, or npm i -g @anthropic-ai/claude-code)" >&2
+      exit 127
+    }
+    flags=(-p)
+    [[ "${AGENT_BARE:-0}" == 1 ]] && flags+=(--bare)
+    [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--append-system-prompt "$AGENT_SYSTEM")
+    [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
+    [[ -n "${AGENT_ALLOWED_TOOLS:-}"    ]] && flags+=(--allowedTools    "$AGENT_ALLOWED_TOOLS")
+    [[ -n "${AGENT_DISALLOWED_TOOLS:-}" ]] && flags+=(--disallowedTools "$AGENT_DISALLOWED_TOOLS")
+    # Sessions: AGENT_SESSION → --resume <id>. Don't clobber explicit --resume in argv.
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      has_resume=0
+      for arg in "$@"; do
+        case "$arg" in --resume|-r|--continue|-c) has_resume=1 ;; esac
+      done
+      (( has_resume )) || flags+=(--resume "$AGENT_SESSION")
+    fi
+    # Permission gating: bypassPermissions ONLY when explicitly opted in.
+    if [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]]; then
+      flags+=(--permission-mode bypassPermissions)
+    elif [[ "${AGENT_BARE:-0}" == 1 ]]; then
+      flags+=(--permission-mode dontAsk)
+    fi
+    exec claude "${flags[@]}" "$@"
+    ;;
+
+  codex)
+    # Tier 3: OpenAI Codex CLI. Agentic loop via `codex exec` (non-interactive).
+    # Sessions resumable via `codex resume <id>`; we map AGENT_SESSION → that.
+    command -v codex >/dev/null 2>&1 || {
+      echo "$PROG: codex not on PATH (npm i -g @openai/codex)" >&2
+      exit 127
+    }
+    flags=()
+    [[ -n "${AGENT_MODEL:-}" ]] && flags+=(--model "$AGENT_MODEL")
+    # Codex sandbox modes: read-only | workspace-write | danger-full-access.
+    # Default to workspace-write (safe-ish, matches most agentic use). Override
+    # with AGENT_CODEX_SANDBOX. Set AGENT_DANGEROUS_AUTO_APPROVE=1 for full.
+    sandbox="${AGENT_CODEX_SANDBOX:-workspace-write}"
+    [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && sandbox="danger-full-access"
+    flags+=(--sandbox "$sandbox")
+    [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--instructions "$AGENT_SYSTEM")
+    # Build the task: argv + optional stdin (codex exec wants the prompt
+    # as a single positional, not via --pipe).
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+    if [[ -n "${AGENT_SESSION:-}" ]]; then
+      exec codex resume "$AGENT_SESSION" "${flags[@]}" -- "$prompt"
+    fi
+    exec codex exec "${flags[@]}" -- "$prompt"
+    ;;
+
+  copilot)
+    # Tier 3: GitHub Copilot CLI (the standalone agentic CLI, NOT `gh copilot`).
+    # Installed via `npm i -g @github/copilot` or the official installer.
+    # Non-interactive invocation: `copilot exec "<task>"` (matches its
+    # /plan + /fleet agentic loop but headless). Sessions: --resume <id>.
+    command -v copilot >/dev/null 2>&1 || {
+      echo "$PROG: copilot not on PATH (npm i -g @github/copilot, or: curl -fsSL https://gh.io/copilot-install | bash)" >&2
+      exit 127
+    }
+    flags=()
+    [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
+    [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--system "$AGENT_SYSTEM")
+    [[ -n "${AGENT_SESSION:-}" ]] && flags+=(--resume "$AGENT_SESSION")
+    # Auto-approve gating. Copilot's default requires per-tool approval;
+    # AGENT_DANGEROUS_AUTO_APPROVE=1 turns on its autopilot mode.
+    [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--autopilot)
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+    exec copilot exec "${flags[@]}" -- "$prompt"
+    ;;
+
+  cursor-agent)
+    # Tier 3: Cursor's headless agent CLI. Invoked as `cursor-agent` (NOT
+    # `agent` — that name collides with cursor-agent's own ~/.local/bin/agent
+    # symlink, which is exactly why this repo's dispatcher is `agnt`).
+    command -v cursor-agent >/dev/null 2>&1 || {
+      echo "$PROG: cursor-agent not on PATH (install Cursor; cursor-agent ships in its CLI bundle)" >&2
+      exit 127
+    }
+    flags=(-p)
+    [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
+    [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--system-prompt "$AGENT_SYSTEM")
+    [[ -n "${AGENT_SESSION:-}" ]] && flags+=(--resume "$AGENT_SESSION")
+    [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--auto-approve)
+    task="$*"
+    if [[ -t 0 ]]; then prompt="$task"
+    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+    exec cursor-agent "${flags[@]}" "$prompt"
+    ;;
+
   llama-cli|llamafile)
     # Tier 1 local backends — preserved for air-gapped use.
     command -v "$backend" >/dev/null 2>&1 || {
@@ -367,7 +469,8 @@ case "$backend" in
     cat >&2 <<EOF
 $PROG: unknown AGENT_BACKEND='$backend'
 
-Known: pu.sh, ollama, pi, apfel, ds4, llama-cli, llamafile
+Known: pu.sh, ollama, pi, apfel, ds4, claude, codex, copilot, cursor-agent,
+       llama-cli, llamafile
 
 For a backend not in this list, drop a custom \`~/bin/agent-think\` in the
 agent's home — it will shadow this dispatcher. See examples/agent-think/ for

@@ -13,16 +13,13 @@
 #
 # Usage:
 #   agent-finger <user>
-#   agent-finger --all          (every agent under /home or SUBDO_AGENT_DIR)
+#   agent-finger --all          (every agent under /home or /Users)
 
 set -euo pipefail
 
 # Locate an agent's home dir using subdo's same lookup order.
 resolve_home() {
   local user="$1" h r
-  if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$user" ]]; then
-    echo "$SUBDO_AGENT_DIR/$user"; return
-  fi
   if h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
     echo "$h"; return
   fi
@@ -55,11 +52,9 @@ show_one() {
   # Canonical finger view first (the real tool if present, fallback otherwise).
   #
   # Subtlety: macOS finger writes "no such user" to *stderr* and exits 0
-  # when the user isn't in passwd. Eval-mode agents (under SUBDO_AGENT_DIR
-  # without a real Unix user — see `subdo`'s `local` backend, c. 1cdde0e)
-  # always hit this path. Plain `finger ... || fallback` doesn't trigger
-  # the fallback because finger exited 0. So: capture stdout, check
-  # whether finger had anything useful to say, and fall back if not.
+  # when the user isn't in passwd. Plain `finger ... || fallback` doesn't
+  # trigger the fallback because finger exited 0. So: capture stdout,
+  # check whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
     finger_out="$(finger "$user" 2>/dev/null || true)"
     if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
@@ -92,7 +87,7 @@ agent-finger — finger(1) for agents
 
 USAGE
   agent-finger <user>     show one agent's identity, plan, project, prompt
-  agent-finger --all      walk every agent under /home or \$SUBDO_AGENT_DIR
+  agent-finger --all      walk every agent under /home or /Users
   agent-finger -h|--help
 
 Reads ~user/.plan, ~user/.project, ~user/.pu_prompt, ~user/AGENTS.md, and

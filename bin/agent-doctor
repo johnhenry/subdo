@@ -159,17 +159,9 @@ check_agent() {
     [[ -z "$home_dir" ]] && home_dir="$(dscl . -read "/Users/$agent" NFSHomeDirectory 2>/dev/null | awk '/^NFSHomeDirectory:/ {print $2}' || true)"
     [[ -z "$home_dir" ]] && home_dir="$(eval echo "~$agent" 2>/dev/null || true)"
   else
-    # Eval-mode agent (no real user) — look under SUBDO_AGENT_DIR or repo agents/.
-    for try in "${SUBDO_AGENT_DIR:-}/$agent" "${SUBDO_AGENT_DIR:-}/$bare" "$HOME/agents-eval/$agent"; do
-      [[ -n "$try" && -d "$try" ]] && home_dir="$try" && break
-    done
-    if [[ -n "$home_dir" ]]; then
-      warn "no Unix user '$agent' — eval-mode agent (home: $home_dir)"
-    else
-      fail "no Unix user '$agent' and no eval-mode home found"
-      fix "create with \`sudo scripts/new-agent.sh $agent\` (Linux) or new-agent-macos.sh (macOS)"
-      return
-    fi
+    fail "no Unix user '$agent'"
+    fix "create with \`agnt new $agent\` (or scripts/new-agent.sh / new-agent-macos.sh)"
+    return
   fi
 
   # 2. Home dir + perms.
@@ -283,7 +275,7 @@ check_agent() {
       ok "subdo --list sees this agent"
     else
       warn "subdo --list does not see '$agent'"
-      fix "verify SUBDO_AGENT_DIR or that the user is real and has /home/$agent or /Users/$agent"
+      fix "verify the user is real and has /home/$agent or /Users/$agent (and at least one of .pu_prompt/AGENTS.md/.plan)"
     fi
     # Optional dry-run as the operator.
     if subdo --dry-run "$agent" -- env >/dev/null 2>&1; then

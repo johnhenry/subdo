@@ -56,7 +56,6 @@ EXAMPLES
 
 NOTES
   - Read-only. Does not modify any agent state.
-  - Honours SUBDO_AGENT_DIR for non-/home installs.
   - The card is generated *at request time* — no cache, no daemon.
 EOF
 }
@@ -94,9 +93,6 @@ fi
 # --- helpers -------------------------------------------------------------
 home_of() {
   local user="$1" h r
-  if [[ -n "${SUBDO_AGENT_DIR:-}" && -d "$SUBDO_AGENT_DIR/$user" ]]; then
-    echo "$SUBDO_AGENT_DIR/$user"; return 0
-  fi
   if h="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)" && [[ -n "$h" && -d "$h" ]]; then
     echo "$h"; return 0
   fi
