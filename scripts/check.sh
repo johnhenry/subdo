@@ -97,7 +97,12 @@ done
 # We deliberately do NOT invoke it from here — that would recurse infinitely.
 # Run it separately: `bash test/test_helpers.sh`.
 section "Test suites"
-check "test/test_subdo.sh"   bash test/test_subdo.sh
+check "test/test_subdo.sh"           bash test/test_subdo.sh
+# Backend dispatch runs against fake CLIs placed on PATH; macOS provisioning
+# runs against a stubbed dscl in --dry-run. Neither needs root, a real
+# agentic CLI, or macOS — check.sh's "runs anywhere" guarantee holds.
+check "test/test_backends.sh"        bash test/test_backends.sh
+check "test/test_macos_provision.sh" bash test/test_macos_provision.sh
 
 # 5. Doc links resolve. ---------------------------------------------------
 if [[ "$QUICK" == 0 ]]; then

@@ -116,9 +116,15 @@ case "$(uname -s)" in
     ;;
   Linux)
     # Need root to actually create a user; just verify preflight.
-    bash scripts/new-agent.sh agent_alice 2>&1 | head -3 | grep -q "must run as root" \
-      && ok "Linux non-root: refuses with 'must run as root'" \
-      || bad "Linux non-root refusal" ""
+    # Capture first, then match: under `set -o pipefail` the pipeline would
+    # inherit new-agent.sh's exit 1 (the very refusal being tested) and report
+    # a false FAIL even when the message is correct.
+    nonroot_out="$(bash scripts/new-agent.sh agent_alice 2>&1 || true)"
+    if [[ "$nonroot_out" == *"must run as root"* ]]; then
+      ok "Linux non-root: refuses with 'must run as root'"
+    else
+      bad "Linux non-root refusal" "$nonroot_out"
+    fi
     ;;
 esac
 
