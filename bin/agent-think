@@ -146,6 +146,23 @@ EOF
 fi
 
 # --------------------------------------------------------------------------
+# Prompt assembly — for backends that take one prompt string rather than a
+# separate stdin/argv split. argv = task, stdin = optional context; the
+# result lands in $prompt. The separator goes in only when there are two
+# parts to separate: stdin is often a non-tty with nothing on it (systemd,
+# cron, pipelines), and that must not leave a dangling "---" on the task.
+# --------------------------------------------------------------------------
+read_prompt() {
+  local task="$*" body=""
+  [[ -t 0 ]] || body="$(cat)"
+  if [[ -n "$task" && -n "$body" ]]; then
+    prompt="$task"$'\n\n---\n'"$body"
+  else
+    prompt="$task$body"
+  fi
+}
+
+# --------------------------------------------------------------------------
 # Dispatch
 # --------------------------------------------------------------------------
 case "$backend" in
@@ -180,17 +197,7 @@ case "$backend" in
 
     # Stitch task (argv) and context (stdin) into a single prompt for
     # `ollama run`, which doesn't have a separate stdin/argv split.
-    task="$*"
-    if [[ -t 0 ]]; then
-      prompt="$task"
-    else
-      body="$(cat)"
-      if [[ -n "$task" ]]; then
-        prompt="$task"$'\n\n---\n'"$body"
-      else
-        prompt="$body"
-      fi
-    fi
+    read_prompt "$@"
 
     # ollama's CLI took a system-prompt flag in some versions; for
     # portability we prefix the system prompt onto the user prompt.
@@ -294,12 +301,10 @@ case "$backend" in
     if [[ -n "${AGENT_APFEL_SERVER:-}" ]]; then
       command -v curl >/dev/null 2>&1 || { echo "$PROG: curl required for apfel server mode" >&2; exit 127; }
       command -v jq   >/dev/null 2>&1 || { echo "$PROG: jq required for apfel server mode" >&2; exit 127; }
-      task="$*"
-      if [[ -t 0 ]]; then user_msg="$task"
-      else body="$(cat)"; user_msg="${task:+$task$'\n\n---\n'}$body"; fi
-      [[ -n "$user_msg" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+      read_prompt "$@"
+      [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
       sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
-      payload=$(jq -cn --arg s "$sys" --arg u "$user_msg" \
+      payload=$(jq -cn --arg s "$sys" --arg u "$prompt" \
         '{model:"apple-foundationmodel", messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
       auth_hdr=()
       [[ -n "${AGENT_APFEL_TOKEN:-}" ]] && auth_hdr=(-H "Authorization: Bearer $AGENT_APFEL_TOKEN")
@@ -317,9 +322,7 @@ case "$backend" in
         echo "$PROG: apfel not on PATH (brew install apfel; needs macOS 26 + Apple Silicon)" >&2
         exit 127
       }
-      task="$*"
-      if [[ -t 0 ]]; then prompt="$task"
-      else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+      read_prompt "$@"
       [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
       exec apfel "$prompt"
     fi
@@ -345,9 +348,7 @@ case "$backend" in
       flags+=(--kv-disk-dir "$kv_dir")
     fi
     [[ -n "${AGENT_DS4_CTX:-}" ]] && flags+=(--ctx "$AGENT_DS4_CTX")
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    read_prompt "$@"
     [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
     exec ds4 "${flags[@]}" "$prompt"
     ;;
@@ -400,9 +401,7 @@ case "$backend" in
     [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--instructions "$AGENT_SYSTEM")
     # Build the task: argv + optional stdin (codex exec wants the prompt
     # as a single positional, not via --pipe).
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
     if [[ -n "${AGENT_SESSION:-}" ]]; then
       exec codex resume "$AGENT_SESSION" "${flags[@]}" -- "$prompt"
@@ -426,9 +425,7 @@ case "$backend" in
     # Auto-approve gating. Copilot's default requires per-tool approval;
     # AGENT_DANGEROUS_AUTO_APPROVE=1 turns on its autopilot mode.
     [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--autopilot)
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
     exec copilot exec "${flags[@]}" -- "$prompt"
     ;;
@@ -446,9 +443,7 @@ case "$backend" in
     [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--system-prompt "$AGENT_SYSTEM")
     [[ -n "${AGENT_SESSION:-}" ]] && flags+=(--resume "$AGENT_SESSION")
     [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--auto-approve)
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
     exec cursor-agent "${flags[@]}" "$prompt"
     ;;
@@ -463,9 +458,7 @@ case "$backend" in
     max="${AGENT_MAX_TOKENS:-512}"
     temp="${AGENT_TEMPERATURE:-0.2}"
 
-    task="$*"
-    if [[ -t 0 ]]; then prompt="$task"
-    else body="$(cat)"; prompt="${task:+$task$'\n\n---\n'}$body"; fi
+    read_prompt "$@"
 
     if [[ "$backend" == "llama-cli" ]]; then
       exec llama-cli -m "$LOCAL_MODEL" --system-prompt "$sys" \

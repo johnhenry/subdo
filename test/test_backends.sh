@@ -24,7 +24,7 @@ pass=0
 # --- fake backend CLIs ----------------------------------------------------
 FAKEBIN="$(mktemp -d)"
 trap 'rm -rf "$FAKEBIN"' EXIT
-for cli in claude codex copilot cursor-agent; do
+for cli in claude codex copilot cursor-agent ollama apfel ds4 llama-cli llamafile; do
   cat > "$FAKEBIN/$cli" <<'EOF'
 #!/usr/bin/env bash
 # Fake agentic CLI: echo the invocation so tests can assert on it.
@@ -34,6 +34,13 @@ printf '\n'
 EOF
   chmod +x "$FAKEBIN/$cli"
 done
+# Fake curl for apfel's server mode: reply with the user message it was sent.
+cat > "$FAKEBIN/curl" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do [[ "$1" == -d ]] && payload="$2"; shift; done
+jq -c '{choices:[{message:{content:.messages[1].content}}]}' <<<"$payload"
+EOF
+chmod +x "$FAKEBIN/curl"
 
 # Run agent-think with the fakes first on PATH. stdin defaults to /dev/null so
 # the not-a-tty branch produces an empty body unless a test pipes something.
@@ -166,19 +173,62 @@ has   "cursor-agent: AGENT_SESSION -> --resume" "[--resume] [s1]"       "$out"
 # =========================================================================
 echo
 echo "-- prompt assembly --"
-# NOTE: these assert containment, not exact equality, because a task with
-# EMPTY-but-not-a-tty stdin currently yields a dangling "\n\n---\n" suffix
-# (`${task:+$task$'\n\n---\n'}$body` appends the separator even when $body is
-# empty). That affects 7 sites in agent-think, including backends outside this
-# issue's scope, so it is filed separately rather than fixed here.
-for b in codex copilot cursor-agent; do
+# Exact match on the final prompt argument. The separator belongs only between
+# two non-empty parts: a task with empty-but-not-a-tty stdin (systemd, cron,
+# pipelines) must arrive as the bare task, with no trailing "---" (issue #5).
+last_arg() { # desc, wanted prompt, output — the prompt is every fake's last [arg]
+  if [[ "$3" == *" [$2]" ]]; then ok "$1"
+  else bad "$1" "expected last arg $(printf %q "[$2]") in: $(printf %q "$3")"; fi
+}
+export AGENT_MODEL=m LOCAL_MODEL=m   # ollama and llama-cli/llamafile need one
+for b in codex copilot cursor-agent apfel ds4 llamafile; do
+  out="$(AGENT_BACKEND=$b think 'TASK')"
+  last_arg "$b: argv-only, empty stdin -> bare task" "TASK" "$out"
+
   out="$(AGENT_BACKEND=$b think_stdin 'CONTEXT' 'TASK')"
-  has "$b: argv+stdin merged with --- separator" "[TASK"$'\n\n---\n'"CONTEXT]" "$out"
+  last_arg "$b: argv+stdin merged with --- separator" "TASK"$'\n\n---\n'"CONTEXT" "$out"
 
   out="$(AGENT_BACKEND=$b think_stdin 'CONTEXT')"
-  has "$b: stdin-only prompt" "[CONTEXT]" "$out"
+  last_arg "$b: stdin-only prompt" "CONTEXT" "$out"
+done
 
-  # Empty argv AND empty stdin is an invocation error, not a silent no-op.
+# ollama prefixes the system prompt; llama-cli has flags after the prompt.
+export AGENT_SYSTEM=S
+both="TASK"$'\n\n---\n'"CONTEXT"
+for want in "TASK" "$both" "CONTEXT"; do
+  case "$want" in
+    TASK)    args=(TASK); input="" ;;
+    CONTEXT) args=();     input="CONTEXT" ;;
+    *)       args=(TASK); input="CONTEXT" ;;
+  esac
+  label="$(printf %q "$want")"
+  out="$(AGENT_BACKEND=ollama think_stdin "$input" ${args[@]+"${args[@]}"})"
+  last_arg "ollama: prompt is exactly $label" "S"$'\n\n'"$want" "$out"
+  out="$(AGENT_BACKEND=llama-cli think_stdin "$input" ${args[@]+"${args[@]}"})"
+  has "llama-cli: prompt is exactly $label" "[-p] [$want] [-n]" "$out"
+done
+unset AGENT_SYSTEM
+
+# apfel server mode sends the prompt as JSON; the fake curl echoes the
+# payload's user message back as the model's reply.
+if command -v jq >/dev/null 2>&1; then
+  export AGENT_APFEL_SERVER=http://127.0.0.1:9/v1
+  out="$(AGENT_BACKEND=apfel think 'TASK')"
+  [[ "$out" == "TASK" ]] && ok "apfel server: argv-only, empty stdin -> bare task" \
+    || bad "apfel server: argv-only, empty stdin -> bare task" "got: $(printf %q "$out")"
+  out="$(AGENT_BACKEND=apfel think_stdin 'CONTEXT' 'TASK')"
+  [[ "$out" == "$both" ]] && ok "apfel server: argv+stdin merged with --- separator" \
+    || bad "apfel server: argv+stdin merged with --- separator" "got: $(printf %q "$out")"
+  exits "apfel server: empty input -> exit 126" 126 \
+    env AGENT_BACKEND=apfel PATH="$FAKEBIN:$PATH" "$THINK" </dev/null
+  unset AGENT_APFEL_SERVER
+else
+  echo "  skip apfel server mode (no jq)"
+fi
+unset AGENT_MODEL LOCAL_MODEL
+
+# Empty argv AND empty stdin is an invocation error, not a silent no-op.
+for b in codex copilot cursor-agent; do
   exits "$b: empty input -> exit 126" 126 \
     env AGENT_BACKEND=$b PATH="$FAKEBIN:$PATH" "$THINK" </dev/null
 done
