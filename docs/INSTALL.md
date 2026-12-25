@@ -177,12 +177,31 @@ the system configuration instead. The repository is a flake with a module:
 Each agent takes the options of `scripts/new-agent.sh`: `operator`, `backend`,
 `model`, `template` and `shell`. `operator` has no default; `null` writes no
 sudo rule. The module creates what the script creates: the user with a group of
-its own and a home with mode 700, the `agents` group, `/var/lib/agents/shared`,
-the files of the template, and one sudo rule per agent,
+its own (`subdo-<agent>`) and a home with mode 700, the `agents` group,
+`/var/lib/agents/shared`, the files of the template, and one sudo rule per agent,
 `<operator> ALL=(<agent>) NOPASSWD: ALL`.
+
+Names. An operator can do everything as the agent, so the agent has to be a new
+account, and the module refuses anything else:
+
+- A name whose user is declared anywhere else in the configuration, by you or by
+  NixOS (`root`, `nobody`, `sshd`, ...). This also means that you cannot add to
+  the agent's account through `users.users.<agent>`.
+- A name that a service with `DynamicUser` would use.
+- A name that already exists on the machine without being an agent: made with
+  `useradd`, known through LDAP, or declared until now. The configuration builds,
+  but switching to it stops before anything is changed. `NIXOS_NO_CHECK=1` skips
+  this check. If you remove that user to reuse the name, remove its home and
+  other files too: NixOS gives the name its old uid again.
+- An operator that is not declared in `users.users`, or that is itself an agent.
+- A name longer than 25 characters.
+
+The name of an existing group (`wheel`, `docker`) is fine. The agent's own group
+is `subdo-wheel`, so it gets nothing from rules or files for `wheel`.
 
 What is different from the script:
 
+- **The agent's group is `subdo-<agent>`**, not `<agent>`, for the reason above.
 - **The login shell is bash, not `nologin`.** `sudo -i`, which subdo uses, runs
   the command through the login shell, and `nologin` refuses it. The account
   has no password, and sshd is told to refuse agents (`DenyUsers`).
@@ -202,8 +221,10 @@ API keys go in the agent's home, as below, never in the configuration: that
 ends up in the Nix store, which every user can read. The backends' own commands
 (`pu.sh`, `ollama`, ...) are not installed by the module.
 
-`nix flake check` builds the package and runs `nix/test.nix`, a virtual machine
-that checks the users, the exact sudo rules, and who can reach whom.
+`nix flake check` builds the package and runs the tests in `nix/`: which
+configurations are refused (`test-eval.nix`), and two virtual machines that check
+the users, the exact sudo rules and who can reach whom (`test.nix`), and agents
+with names that already mean something (`test-names.nix`).
 
 ### macOS
 

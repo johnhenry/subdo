@@ -22,6 +22,8 @@
       checks = forAll (pkgs: {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.subdo;
         module = pkgs.testers.runNixOSTest ./nix/test.nix;
+        module-names = pkgs.testers.runNixOSTest ./nix/test-names.nix;
+        module-eval = import ./nix/test-eval.nix { inherit nixpkgs pkgs; };
       });
     };
 }

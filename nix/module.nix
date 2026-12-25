@@ -1,6 +1,6 @@
 # Declares agent users: what scripts/new-agent.sh does with useradd and
 # /etc/sudoers.d, as NixOS configuration.
-{ config, lib, pkgs, ... }:
+{ config, options, lib, pkgs, ... }:
 
 let
   inherit (lib) mkOption types;
@@ -118,6 +118,42 @@ let
     ${lib.optionalString (lib.elem a.backend [ "ollama" "pi" ]) "set_env AGENT_PROVIDER ollama"}
   '';
 
+  # The agent's own group. Not just the agent's name: an agent called "wheel" or
+  # "docker" would then be in that group, with its sudo rules and files. Those
+  # can name a group that is declared nowhere, so looking for a clash is not
+  # enough.
+  groupOf = user:
+    if lib.stringLength user <= 25 then "subdo-${user}"
+    else throw "programs.subdo.agents.${user}: the name is longer than 25 characters (its group is subdo-<name>, and NixOS allows 31).";
+
+  # Where users.users.<name> or users.groups.<name> is defined. This module
+  # defines each agent's once, so more than one means that the name is taken.
+  # The merged value does not show that, and neither does a missing uid or gid.
+  definitions = option: name:
+    map (d: d.file) (lib.filter
+      (d: d.value ? ${name} && isDefined d.value.${name})
+      option.definitionsWithLocations);
+  # Not under a false mkIf.
+  isDefined = v:
+    let type = v._type or null; in
+    if type == "if" then v.condition && isDefined v.content
+    else if type == "merge" then lib.any isDefined v.contents
+    else if type == "override" || type == "order" then isDefined v.content
+    else true;
+  takenBy = option: name: lib.concatStringsSep ", "
+    (lib.unique (lib.remove (toString ./module.nix) (definitions option name)));
+  definedOnce = option: name: lib.length (definitions option name) == 1;
+  # Accounts have a `name` that can differ from the attribute's.
+  otherWithName = set: name: lib.attrNames (lib.filterAttrs (key: v: key != name && v.name == name) set);
+
+  # systemd runs a DynamicUser service as an existing user of that name.
+  isTrue = v: lib.elem v [ true 1 "1" "yes" "true" "on" "y" "t" ];
+  dynamicUnits = user: lib.attrNames (lib.filterAttrs
+    (unit: s: isTrue (s.serviceConfig.DynamicUser or false) && (s.serviceConfig.User or (lib.head (lib.splitString "@" unit))) == user)
+    config.systemd.services);
+
+  declaredUsers = map (u: u.name) (lib.filter (u: u.enable) (lib.attrValues config.users.users));
+
   granted = lib.filterAttrs (_: a: a.operator != null) cfg.agents;
 in
 {
@@ -156,26 +192,73 @@ in
         message = "programs.subdo.agents: '${user}' is not a plain lower-case user name.";
       }
       {
-        assertion = user != "root" && config.users.users.${user}.uid != 0;
+        assertion = user != "root" && (config.users.users.${user}.uid or null) != 0;
         message = "programs.subdo.agents.${user}: root cannot be an agent; its operator would get root.";
       }
       {
-        assertion = a.operator != user;
-        message = "programs.subdo.agents.${user}: an agent cannot be its own operator.";
+        assertion = definedOnce options.users.users user && otherWithName config.users.users user == [ ];
+        message = "programs.subdo.agents.${user}: the user '${user}' is also declared in ${
+          let files = takenBy options.users.users user; in if files == "" then "users.users" else files
+        }. An agent needs an account of its own: its operator can do everything as that user. Choose another name.";
+      }
+      {
+        assertion = definedOnce options.users.groups (groupOf user) && otherWithName config.users.groups (groupOf user) == [ ];
+        message = "programs.subdo.agents.${user}: the group '${groupOf user}' is also declared elsewhere; it has to be the agent's own.";
+      }
+      {
+        # Some ways to change every account, such as an extended submodule, leave
+        # no second definition; look at the result as well.
+        assertion =
+          let u = config.users.users.${user} or null; g = config.users.groups.${groupOf user} or null;
+          in u != null && u.name == user && u.group == groupOf user
+            && g != null && g.name == groupOf user && g.gid != 0;
+        message = "programs.subdo.agents.${user}: something else in the configuration changes the agent's user or group.";
+      }
+      {
+        assertion = dynamicUnits user == [ ];
+        message = "programs.subdo.agents.${user}: ${lib.concatStringsSep ", " (dynamicUnits user)} (DynamicUser) would run as this agent. Choose another name.";
+      }
+      {
+        assertion = a.operator != null -> !(cfg.agents ? ${a.operator});
+        message = "programs.subdo.agents.${user}: the operator '${toString a.operator}' is an agent; whoever operates that one would reach this one too.";
+      }
+      {
+        assertion = a.operator != null -> lib.elem a.operator declaredUsers;
+        message = "programs.subdo.agents.${user}: the operator '${toString a.operator}' is not declared in users.users.";
       }
     ]) cfg.agents);
 
     environment.systemPackages = [ cfg.package pkgs.curl pkgs.jq ];
 
-    users.groups = lib.mapAttrs (_: _: { }) cfg.agents // { ${sharedGroup} = { }; };
+    users.groups = lib.mapAttrs' (user: _: lib.nameValuePair (groupOf user) { }) cfg.agents // { ${sharedGroup} = { }; };
     users.users = lib.mapAttrs (user: a: {
       isNormalUser = true;
       description = "subdo agent";
-      group = user;
+      # Forced, so that a taken name gets the message above, not a conflict.
+      group = lib.mkForce (groupOf user);
       extraGroups = [ sharedGroup ];
       homeMode = "700";
       shell = a.shell;
     }) cfg.agents;
+
+    # The configuration does not show accounts made with useradd, or from LDAP.
+    # NixOS would take such an account over, with its id, password, groups and
+    # home, and so would an agent that replaces a declared user. Only accounts
+    # of this module have the agent's group as their primary one.
+    system.preSwitchChecks = lib.mkIf (cfg.agents != { }) {
+      subdo-agents = ''
+        status=0
+        ${lib.concatStrings (lib.mapAttrsToList (user: _: ''
+          if ${lib.getExe pkgs.getent} passwd ${user} >/dev/null &&
+             [ "$(${pkgs.coreutils}/bin/id -gn ${user} 2>/dev/null)" != ${groupOf user} ]; then
+            echo "programs.subdo.agents.${user}: this system already has a user '${user}' that is not an agent."
+            echo "Choose another name, or first remove that user and its files, which the agent would own."
+            status=1
+          fi
+        '') cfg.agents)}
+        exit "$status"
+      '';
+    };
 
     # `<operator> ALL=(<agent>) NOPASSWD: ALL`, the line new-agent.sh writes.
     # runAs has to be set: NixOS's default is every user and group.

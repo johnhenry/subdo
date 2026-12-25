@@ -51,16 +51,19 @@ assert lib.assertMsg (lib.hasInfix grantLine bootstrap)
 
     with subtest("users, homes and the shared directory"):
         for a in agents:
-            t.assertEqual(machine.succeed(f"stat -c '%U:%G %a' /home/{a}").strip(), f"{a}:{a} 700")
-            t.assertEqual(set(machine.succeed(f"id -nG {a}").split()), {a, "agents"})
+            t.assertEqual(machine.succeed(f"stat -c '%U:%G %a' /home/{a}").strip(), f"{a}:subdo-{a} 700")
+            t.assertEqual(set(machine.succeed(f"id -nG {a}").split()), {f"subdo-{a}", "agents"})
             t.assertIn(machine.succeed(f"getent shadow {a} | cut -d: -f2").strip(), ["!", "!*", "*"])
         t.assertEqual(machine.succeed("stat -c '%U:%G %a' /var/lib/agents/shared").strip(), "root:agents 2770")
 
     with subtest("the sudo rules are the bootstrap's, and nothing else"):
         machine.succeed("visudo -c")
-        rules = {re.sub(r"\s+", " ", line).strip()
-                 for line in machine.succeed("cat /etc/sudoers").splitlines()
-                 if line.strip() and not line.lstrip().startswith(("#", "Defaults"))}
+        # "#" also starts a rule for a user id (#0, #-1) and #include(dir).
+        lines = [re.sub(r"\s+", " ", line).strip() for line in machine.succeed("cat /etc/sudoers").splitlines()]
+        lines = [line for line in lines if line and not re.match(r"#(?!-?\d|include)", line)]
+        defaults = {line for line in lines if line.startswith("Defaults")}
+        rules = set(lines) - defaults
+        t.assertEqual(defaults, {f"Defaults:root,%wheel env_keep+={v}" for v in ["TERMINFO_DIRS", "TERMINFO"]})
         expected = {f"{o} ALL=({a}) NOPASSWD: ALL"
                     for o, a in [("deploy", "agent_alice"), ("other", "agent_bob"), ("deploy", "carla")]}
         stock = {"root ALL=(ALL:ALL) SETENV: ALL", "%wheel ALL=(ALL:ALL) SETENV: ALL"}
