@@ -15,6 +15,7 @@ exactly what's happening.
 - [Try without installing anything](#try-without-installing-anything)
 - [Step-by-step install](#step-by-step-install)
   - [Linux](#linux)
+  - [NixOS](#nixos)
   - [macOS](#macos)
 - [Where do API keys go?](#where-do-api-keys-go)
 - [Uninstall](#uninstall)
@@ -29,6 +30,7 @@ exactly what's happening.
 | `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (default), `su -` (when root). |
 | `agent-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch over real Unix users. |
 | `scripts/new-agent.sh`        | ✅ | ❌ | Linux bootstrap: `useradd` + sudoers + verify. The script detects macOS and points at the macOS bootstrap. |
+| `programs.subdo` NixOS module | ✅ | ❌ | NixOS only: agents declared in the system configuration. See [NixOS](#nixos). |
 | `scripts/new-agent-macos.sh`  | ❌ | ✅ | macOS bootstrap: `dscl` + sudoers + verify. Same shape as Linux. |
 | `scripts/setup-pi-ollama.sh`  | ✅ | ✅ | Registers an `ollama` provider in pi's `models.json`; pure jq + `ollama list`. |
 | `examples/15_systemd_unit.service`     | ✅ | ❌ | systemd is Linux-only; macOS uses launchd. |
@@ -141,6 +143,67 @@ won't be able to run `scripts/new-agent.sh` (needs root) or use the `sudo`
 backend (needs sudoers). For development, follow the macOS recipe below —
 it works identically on Linux when there's no real `agent_*` user to
 target.
+
+### NixOS
+
+`useradd` and `/etc/sudoers.d` do not fit NixOS, so agents are declared in
+the system configuration instead. The repository is a flake with a module:
+
+```nix
+{
+  inputs.subdo.url = "github:johnhenry/subdo";
+
+  outputs = { nixpkgs, subdo, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        subdo.nixosModules.default
+        {
+          programs.subdo = {
+            enable = true;
+            agents = {
+              agent_alice.operator = "deploy";
+              agent_bob = { operator = "deploy"; backend = "ollama"; };
+            };
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+Each agent takes the options of `scripts/new-agent.sh`: `operator`, `backend`,
+`model`, `template` and `shell`. `operator` has no default; `null` writes no
+sudo rule. The module creates what the script creates: the user with a group of
+its own and a home with mode 700, the `agents` group, `/var/lib/agents/shared`,
+the files of the template, and one sudo rule per agent,
+`<operator> ALL=(<agent>) NOPASSWD: ALL`.
+
+What is different from the script:
+
+- **The login shell is bash, not `nologin`.** `sudo -i`, which subdo uses, runs
+  the command through the login shell, and `nologin` refuses it. The account
+  has no password, and sshd is told to refuse agents (`DenyUsers`).
+- **The declared settings win.** At boot, and when the configuration changes,
+  a service that runs as the agent copies template files that are missing and
+  sets `AGENT_BACKEND`, `AGENT_MODEL`, `AGENT_NAME`, `AGENT_PROVIDER` and
+  `AGENT_SHARED_DIR` in `~/.profile`. Everything else in the home is left
+  alone. A change made with `agent-set` to one of these lasts until then.
+- **`subdo-pause` does not work**, since there is no `/etc/sudoers.d` file to
+  rename; it says so and stops. To pause an agent, set `operator = null` and
+  rebuild. `agent-new` does not work either, and `agent-doctor` and `agent-id`
+  do not see the sudo rules.
+- **Removing an agent** from the configuration removes the user and its sudo
+  rule. Its home directory stays.
+
+API keys go in the agent's home, as below, never in the configuration: that
+ends up in the Nix store, which every user can read. The backends' own commands
+(`pu.sh`, `ollama`, ...) are not installed by the module.
+
+`nix flake check` builds the package and runs `nix/test.nix`, a virtual machine
+that checks the users, the exact sudo rules, and who can reach whom.
 
 ### macOS
 
