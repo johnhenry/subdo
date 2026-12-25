@@ -32,3 +32,6 @@ debate-*/
 # Python bytecode (e.g. from running bin/agent-a2a-handler in place)
 __pycache__/
 *.pyc
+
+# nix build
+/result
