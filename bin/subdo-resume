@@ -2,9 +2,9 @@
 # subdo-resume — re-enable a previously paused agent (lift the kill switch).
 #
 # Inverse of subdo-pause: rename
-#   /etc/sudoers.d/agent-<bare>.disabled → /etc/sudoers.d/agent-<bare>
-# and remove the .paused.txt note. Verifies sudoers is well-formed
-# afterwards.
+#   /etc/sudoers.d/<user>.disabled → /etc/sudoers.d/<user>
+# (and the same for the legacy name agent-<bare>), and remove the
+# .paused.txt note. Verifies sudoers is well-formed afterwards.
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -37,36 +37,104 @@ esac
 
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 
+# --- which drop-ins belong to this agent ---------------------------------
+# Same lookup in subdo-pause and subdo-resume; keep them alike.
+# state FILE: the file, or its .disabled name, exists.
+state() { [[ -f "$1" || -f "$1.disabled" ]]; }
+# targets FILE: the names its rules run commands as, one per line, with the
+# users of the aliases it defines. Not from comments.
+targets() {
+  local f="$1"; [[ -f "$f" ]] || f="$1.disabled"
+  awk '
+    function names(s,  i, n, a) {
+      n = split(s, a, /[ \t,]+/)
+      for (i = 1; i <= n; i++) if (a[i] != "") print a[i]
+    }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    {
+      line = line $0
+      if (line ~ /^[ \t]*Runas_Alias[ \t]/) {
+        n = split(line, defs, ":")
+        for (i = 1; i <= n; i++) { sub(/^[^=]*=/, "", defs[i]); names(defs[i]) }
+      } else while (match(line, /\([^)]*\)/)) {
+        spec = substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); names(spec)
+      }
+      line = ""
+    }' "$f"
+}
+# grants FILE USER: a rule in it runs commands as USER.
+grants() { targets "$1" | grep -xF -e "$2" >/dev/null; }
+# only_aliases FILE: its rules name nobody, only ALL or an alias from elsewhere.
+only_aliases() {
+  local t; t="$(targets "$1")"
+  [[ -n "$t" ]] && ! grep -qvE '^[A-Z][A-Z0-9_]*$' <<<"$t"
+}
+case "$USER" in
+  *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
+esac
+# "alice" also means agent_alice, unless alice has a drop-in of its own.
+if [[ "$USER" != agent_* ]] \
+   && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
+   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; }; then
+  USER="agent_$USER"
+fi
 BARE="${USER#agent_}"
-DROP="/etc/sudoers.d/agent-${BARE}"
-DISABLED="${DROP}.disabled"
-NOTE="${DROP}.paused.txt"
-
-if [[ ! -f "$DISABLED" ]]; then
-  if [[ -f "$DROP" ]]; then
-    echo "$PROG: agent_${BARE} is not paused (drop-in is active)"
-    exit 0
+DROPS=()
+if state "/etc/sudoers.d/$USER"; then DROPS+=("/etc/sudoers.d/$USER"); fi
+# The legacy file. It can also be for the plain user "alice" (the bootstrap
+# writes to it if it is there) or for a user called "agent-alice", so look at
+# whom it is for. If it only names an alias, it is taken to be this agent's.
+if state "/etc/sudoers.d/agent-$BARE"; then
+  if grants "/etc/sudoers.d/agent-$BARE" "$USER"; then
+    DROPS+=("/etc/sudoers.d/agent-$BARE")
+  elif [[ "$USER" == agent_* ]] && only_aliases "/etc/sudoers.d/agent-$BARE"; then
+    DROPS+=("/etc/sudoers.d/agent-$BARE")
   fi
-  echo "$PROG: no sudoers drop-in for agent_${BARE} (paused or not)" >&2
+fi
+
+if (( ${#DROPS[@]} == 0 )); then
+  echo "$PROG: no sudoers drop-in for $USER (paused or not)" >&2
   exit 1
 fi
 
-mv "$DISABLED" "$DROP"
+# Never put an old file over an active one: that one was written later, by
+# running the bootstrap again while the agent was paused.
+PAUSED=()
+for d in "${DROPS[@]}"; do
+  if [[ -f "$d" ]]; then
+    if [[ -f "$d.disabled" ]]; then
+      echo "$PROG: $d is active; leaving the older $d.disabled alone" >&2
+    fi
+  else
+    PAUSED+=("$d")
+  fi
+done
+if (( ${#PAUSED[@]} == 0 )); then
+  echo "$PROG: $USER is not paused (drop-in is active)"
+  exit 0
+fi
+
+for d in "${PAUSED[@]}"; do mv "$d.disabled" "$d"; done
 
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the restored state.
-  mv "$DROP" "$DISABLED"
+  for d in "${PAUSED[@]}"; do mv "$d" "$d.disabled"; done
   echo "$PROG: visudo -c rejected the restored state; rolled back" >&2
   exit 1
 fi
 
 # Stash the note for audit (don't silently drop it; rename to .lifted).
-if [[ -f "$NOTE" ]]; then
-  mv "$NOTE" "${NOTE%.txt}.lifted-$(date +%s 2>/dev/null || echo 0).txt"
-fi
+for d in "${PAUSED[@]}"; do
+  if [[ -f "$d.paused.txt" ]]; then
+    mv "$d.paused.txt" "$d.paused.lifted-$(date +%s 2>/dev/null || echo 0).txt"
+  fi
+done
 
 command -v logger >/dev/null && \
-  logger -t subdo-resume -p user.notice "agent_${BARE} resumed by ${SUDO_USER:-$USER}"
+  logger -t subdo-resume -p user.notice "$USER resumed by ${SUDO_USER:-root}"
 
-echo "✓ resumed: agent_${BARE}"
-echo "  drop-in: $DROP (active)"
+echo "✓ resumed: $USER"
+for d in "${PAUSED[@]}"; do echo "  drop-in: $d (active)"; done

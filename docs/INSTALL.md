@@ -288,7 +288,7 @@ subdo agent_alice agent-ask "say hi in five words"
 - `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`.
   Creates a real macOS user via `dscl`, mode-750 home under `/Users/<name>/`,
   picks a `~/bin/agent-think` dispatcher per `--backend`, and writes
-  `/etc/sudoers.d/agent-<bare>`. Idempotent.
+  `/etc/sudoers.d/<name>`. Idempotent.
 - `scripts/setup-pi-ollama.sh` — discovers your installed ollama models
   via `ollama list` and writes an `ollama` provider entry into pi's
   `~/.pi/agent/models.json`. Cross-platform (Linux + macOS).
@@ -439,7 +439,7 @@ sudo ./uninstall.sh --purge   # also LISTS (does not delete) state dirs
 ```
 
 The uninstall is deliberately conservative: it removes only the binaries
-the install copied. State (`/home/agent_*`, `/etc/sudoers.d/agent-*`,
+the install copied. State (`/home/agent_*`, `/etc/sudoers.d/agent_*`,
 `/var/log/agents/`) stays put, even with `--purge` — the script lists what
 to remove and lets you decide.
 
@@ -448,7 +448,7 @@ To remove every agent user (destructive — read first):
 ```bash
 for u in $(getent passwd | awk -F: '$1 ~ /^agent_/ {print $1}'); do
     sudo userdel -r "$u"
-    sudo rm -f "/etc/sudoers.d/agent-${u#agent_}"
+    sudo rm -f "/etc/sudoers.d/$u" "/etc/sudoers.d/agent-${u#agent_}"
 done
 ```
 
@@ -473,7 +473,7 @@ sudo -u agent_test sh -c 'echo OPENAI_API_KEY=sk-xxx > ~/.pu.env && chmod 600 ~/
 subdo agent_test pu.sh "say hello in five words"
 # Expect: pu.sh's response on stdout
 sudo userdel -r agent_test
-sudo rm -f /etc/sudoers.d/agent-test
+sudo rm -f /etc/sudoers.d/agent_test
 ```
 
 If level 1 fails, the install didn't run. If level 2 fails, something is

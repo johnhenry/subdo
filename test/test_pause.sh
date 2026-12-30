@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Tests for subdo-pause, subdo-resume and the sudoers check of agent-doctor.
+#
+# They need root and write to /etc/sudoers.d, so everything runs in a user and
+# mount namespace (unshare) with an empty /etc of its own: no root needed, and
+# nothing of the real machine is touched. Skipped where that is not possible
+# (macOS, or user namespaces switched off).
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ "${1:-}" != --inside ]]; then
+  echo "pause/resume tests"
+  if ! unshare -rm sh -c 'mount -t tmpfs tmpfs /etc' 2>/dev/null; then
+    echo "  skip: no user namespaces here"
+    exit 0
+  fi
+  exec unshare -rm bash "$PWD/test/test_pause.sh" --inside
+fi
+
+# ------------------------------------------------------- inside the namespace
+mount -t tmpfs tmpfs /etc || exit 1
+# Without this, a running nscd answers from the machine's own passwd file.
+if [[ -d /run/nscd ]]; then mount -t tmpfs tmpfs /run/nscd; fi
+D=/etc/sudoers.d
+mkdir -p "$D" /etc/stubs /etc/home
+printf 'root:x:0:0::/root:/bin/sh\nagent_alice:x:0:0::/etc/home:/bin/sh\n' > /etc/passwd
+printf 'root:x:0:\n' > /etc/group
+printf '#!/bin/sh\n[ ! -e /etc/visudo-fails ]\n' > /etc/stubs/visudo
+printf '#!/bin/sh\nexit 0\n' > /etc/stubs/logger
+chmod +x /etc/stubs/*
+PATH="/etc/stubs:$PATH"
+unset SUDO_USER
+
+pass=0; fail=0
+ok()  { printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
+bad() { printf '  FAIL %s  %s\n' "$1" "$2"; fail=$((fail+1)); }
+# is DESC WANT GOT
+is()  { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
+has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else bad "$1" "no [$2] in [$3]"; fi; }
+
+reset() { rm -rf "$D"; mkdir "$D"; rm -f /etc/visudo-fails; }
+rule()  { printf 'deploy ALL=(%s) NOPASSWD: ALL\n' "$2" > "$D/$1"; }  # what new-agent.sh writes
+# The files sudo reads: it skips names with a dot.
+active() { (cd "$D" && ls | grep -v '\.' | tr '\n' ' '); }
+run() { out="$("$@" 2>&1)"; rc=$?; }
+
+# The name that this file relies on is the one the bootstrap writes.
+has "new-agent.sh names the drop-in after the user" 'drop="/etc/sudoers.d/$USER"' "$(cat scripts/new-agent.sh)"
+
+reset; rule agent_alice agent_alice; rule agent_bob agent_bob
+run bin/subdo-pause agent_alice --reason "a test"
+is  "pause: exits 0" 0 "$rc"
+is  "pause: the drop-in is gone for sudo, others stay" "agent_bob " "$(active)"
+has "pause: the note has the reason" "reason: a test" "$(cat "$D/agent_alice.paused.txt" 2>&1)"
+run bin/subdo-pause --list
+is  "pause --list: one agent" 1 "$(grep -c '^paused: agent_alice' <<<"$out")"
+run bin/subdo-pause agent_alice
+is  "pause twice: exits 0" 0 "$rc"
+has "pause twice: says so" "already paused" "$out"
+run bin/agent-doctor --no-color agent_alice
+has "doctor: sees the pause" "paused: the sudoers drop-in is disabled" "$out"
+run bin/subdo-resume agent_alice
+is  "resume: exits 0" 0 "$rc"
+is  "resume: the drop-in is back" "agent_alice agent_bob " "$(active)"
+is  "resume: with its content" "deploy ALL=(agent_alice) NOPASSWD: ALL" "$(cat "$D/agent_alice")"
+is  "resume: the note is lifted" 1 "$(ls "$D" | grep -c '^agent_alice\.paused\.lifted-')"
+run bin/subdo-resume agent_alice
+has "resume twice: says so" "is not paused" "$out"
+chmod 0440 "$D/agent_alice"
+run bin/agent-doctor --no-color agent_alice
+has "doctor: finds the drop-in" "sudoers: /etc/sudoers.d/agent_alice (mode=440)" "$out"
+run bin/subdo-pause alice
+is  "pause: the bare name still works" "agent_bob " "$(active)"
+
+reset; rule agent-alice agent_alice
+run bin/subdo-pause agent_alice
+is  "legacy name: paused" "0 " "$rc $(active)"
+run bin/subdo-pause --list
+has "legacy name: listed" "paused: agent_alice" "$out"
+run bin/subdo-resume agent_alice
+is  "legacy name: resumed" "0 agent-alice " "$rc $(active)"
+chmod 0440 "$D/agent-alice"
+run bin/agent-doctor --no-color agent_alice
+has "legacy name: doctor finds it" "sudoers: /etc/sudoers.d/agent-alice (mode=440)" "$out"
+
+reset; rule agent-alice agent_alice; rule agent_alice agent_alice
+run bin/subdo-pause agent_alice
+is  "both names: both paused" "0 " "$rc $(active)"
+run bin/subdo-resume agent_alice
+is  "both names: both resumed" "0 agent-alice agent_alice " "$rc $(active)"
+
+reset; rule alice alice; rule agent_alice agent_alice; rule agent-alice agent_alice
+run bin/subdo-pause alice
+is  "plain user: only its own drop-in" "0 agent-alice agent_alice " "$rc $(active)"
+run bin/subdo-resume alice
+is  "plain user: resumed" "0 agent-alice agent_alice alice " "$rc $(active)"
+
+reset; rule agent-alice alice   # new-agent.sh alice, with the legacy file there
+run bin/subdo-pause agent_alice
+is  "legacy name for the plain user: not agent_alice's" "1 agent-alice " "$rc $(active)"
+run bin/subdo-pause alice
+is  "legacy name for the plain user: paused as alice" "0 " "$rc $(active)"
+
+reset; rule agent-alice AGENTS
+run bin/subdo-pause agent_alice
+is  "legacy name with an alias: paused" "0 " "$rc $(active)"
+
+# agent_alice and a user called agent-alice, whose drop-in has the legacy name.
+reset; rule agent_alice agent_alice; rule agent-alice agent-alice
+run bin/subdo-pause agent_alice
+is  "agent-alice next to agent_alice: pausing agent_alice" "0 agent-alice " "$rc $(active)"
+run bin/subdo-resume agent_alice
+is  "agent-alice next to agent_alice: resuming agent_alice" "0 agent-alice agent_alice " "$rc $(active)"
+run bin/subdo-pause agent-alice
+is  "agent-alice next to agent_alice: pausing agent-alice" "0 agent_alice " "$rc $(active)"
+run bin/subdo-resume agent_alice
+is  "agent-alice next to agent_alice: resuming the other one" "0 agent_alice " "$rc $(active)"
+run bin/subdo-pause agent_alice
+run bin/subdo-resume agent-alice
+is  "agent-alice next to agent_alice: resuming agent-alice" "0 agent-alice " "$rc $(active)"
+
+reset; rule agent-alice somebody
+run bin/subdo-pause agent_alice
+is  "legacy name for another user: left alone" "1 agent-alice " "$rc $(active)"
+reset; printf '# (agent_alice)\ndeploy ALL=(somebody) NOPASSWD: ALL  # not (agent_alice)\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name: a comment is not a rule" "1 agent-alice " "$rc $(active)"
+reset; printf 'Runas_Alias MINE = agent_bob, \\\n  agent_alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name, alias that names the agent: paused" "0 " "$rc $(active)"
+reset; printf 'Runas_Alias MINE = agent-alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name, alias that names someone else: left alone" "1 agent-alice " "$rc $(active)"
+
+# Running the bootstrap again while the agent is paused writes a new file.
+reset; rule agent_alice agent_alice
+run bin/subdo-pause agent_alice
+printf 'newer ALL=(agent_alice) NOPASSWD: ALL\n' > "$D/agent_alice"
+run bin/subdo-pause --list
+has "active again: --list says so" "NOT in effect" "$out"
+run bin/subdo-resume agent_alice
+has "active again: resume keeps the newer file" "newer" "$(cat "$D/agent_alice")"
+run bin/subdo-pause agent_alice
+is  "active again: pause does pause" "0 " "$rc $(active)"
+has "active again: the newer rule is kept" "newer" "$(cat "$D/agent_alice.disabled")"
+
+reset; rule agent_alice agent_alice; touch /etc/visudo-fails
+run bin/subdo-pause agent_alice
+is  "visudo refuses: rolled back" "1 agent_alice " "$rc $(ls "$D" | tr '\n' ' ')"
+
+reset; rule agents agent_bob; rule alice_backup somebody
+run bin/subdo-pause agent_carla
+is  "no drop-in: exits 1" 1 "$rc"
+has "no drop-in: names the file" "/etc/sudoers.d/agent_carla" "$out"
+run bin/subdo-pause alice_backup
+is  "a file with rules for someone else is left alone" "1 agents alice_backup " "$rc $(active)"
+for name in ../sudoers agent_alice.disabled "a b" ""; do
+  run bin/subdo-pause "$name"
+  is "refuses the name '$name'" "2 agents alice_backup " "$rc $(active)"
+done
+
+echo
+echo "passed: $pass  failed: $fail"
+exit "$fail"

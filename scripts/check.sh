@@ -103,6 +103,7 @@ check "test/test_subdo.sh"           bash test/test_subdo.sh
 # agentic CLI, or macOS — check.sh's "runs anywhere" guarantee holds.
 check "test/test_backends.sh"        bash test/test_backends.sh
 check "test/test_macos_provision.sh" bash test/test_macos_provision.sh
+check "test/test_pause.sh"           bash test/test_pause.sh
 
 # 5. Doc links resolve. ---------------------------------------------------
 if [[ "$QUICK" == 0 ]]; then
