@@ -134,6 +134,9 @@ organised by the literal error string you'll see.
 
 ---
 
+**On NixOS**, declare the agents in the system configuration instead: see
+[docs/INSTALL.md § NixOS](docs/INSTALL.md#nixos).
+
 ## Install (macOS)
 
 Same security model as Linux — real Unix users via `dscl`, sudoers-gated
@@ -268,6 +271,7 @@ subdo/
 │   ├── GUIDE.md         # full agent-orchestration guide (start here once installed)
 │   ├── TROUBLESHOOTING.md  # organised by error-string you actually see
 │   └── DECISIONS.md     # design rationale: 17 decisions with rejected alternatives
+├── flake.nix, nix/      # NixOS module (programs.subdo), package and VM test
 ├── test/
 │   ├── test_subdo.sh    # tests for subdo
 │   ├── test_helpers.sh  # install/uninstall/new-agent/check smoke tests
