@@ -2,7 +2,7 @@
 # Tests for subdo-pause, subdo-resume and the sudoers check of agent-doctor.
 #
 # They need root and write to /etc/sudoers.d, so everything runs in a user and
-# mount namespace (unshare) with an empty /etc of its own: no root needed, and
+# mount namespace (unshare) with an /etc of its own: no root needed, and
 # nothing of the real machine is touched. Skipped where that is not possible
 # (macOS, or user namespaces switched off).
 
@@ -19,13 +19,21 @@ if [[ "${1:-}" != --inside ]]; then
 fi
 
 # ------------------------------------------------------- inside the namespace
+# Tools can be links through /etc (Debian: /usr/bin/awk -> /etc/alternatives/awk;
+# NixOS: /etc/profiles/per-user on the PATH), so those links are kept.
+keep="$(mktemp -d)"
+for d in alternatives profiles static; do
+  if [[ -e "/etc/$d" ]]; then cp -RP "/etc/$d" "$keep/"; fi
+done
 mount -t tmpfs tmpfs /etc || exit 1
+cp -RP "$keep/." /etc/
+rm -rf "$keep"
 # Without this, a running nscd answers from the machine's own passwd file.
 if [[ -d /run/nscd ]]; then mount -t tmpfs tmpfs /run/nscd; fi
 D=/etc/sudoers.d
 mkdir -p "$D" /etc/stubs /etc/home
-printf 'root:x:0:0::/root:/bin/sh\nagent_alice:x:0:0::/etc/home:/bin/sh\n' > /etc/passwd
-printf 'root:x:0:\n' > /etc/group
+printf 'root:x:0:0::/root:/bin/sh\nagent_alice:x:1000:1000::/etc/home:/bin/sh\n' > /etc/passwd
+printf 'root:x:0:\nalices:x:1000:\n' > /etc/group
 printf '#!/bin/sh\n[ ! -e /etc/visudo-fails ]\n' > /etc/stubs/visudo
 printf '#!/bin/sh\nexit 0\n' > /etc/stubs/logger
 chmod +x /etc/stubs/*
@@ -119,6 +127,20 @@ is  "agent-alice next to agent_alice: resuming the other one" "0 agent_alice " "
 run bin/subdo-pause agent_alice
 run bin/subdo-resume agent-alice
 is  "agent-alice next to agent_alice: resuming agent-alice" "0 agent-alice " "$rc $(active)"
+
+# Other ways to name the agent in a rule. In here it has the uid and gid 1000.
+for spec in '#1000' '%alices' '%#1000' '"agent_alice"' 'agent_bob, #1000 : ALL'; do
+  reset; rule agent-alice "$spec"
+  run bin/subdo-pause agent_alice
+  is  "legacy name, rule for ($spec): paused" "0 " "$rc $(active)"
+  run bin/subdo-resume agent_alice
+  is  "legacy name, rule for ($spec): resumed" "0 agent-alice " "$rc $(active)"
+done
+for spec in '#1' '%wheel' '%#1' '"agent_bob"'; do
+  reset; rule agent-alice "$spec"
+  run bin/subdo-pause agent_alice
+  is  "legacy name, rule for ($spec): left alone" "1 agent-alice " "$rc $(active)"
+done
 
 reset; rule agent-alice somebody
 run bin/subdo-pause agent_alice
