@@ -65,6 +65,9 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 tar -C "$STAGE" -xzf "$SNAP"
+# Only regular files are restored. Without the links, nothing below can be led
+# to a file outside the snapshot.
+find "$STAGE" -type l -exec rm -f {} +
 
 manifest="$STAGE/.subdo-snapshot.manifest.json"
 [[ -f "$manifest" ]] || { echo "$PROG: snapshot is missing .subdo-snapshot.manifest.json (not a subdo-snapshot tarball?)" >&2; exit 1; }

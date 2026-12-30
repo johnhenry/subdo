@@ -87,6 +87,15 @@ home_of() {
   return 1
 }
 
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_user() {
+  local u="$1"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+# home_file USER FILE: the text of a regular file; fails if there is none.
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+
 parse_iso() {
   date -d "$1" +%s 2>/dev/null \
     || date -j -f "%Y-%m-%dT%H:%M:%S%z" "$1" +%s 2>/dev/null \
@@ -103,8 +112,8 @@ for a in "${agents[@]}"; do
   [[ -z "$home" ]] && continue
 
   last_iso="never"; idle="-"
-  if [[ -f "$home/.agent_last_run" ]]; then
-    last_iso="$(cat "$home/.agent_last_run")"
+  if text="$(home_file "$a" "$home/.agent_last_run")"; then
+    last_iso="$text"
     last_secs="$(parse_iso "$last_iso")"
     if [[ "$last_secs" -gt 0 ]]; then
       age=$((NOW - last_secs))
@@ -122,7 +131,7 @@ for a in "${agents[@]}"; do
     printf '%s\t%s\t%s\n' "$a" "$last_iso" "$idle"
   else
     plan="(no .plan)"
-    [[ -f "$home/.plan" ]] && plan="$(head -n1 "$home/.plan")"
+    if text="$(home_file "$a" "$home/.plan")"; then plan="${text%%$'\n'*}"; fi
     printf '%-18s %-20s %-8s %s\n' "$a" "$last_iso" "$idle" "$plan"
 
     # Most recent audit line, if available.

@@ -121,11 +121,19 @@ json_esc() {
   '
 }
 
-# Pull the value of a `KEY=...` line from .profile (literal text, no expansion).
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_user() {
+  local u="$1"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+# home_file USER FILE: the text of a regular file; fails if there is none.
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+
+# Pull the value of a `KEY=...` line from the text of .profile (no expansion).
 extract_env() {
-  local key="$1" file="$2"
-  [[ -f "$file" ]] || return 0
-  grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" "$file" \
+  local key="$1" text="$2"
+  grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" <<<"$text" \
     | tail -n1 \
     | sed -E -e 's/^[[:space:]]*export[[:space:]]+//' \
              -e "s/^$key=//" \
@@ -134,25 +142,25 @@ extract_env() {
     || true
 }
 
-# Best-effort first non-empty line from a file.
+# Best-effort first non-empty line from USER's FILE.
 first_line() {
-  [[ -f "$1" ]] || return 0
-  awk 'NF { print; exit }' "$1" 2>/dev/null || true
+  home_file "$1" "$2" 2>/dev/null | awk 'NF { print; exit }' || true
 }
 
 # --- emit card for one agent --------------------------------------------
 emit_card() {
-  local user="$1" home bare role description version provider_org agent_url
+  local user="$1" home bare role description version provider_org agent_url profile
   home="$(home_of "$user")" || { echo "$PROG: no home dir for '$user'" >&2; return 1; }
   bare="$(bare_of "$user")"
 
-  role="$(extract_env AGENT_ROLE "$home/.profile")"
-  version="$(extract_env AGENT_VERSION "$home/.profile")"
+  profile="$(home_file "$user" "$home/.profile" || true)"
+  role="$(extract_env AGENT_ROLE "$profile")"
+  version="$(extract_env AGENT_VERSION "$profile")"
   [[ -z "$version" ]] && version="1.0.0"
 
   description=""
-  description="$(first_line "$home/.project")"
-  [[ -z "$description" ]] && description="$(first_line "$home/.plan")"
+  description="$(first_line "$user" "$home/.project")"
+  [[ -z "$description" ]] && description="$(first_line "$user" "$home/.plan")"
   [[ -z "$description" ]] && description="Agent ${bare}${role:+ (${role})}"
 
   provider_org="$(hostname 2>/dev/null || echo unknown)"
@@ -170,13 +178,12 @@ emit_card() {
       [[ "$tool_name" == "agent-ask" ]] && continue
       local tool_desc=""
       # Look for a comment header on line 2-3 of the script.
-      if [[ -r "$tool" ]]; then
-        tool_desc="$(awk 'NR==2 || NR==3 { sub(/^[[:space:]]*#[[:space:]]*/, ""); if (length($0) > 5) { print; exit } }' "$tool" 2>/dev/null || true)"
-      fi
+      tool_desc="$(home_file "$user" "$tool" 2>/dev/null \
+        | awk 'NR==2 || NR==3 { sub(/^[[:space:]]*#[[:space:]]*/, ""); if (length($0) > 5) { print; exit } }' 2>/dev/null || true)"
       [[ -z "$tool_desc" ]] && tool_desc="Custom tool: $tool_name"
       skills_json+=("$(printf '{"id":"%s","name":"%s","description":"%s","tags":["custom-tool"]}' \
         "$(json_esc "$tool_name")" "$(json_esc "$tool_name")" "$(json_esc "$tool_desc")")")
-    done < <(find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
+    done < <(as_user "$user" find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
   fi
   # Always advertise a "agent-ask" skill — that's the cognition ABI entry point.
   skills_json+=("$(printf '{"id":"agent-ask","name":"agent-ask","description":"%s","tags":["cognition-abi"]}' \

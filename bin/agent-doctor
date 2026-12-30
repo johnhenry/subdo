@@ -143,6 +143,15 @@ if (( backends_found == 0 )); then
 fi
 
 # ---- per-agent checks -----------------------------------------------------
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_user() {
+  local u="$1"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+# home_file USER FILE: the text of a regular file; fails if there is none.
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+
 check_agent() {
   local agent="$1"
   local bare="${agent#agent_}"
@@ -182,15 +191,15 @@ check_agent() {
   fi
 
   # 3. .profile — the most common breakage point.
-  local profile="$home_dir/.profile"
-  if [[ ! -f "$profile" ]]; then
+  local profile="$home_dir/.profile" text
+  if ! text="$(home_file "$agent" "$profile")"; then
     fail ".profile missing"
     fix "re-run new-agent script — it'll seed .profile from the template"
   else
     ok ".profile present"
     # AGENT_NAME — must match bare name (the carla-via-alice bug).
     local an
-    an=$(grep -E '^export AGENT_NAME=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
+    an=$(grep -E '^export AGENT_NAME=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
     if [[ "$an" == "$bare" ]]; then
       ok "  AGENT_NAME=\"$bare\""
     elif [[ -n "$an" ]]; then
@@ -202,7 +211,7 @@ check_agent() {
     fi
     # AGENT_BACKEND.
     local ab
-    ab=$(grep -E '^export AGENT_BACKEND=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
+    ab=$(grep -E '^export AGENT_BACKEND=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
     if [[ -n "$ab" ]]; then
       ok "  AGENT_BACKEND=\"$ab\""
       # Backend tooling check.
@@ -219,7 +228,7 @@ check_agent() {
       esac
       # apfel-specific: AGENT_APFEL_SERVER required for non-operator agents on macOS.
       if [[ "$ab" == "apfel" ]] && [[ "$(uname -s)" == "Darwin" ]]; then
-        if ! grep -qE '^export AGENT_APFEL_SERVER=' "$profile" 2>/dev/null; then
+        if ! grep -qE '^export AGENT_APFEL_SERVER=' <<<"$text"; then
           # If this agent isn't the current operator, AI is gated per-user.
           if [[ "$agent" != "$USER" ]]; then
             warn "  apfel + non-operator agent on macOS but AGENT_APFEL_SERVER unset"
@@ -235,7 +244,7 @@ check_agent() {
       fix "echo 'export AGENT_BACKEND=ollama' | sudo -u $agent tee -a $profile  (or your backend of choice)"
     fi
     # AGENT_SHARED_DIR.
-    if grep -qE '^export AGENT_SHARED_DIR=' "$profile" 2>/dev/null; then
+    if grep -qE '^export AGENT_SHARED_DIR=' <<<"$text"; then
       ok "  AGENT_SHARED_DIR set"
     else
       warn "  AGENT_SHARED_DIR not set (inter-agent coordination won't work)"

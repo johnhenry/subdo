@@ -105,6 +105,66 @@ same "agent-import"
 is "agent-import: restores the file, as the agent's" "0 kept $A" "$rc $(as "$A" cat "$H/.plan" 2>&1) $(stat -c %U "$H/.plan")"
 is "agent-import: everything in the home is the agent's" "" "$(find "$H" ! -user "$A")"
 
+# --- reading through links -------------------------------------------------
+# The same names, now read: nothing of root's file may come out.
+SECRET=only-root-reads-this
+secret() { rm -f "$S"; printf '%s\n' "$SECRET" "export AGENT_MODEL=$SECRET" "export AGENT_ROLE=$SECRET" "export AGENT_NAME=$SECRET" > "$S"; chmod 600 "$S"; }
+hides()  { if [[ "$2" == *"$SECRET"* ]]; then bad "$1" "shows root's file"; else ok "$1"; fi; }
+names=(.profile .plan .project .pu_prompt AGENTS.md .agent_last_run)
+as "$A" sh -c 'cd && rm -rf /tmp/keep && mkdir /tmp/keep && cp -a . /tmp/keep/'
+secret; for f in "${names[@]}"; do as "$A" rm -f "$H/$f"; trap_ "$f"; done
+for c in agent-finger agent-card agent-id "agent-doctor --no-color"; do
+  run $c "$A"; hides "${c%% *}, links to root's file" "$out"
+done
+run agent-list --only "$A"; hides "agent-list, links to root's file" "$out"
+run agent-list --only "$A" --quiet; hides "agent-list --quiet, links to root's file" "$out"
+run agent-export "$A" /tmp/links.tar.gz
+hides "agent-export, links to root's file" "$out $(tar -xzOf /tmp/links.tar.gz 2>&1)"
+is "agent-export: a link stays a link" "$S" "$(tar -tvzf /tmp/links.tar.gz | sed -n 's/.* \.plan -> //p')"
+
+# A linked directory on the way to an --extra file.
+mkdir -p /etc/subdo-dir; echo "$SECRET" > /etc/subdo-dir/file; chmod 600 /etc/subdo-dir/file
+as "$A" ln -sfn /etc/subdo-dir "$H/notes"
+run agent-export "$A" /tmp/links.tar.gz --extra notes/file
+hides "agent-export --extra, below a linked directory" "$out $(tar -xzOf /tmp/links.tar.gz 2>&1)"
+is "agent-export: a file the agent cannot read stops it" 1 "$rc"
+as "$A" rm "$H/notes"; rm -rf /etc/subdo-dir
+
+# A snapshot with a link in the place of its manifest.
+mkdir /tmp/forged; ln -s "$S" /tmp/forged/.subdo-snapshot.manifest.json
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json
+run agent-import "$A" /tmp/forged.tar.gz --force
+hides "agent-import, a link as the manifest" "$out $(as "$A" cat "$H/.subdo-snapshot.last-restored.json" 2>&1)"
+
+# The same commands with the agent's own files.
+for f in "${names[@]}"; do as "$A" rm -f "$H/$f"; done
+as "$A" cp -a /tmp/keep/. "$H/"; rm -rf /tmp/keep /tmp/forged
+as "$A" sh -c 'cd && echo "a plan
+line two" > .plan; echo "a project" > .project; echo "a prompt" > .pu_prompt; echo "a rule" > AGENTS.md
+  date -Iseconds > .agent_last_run; mkdir -p bin notes; echo "a note" > notes/file
+  printf "#!/bin/sh\n# counts the words\n" > bin/count; chmod +x bin/count'
+agent-set "$A" --force-self model=m9 >/dev/null 2>&1
+run agent-finger "$A"
+is "agent-finger: shows the files" 5 "$(grep -cE '^ +(a plan|line two|a prompt|a rule)$|^Last subdo invocation: 20' <<<"$out")"
+run agent-card "$A"
+has "agent-card: the project" '"description":"a project"' "$out"
+has "agent-card: a tool with its comment" '"name":"count","description":"counts the words"' "$out"
+run agent-list --only "$A"
+has "agent-list: the first line of the plan" " a plan" "$out"
+run agent-id "$A"
+has "agent-id: the settings" 'AGENT_MODEL="m9"' "$out"
+has "agent-id: the tools" "  count" "$out"
+run agent-doctor --no-color "$A"
+has "agent-doctor: reads the name" 'AGENT_NAME="alice"' "$out"
+run agent-export "$A" /tmp/snap2.tar.gz --extra notes/file
+is "agent-export: exits 0" 0 "$rc"
+m="$(tar -xzOf /tmp/snap2.tar.gz .subdo-snapshot.manifest.json)"
+has "agent-export: the manifest has the model" '"agent_model": "m9"' "$m"
+is "agent-export: the manifest has the files" 5 "$(grep -cE '"path": "(\.plan|\.project|AGENTS\.md|bin/count|notes/file)"' <<<"$m")"
+run agent-import "$A" /tmp/snap2.tar.gz --verify-only
+is "agent-export: agent-import accepts it" 0 "$rc"
+is "agent-export: the owner and mode are kept" "$A 755" "$(mkdir /tmp/x && tar -xpzf /tmp/snap2.tar.gz -C /tmp/x && stat -c '%U %a' /tmp/x/bin/count; rm -rf /tmp/x)"
+
 # --- temporary files -------------------------------------------------------
 # Someone else guessed the name. A directory works like a file here, and also
 # where the kernel protects links in /tmp.
