@@ -123,7 +123,8 @@ assert lib.assertMsg (lib.hasInfix grantLine bootstrap)
         for u in ["agent_alice", "deploy"]:
             machine.succeed(f"install -d -m 700 -o {u} /home/{u}/.ssh",
                             f"install -m 600 -o {u} /root/key.pub /home/{u}/.ssh/authorized_keys")
-        ssh = "ssh -i /root/key -o BatchMode=yes -o StrictHostKeyChecking=no {}@localhost whoami"
+        # -n: ssh must not touch the stdin it inherits, which is the test driver's own shell; the driver can hang otherwise.
+        ssh = "ssh -n -i /root/key -o BatchMode=yes -o StrictHostKeyChecking=no {}@localhost whoami"
         t.assertEqual(machine.succeed(ssh.format("deploy")).strip(), "deploy")
         machine.fail(ssh.format("agent_alice"))
   '';
