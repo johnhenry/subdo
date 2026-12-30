@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Tests that need real users, real root and real sudo: what an agent can make
+# the operator's tools do. They create and delete users and write to
+# /etc/sudoers.d, so run them in a throwaway container only, never on a machine
+# you use:
+#
+#   podman run --rm -v "$PWD:/src:ro" debian:13 sh -c \
+#     'apt-get -qq update && apt-get -qq install -y sudo >/dev/null &&
+#      cp -r /src /subdo && SUBDO_ROOT_TESTS=1 bash /subdo/test/test_root.sh'
+#
+# Skipped without SUBDO_ROOT_TESTS=1 or without root.
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+echo "tests with real users and sudo"
+if [[ "${SUBDO_ROOT_TESTS:-}" != 1 || "$EUID" -ne 0 || "$(uname -s)" != Linux ]]; then
+  echo "  skip: only in a throwaway container (see the top of this file)"
+  exit 0
+fi
+unset SUDO_USER; export USER=root   # a container has no $USER
+export PATH="$PWD/bin:$PATH"
+
+pass=0; fail=0
+ok()  { printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
+bad() { printf '  FAIL %s  %s\n' "$1" "$2"; fail=$((fail+1)); }
+is()  { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
+has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else bad "$1" "no [$2] in [$3]"; fi; }
+run() { out="$("$@" 2>&1 </dev/null)"; rc=$?; }
+as()  { local u="$1"; shift; runuser -u "$u" -- "$@"; }
+new() { bash scripts/new-agent.sh "$@" --shell /bin/bash --no-verify; }
+D=/etc/sudoers.d
+
+for u in deploy other; do useradd -m "$u"; done
+A=agent_alice; H=/home/$A
+run new "$A" --operator deploy
+is "bootstrap: exits 0" 0 "$rc"
+is "bootstrap: everything in the home is the agent's" "" "$(find "$H" ! -user "$A")"
+has "bootstrap: the settings are there" 'export AGENT_NAME="alice"' "$(cat "$H/.profile")"
+is "bootstrap: the home is closed" 700 "$(stat -c %a "$H")"
+
+# --- links that the agent put in its home ----------------------------------
+# A file that only root may write. trap_: point the agent's name at it.
+S=/etc/subdo-canary
+canary() { rm -f "$S" /etc/subdo-new; echo "root's" > "$S"; chmod 600 "$S"; }
+trap_()  { as "$A" ln -sfn "$S" "$H/$1"; }
+same()   { is "$1: root's file is as it was" "root's root 600" "$(cat "$S") $(stat -c '%U %a' "$S")"; }
+
+i=0
+for f in plan:.plan project:.project prompt:.pu_prompt agents:AGENTS.md; do
+  canary; trap_ "${f#*:}"; i=$((i+1))
+  printf 'text %s' "$i" > /tmp/text
+  case "${f%%:*}" in plan|project) v="text $i" ;; *) v=/tmp/text ;; esac
+  run agent-set "$A" --force-self "${f%%:*}=$v"
+  same "agent-set ${f%%:*}"
+  is "agent-set ${f%%:*}: the agent has the text" "0 text $i $A 644" "$rc $(as "$A" cat "$H/${f#*:}") $(stat -c '%U %a' "$H/${f#*:}")"
+done
+canary; trap_ .pu_prompt
+printf 'from stdin' | agent-set "$A" --force-self prompt=- >/dev/null 2>&1
+same "agent-set prompt=-"
+is "agent-set prompt=-: the agent has the text" "from stdin" "$(as "$A" cat "$H/.pu_prompt" 2>&1)"
+
+cp -p "$H/.profile" /tmp/profile
+canary; trap_ .profile
+run agent-set "$A" --force-self model=m1
+same "agent-set model"
+as "$A" ln -sfn /etc/subdo-new "$H/.profile"
+run agent-set "$A" --force-self model=m1
+is "agent-set model: makes no file outside the home" no "$([[ -e /etc/subdo-new ]] && echo "yes, of $(stat -c %U /etc/subdo-new)" || echo no)"
+rm -f "$H/.profile" /etc/subdo-new
+run agent-set "$A" --force-self model=m2
+is "agent-set model: makes a missing .profile" "0 $A" "$rc $(stat -c %U "$H/.profile")"
+has "agent-set model: with the value" 'export AGENT_MODEL="m2"' "$(cat "$H/.profile")"
+
+printf 'piped' | agent-set "$A" --force-self model=m3 prompt=- plan=p3 >/dev/null 2>&1
+is "agent-set: a piped prompt survives the other fields" 'piped p3 export AGENT_MODEL="m3"' "$(as "$A" cat "$H/.pu_prompt") $(as "$A" cat "$H/.plan") $(grep MODEL "$H/.profile")"
+useradd -m admin; echo 'admin ALL=(ALL:ALL) NOPASSWD: ALL' > "$D/admin"
+run as admin "$PWD/bin/agent-set" "$A" plan=from-admin
+is "agent-set: by an operator who is not root" "0 from-admin" "$rc $(as "$A" cat "$H/.plan")"
+rm "$D/admin"
+run bash scripts/new-agent.sh agent_whole --operator deploy --shell /bin/bash
+has "bootstrap: its own check reads the settings" "login env sets AGENT_NAME" "$out"
+
+
+visudo -c >/dev/null 2>&1; is "sudoers is well-formed at the end" 0 "$?"
+
+echo
+echo "passed: $pass  failed: $fail"
+exit "$fail"
