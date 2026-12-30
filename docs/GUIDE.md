@@ -264,7 +264,7 @@ Convenience for tab completion and discovery; doesn't add behavior.
 | Shim | Mirrors | Asks / does |
 |---|---|---|
 | `subdo`            | `sudo` / `su -`     | "run a command as this agent" |
-| `subdo-pause`      | (sudoers kill switch) | "stop letting anyone subdo into this agent (atomic, reversible)" |
+| `subdo-pause`      | (sudoers kill switch) | "stop letting anyone subdo into this agent, whatever file lets them in; says so if someone still can (reversible)" |
 | `subdo-resume`     | (sudoers kill switch) | "lift the pause" |
 | `agnt`             | `git(1)` dispatcher | `agnt foo` execs `agent-foo` (discovery + UX) |
 | `agent-think`      | (cognition primitive) | the binary every backend implements (the cognition ABI) |

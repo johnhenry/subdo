@@ -249,7 +249,10 @@ check_agent() {
   if [[ ! -f "$sudoers" && -f "/etc/sudoers.d/agent-$bare" ]]; then
     sudoers="/etc/sudoers.d/agent-$bare"
   fi
-  if [[ -f "$sudoers" ]]; then
+  if [[ -e "/etc/sudoers.d/zz-subdo-paused-$agent" ]]; then
+    warn "paused: a rule refuses every operator"
+    fix "sudo subdo-resume $agent"
+  elif [[ -f "$sudoers" ]]; then
     local smode
     smode=$(stat -c '%a' "$sudoers" 2>/dev/null || stat -f '%OLp' "$sudoers" 2>/dev/null)
     if [[ "$smode" == "440" ]]; then

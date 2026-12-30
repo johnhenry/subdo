@@ -124,6 +124,39 @@ run new "$A" --operator other
 is "bootstrap agent_alice: refreshes its old drop-in" "other ALL=($A) NOPASSWD: ALL no" "$(cat "$D/agent-alice") $([[ -e $D/$A ]] && echo yes || echo no)"
 rm -f "$D/agent-alice" "$D/alice"
 
+# --- subdo-pause -----------------------------------------------------------
+can() { as "$1" sudo -n "${@:3}" -u "$2" /usr/bin/id -un >/dev/null 2>&1 && echo yes || echo no; }
+useradd -m boss; echo 'boss ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers   # after the includes
+sed -e 's/^User_Alias .*/User_Alias AGENT_OPERATORS = other, deploy/' \
+    -e 's/^Runas_Alias .*/Runas_Alias AGENTS = agent_alice, agent_bob/' examples/sudoers.d-agents > "$D/agents"
+chmod 440 "$D/agents"
+run new "$A" --operator deploy
+is "before: both operators can" "yes yes" "$(can deploy $A) $(can other $A)"
+run subdo-pause "$A" --reason test
+paused_out="$out"; paused_rc="$rc"
+is "pause: the agent's own operator cannot" no "$(can deploy $A)"
+is "pause: an operator of the shared file cannot" no "$(can other $A)"
+is "pause: nor with a group" no "$(can other $A -g agents)"
+is "pause: nor by number" no "$(can other "#$(id -u $A)")"
+is "pause: other agents still work" yes "$(can other agent_bob)"
+is "pause: root can" yes "$(sudo -n -u "$A" id -un >/dev/null 2>&1 && echo yes || echo no)"
+is "pause: who has a rule after it is named, and the exit code says so" "1 yes" "$paused_rc $(grep -q 'boss' <<<"$paused_out" && echo yes || echo no)"
+run subdo-pause --list
+has "pause --list" "paused: $A" "$out"
+run new "$A" --operator deploy
+is "pause: running the bootstrap again does not lift it" "no no" "$(can deploy $A) $(can other $A)"
+run subdo-resume "$A"
+is "resume" "0 yes yes" "$rc $(can deploy $A) $(can other $A)"
+is "resume: leaves no rule behind" "" "$(ls "$D" | grep -v '\.' | grep paused)"
+sed -i '/^boss /d' /etc/sudoers
+run subdo-pause "$A"
+is "pause: exits 0 when nobody is left" "0 no" "$rc $(can other $A)"
+run subdo-resume "$A"
+rm -f "$D/agent_bob"
+run subdo-pause agent_bob
+is "pause: an agent that only the shared file names" "0 no" "$rc $(can other agent_bob)"
+run subdo-resume agent_bob
+is "resume: that agent" "0 yes" "$rc $(can other agent_bob)"
 visudo -c >/dev/null 2>&1; is "sudoers is well-formed at the end" 0 "$?"
 
 echo

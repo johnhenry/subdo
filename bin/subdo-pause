@@ -10,6 +10,11 @@
 # agent-<bare> (agent_alice → agent-alice); that one is paused as well, and
 # if both exist, both are.
 #
+# Other files can let someone in as well, such as the shared
+# /etc/sudoers.d/agents from examples/sudoers.d-agents. So it also writes
+# /etc/sudoers.d/zz-subdo-paused-<user>, a rule that refuses everyone but root,
+# and then asks sudo who is still allowed.
+#
 # Effect: no operator can `subdo agent_alice` until you `subdo-resume alice`.
 # Existing in-flight invocations are NOT killed (use systemctl stop for that).
 # Cron entries calling `subdo agent_alice` will fail loudly.
@@ -39,7 +44,8 @@ EXAMPLES
   sudo subdo-resume agent_alice
 
 NOTES
-  - Linux only (relies on /etc/sudoers.d).
+  - Exits 1 and names the users if someone can still get in, because of a
+    rule that sudo reads later. Whoever can become root always can.
   - Does NOT kill in-flight processes — use 'agent-service stop' for that.
   - Idempotent: pausing a paused agent is a no-op (with a warning).
   - The .disabled drop-in is left on disk so the pause survives reboots.
@@ -52,14 +58,27 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
 if [[ "$1" == "--list" ]]; then
   shopt -s nullglob
   found=0
+  for f in /etc/sudoers.d/zz-subdo-paused-*; do
+    [[ "${f##*/}" == *.* ]] && continue
+    name="${f##*/zz-subdo-paused-}"
+    note=""
+    for n in "/etc/sudoers.d/$name.paused.txt" "/etc/sudoers.d/agent-${name#agent_}.paused.txt" "$f.paused.txt"; do
+      if [[ -r "$n" ]]; then note=" — $(head -n1 "$n")"; break; fi
+    done
+    printf 'paused: %s%s\n' "$name" "$note"
+    found=$((found+1))
+  done
+  # What is left was paused by an earlier version, which only renamed files.
   for f in /etc/sudoers.d/*.disabled; do
     base="$(basename "$f" .disabled)"
     note_file="/etc/sudoers.d/${base}.paused.txt"
     case "$base" in
-      agent-*) name="agent_${base#agent-}" ;;       # legacy file name
+      agent-*) name="agent_${base#agent-}"          # legacy file name
+         if grep -q "(${base#agent-}[,: )]" "$f"; then name="${base#agent-}"; fi ;;
       *) [[ -e "$note_file" ]] || continue          # disabled by someone else
          name="$base" ;;
     esac
+    [[ -e "/etc/sudoers.d/zz-subdo-paused-$name" ]] && continue
     note=""
     [[ -r "$note_file" ]] && note=" — $(head -n1 "$note_file")"
     if [[ -e "/etc/sudoers.d/$base" ]]; then
@@ -140,7 +159,9 @@ esac
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
 if [[ "$USER" != agent_* ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
-   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; }; then
+   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; } \
+   && ! [[ -f "/etc/sudoers.d/zz-subdo-paused-$USER" ]] \
+   && ! { id "$USER" >/dev/null 2>&1 && ! id "agent_$USER" >/dev/null 2>&1; }; then
   USER="agent_$USER"
 fi
 BARE="${USER#agent_}"
@@ -157,8 +178,13 @@ if state "/etc/sudoers.d/agent-$BARE"; then
   fi
 fi
 
-if (( ${#DROPS[@]} == 0 )); then
-  echo "$PROG: no sudoers drop-in for $USER at /etc/sudoers.d/$USER or /etc/sudoers.d/agent-$BARE" >&2
+# sudo goes by the last rule that matches, and reads the drop-ins in the order
+# of their names: this one refuses everyone but root, whatever the others say.
+DENY="/etc/sudoers.d/zz-subdo-paused-$USER"
+
+[[ -d /etc/sudoers.d ]] || { echo "$PROG: there is no /etc/sudoers.d on this system" >&2; exit 1; }
+if (( ${#DROPS[@]} == 0 )) && [[ ! -f "$DENY" ]] && ! id "$USER" >/dev/null 2>&1; then
+  echo "$PROG: no user $USER, and no sudoers drop-in for it at /etc/sudoers.d/$USER or /etc/sudoers.d/agent-$BARE" >&2
   echo "  (was the agent created with scripts/new-agent.sh?)" >&2
   exit 1
 fi
@@ -167,9 +193,9 @@ ACTIVE=()
 for d in "${DROPS[@]}"; do if [[ -f "$d" ]]; then ACTIVE+=("$d"); fi; done
 
 # --- already paused? ----------------------------------------------------
-if (( ${#ACTIVE[@]} == 0 )); then
+if (( ${#ACTIVE[@]} == 0 )) && [[ -f "$DENY" ]]; then
   echo "$PROG: $USER is already paused"
-  for d in "${DROPS[@]}"; do
+  for d in ${DROPS[@]+"${DROPS[@]}"} "$DENY"; do
     [[ -r "$d.paused.txt" ]] && echo "  reason: $(cat "$d.paused.txt")"
   done
   exit 0
@@ -179,7 +205,15 @@ fi
 # A .disabled file left from before (the bootstrap was run again while the
 # agent was paused) is older than the active one and is replaced; keep a
 # copy until visudo has agreed.
-for d in "${ACTIVE[@]}"; do
+had_deny=0; if [[ -f "$DENY" ]]; then had_deny=1; fi
+cat > "$DENY.new" <<EOF
+# Written by subdo-pause; subdo-resume removes it.
+ALL, !root ALL=($USER : ALL) !ALL
+EOF
+chmod 0440 "$DENY.new"
+chown 0:0 "$DENY.new"
+mv "$DENY.new" "$DENY"
+for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
   if [[ -f "$d.disabled" ]]; then mv "$d.disabled" "$d.disabled.old"; fi
   mv "$d" "$d.disabled"
 done
@@ -187,7 +221,8 @@ done
 # Verify sudoers is still well-formed after the rename.
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the new state.
-  for d in "${ACTIVE[@]}"; do
+  if (( ! had_deny )); then rm -f "$DENY"; fi
+  for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
     mv "$d.disabled" "$d"
     if [[ -f "$d.disabled.old" ]]; then mv "$d.disabled.old" "$d.disabled"; fi
   done
@@ -195,7 +230,9 @@ if ! visudo -c >/dev/null 2>&1; then
   exit 1
 fi
 
-for d in "${ACTIVE[@]}"; do
+NOTES=(${ACTIVE[@]+"${ACTIVE[@]}"})
+if (( ${#NOTES[@]} == 0 )); then NOTES=("$DENY"); fi
+for d in "${NOTES[@]}"; do
   rm -f "$d.disabled.old"
   cat > "$d.paused.txt" <<EOF
 $(date -Iseconds 2>/dev/null || date)
@@ -211,9 +248,24 @@ done
 command -v logger >/dev/null && \
   logger -t subdo-pause -p user.warn "$USER paused by ${SUDO_USER:-root}: ${REASON:-(no reason)}"
 
-echo "✓ paused: $USER"
-for d in "${ACTIVE[@]}"; do
-  echo "  drop-in: $d.disabled"
-  echo "  note   : $d.paused.txt"
-done
+# --- did it work? -------------------------------------------------------
+users() {
+  if command -v getent >/dev/null 2>&1; then getent passwd | awk -F: '$3 != 0 {print $1}'
+  else dscl . -list /Users UniqueID | awk '$2 != 0 {print $1}'; fi
+}
+LEFT=()
+while IFS= read -r u; do
+  [[ "$u" == "$USER" ]] && continue
+  if sudo -n -l -U "$u" -u "$USER" /bin/sh </dev/null >/dev/null 2>&1; then LEFT+=("$u"); fi
+done < <(users)
+
+if (( ${#LEFT[@]} == 0 )); then echo "✓ paused: $USER"; else echo "✗ NOT fully paused: $USER"; fi
+echo "  rule   : $DENY"
+for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do echo "  drop-in: $d.disabled"; done
+for d in "${NOTES[@]}"; do echo "  note   : $d.paused.txt"; done
 echo "  resume : sudo subdo-resume $USER"
+if (( ${#LEFT[@]} > 0 )); then
+  echo "$PROG: sudo still lets these users in: ${LEFT[*]}" >&2
+  echo "  A rule that comes after $DENY allows it; look in /etc/sudoers (sudo visudo)." >&2
+  exit 1
+fi

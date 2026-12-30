@@ -389,6 +389,8 @@ verify_msgs=()
 
 if [[ "$DO_VERIFY" == 0 ]]; then
   verify_msgs+=("verification skipped (--no-verify)")
+elif [[ -e "/etc/sudoers.d/zz-subdo-paused-$USER_NAME" ]]; then
+  verify_msgs+=("$USER_NAME is paused and stays paused: sudo subdo-resume $USER_NAME")
 else
   SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
   [[ -z "$SUBDO_BIN" ]] && SUBDO_BIN="$REPO_ROOT/bin/subdo"

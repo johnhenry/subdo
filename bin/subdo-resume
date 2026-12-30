@@ -3,8 +3,8 @@
 #
 # Inverse of subdo-pause: rename
 #   /etc/sudoers.d/<user>.disabled → /etc/sudoers.d/<user>
-# (and the same for the legacy name agent-<bare>), and remove the
-# .paused.txt note. Verifies sudoers is well-formed afterwards.
+# (and the same for the legacy name agent-<bare>), remove the rule
+# zz-subdo-paused-<user>, and rename the .paused.txt note. Verifies sudoers is well-formed afterwards.
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -78,7 +78,9 @@ esac
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
 if [[ "$USER" != agent_* ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
-   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; }; then
+   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; } \
+   && ! [[ -f "/etc/sudoers.d/zz-subdo-paused-$USER" ]] \
+   && ! { id "$USER" >/dev/null 2>&1 && ! id "agent_$USER" >/dev/null 2>&1; }; then
   USER="agent_$USER"
 fi
 BARE="${USER#agent_}"
@@ -95,7 +97,11 @@ if state "/etc/sudoers.d/agent-$BARE"; then
   fi
 fi
 
-if (( ${#DROPS[@]} == 0 )); then
+# sudo goes by the last rule that matches, and reads the drop-ins in the order
+# of their names: this one refuses everyone but root, whatever the others say.
+DENY="/etc/sudoers.d/zz-subdo-paused-$USER"
+
+if (( ${#DROPS[@]} == 0 )) && [[ ! -f "$DENY" ]]; then
   echo "$PROG: no sudoers drop-in for $USER (paused or not)" >&2
   exit 1
 fi
@@ -103,7 +109,7 @@ fi
 # Never put an old file over an active one: that one was written later, by
 # running the bootstrap again while the agent was paused.
 PAUSED=()
-for d in "${DROPS[@]}"; do
+for d in ${DROPS[@]+"${DROPS[@]}"}; do
   if [[ -f "$d" ]]; then
     if [[ -f "$d.disabled" ]]; then
       echo "$PROG: $d is active; leaving the older $d.disabled alone" >&2
@@ -112,22 +118,26 @@ for d in "${DROPS[@]}"; do
     PAUSED+=("$d")
   fi
 done
-if (( ${#PAUSED[@]} == 0 )); then
+if (( ${#PAUSED[@]} == 0 )) && [[ ! -f "$DENY" ]]; then
   echo "$PROG: $USER is not paused (drop-in is active)"
   exit 0
 fi
 
-for d in "${PAUSED[@]}"; do mv "$d.disabled" "$d"; done
+had_deny=0; if [[ -f "$DENY" ]]; then had_deny=1; mv "$DENY" "$DENY.lifted"; fi
+for d in ${PAUSED[@]+"${PAUSED[@]}"}; do mv "$d.disabled" "$d"; done
 
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the restored state.
-  for d in "${PAUSED[@]}"; do mv "$d" "$d.disabled"; done
+  for d in ${PAUSED[@]+"${PAUSED[@]}"}; do mv "$d" "$d.disabled"; done
+  if (( had_deny )); then mv "$DENY.lifted" "$DENY"; fi
   echo "$PROG: visudo -c rejected the restored state; rolled back" >&2
   exit 1
 fi
 
+rm -f "$DENY.lifted"
+
 # Stash the note for audit (don't silently drop it; rename to .lifted).
-for d in "${PAUSED[@]}"; do
+for d in ${DROPS[@]+"${DROPS[@]}"} "$DENY"; do
   if [[ -f "$d.paused.txt" ]]; then
     mv "$d.paused.txt" "$d.paused.lifted-$(date +%s 2>/dev/null || echo 0).txt"
   fi
@@ -137,4 +147,4 @@ command -v logger >/dev/null && \
   logger -t subdo-resume -p user.notice "$USER resumed by ${SUDO_USER:-root}"
 
 echo "✓ resumed: $USER"
-for d in "${PAUSED[@]}"; do echo "  drop-in: $d (active)"; done
+for d in ${PAUSED[@]+"${PAUSED[@]}"}; do echo "  drop-in: $d (active)"; done

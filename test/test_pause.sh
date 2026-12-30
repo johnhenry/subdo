@@ -28,6 +28,8 @@ printf 'root:x:0:0::/root:/bin/sh\nagent_alice:x:0:0::/etc/home:/bin/sh\n' > /et
 printf 'root:x:0:\n' > /etc/group
 printf '#!/bin/sh\n[ ! -e /etc/visudo-fails ]\n' > /etc/stubs/visudo
 printf '#!/bin/sh\nexit 0\n' > /etc/stubs/logger
+# sudo -l -U u -u agent: allowed only for those in this file.
+printf '#!/bin/sh\n[ -e /etc/still ] && grep -qx "$4" /etc/still\n' > /etc/stubs/sudo
 chmod +x /etc/stubs/*
 PATH="/etc/stubs:$PATH"
 unset SUDO_USER
@@ -39,10 +41,11 @@ bad() { printf '  FAIL %s  %s\n' "$1" "$2"; fail=$((fail+1)); }
 is()  { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
 has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else bad "$1" "no [$2] in [$3]"; fi; }
 
-reset() { rm -rf "$D"; mkdir "$D"; rm -f /etc/visudo-fails; }
+reset() { rm -rf "$D"; mkdir "$D"; rm -f /etc/visudo-fails /etc/still; }
 rule()  { printf 'deploy ALL=(%s) NOPASSWD: ALL\n' "$2" > "$D/$1"; }  # what new-agent.sh writes
-# The files sudo reads: it skips names with a dot.
-active() { (cd "$D" && ls | grep -v '\.' | tr '\n' ' '); }
+# The files sudo reads, without the rule of the pause: it skips names with a dot.
+active() { (cd "$D" && ls | grep -v '\.' | grep -v '^zz-subdo-paused-' | tr '\n' ' '); }
+denied() { (cd "$D" && ls | sed -n 's/^zz-subdo-paused-\([^.]*\)$/\1/p' | tr '\n' ' '); }
 run() { out="$("$@" 2>&1)"; rc=$?; }
 
 # The name that this file relies on is the one the bootstrap writes.
@@ -53,16 +56,18 @@ run bin/subdo-pause agent_alice --reason "a test"
 is  "pause: exits 0" 0 "$rc"
 is  "pause: the drop-in is gone for sudo, others stay" "agent_bob " "$(active)"
 has "pause: the note has the reason" "reason: a test" "$(cat "$D/agent_alice.paused.txt" 2>&1)"
+is  "pause: a rule refuses everyone but root" "ALL, !root ALL=(agent_alice : ALL) !ALL" "$(grep -v '^#' "$D/zz-subdo-paused-agent_alice" 2>&1)"
+is  "pause: with the mode that sudo wants" 440 "$(stat -c %a "$D/zz-subdo-paused-agent_alice" 2>&1)"
 run bin/subdo-pause --list
 is  "pause --list: one agent" 1 "$(grep -c '^paused: agent_alice' <<<"$out")"
 run bin/subdo-pause agent_alice
 is  "pause twice: exits 0" 0 "$rc"
 has "pause twice: says so" "already paused" "$out"
 run bin/agent-doctor --no-color agent_alice
-has "doctor: sees the pause" "paused: the sudoers drop-in is disabled" "$out"
+has "doctor: sees the pause" "paused: a rule refuses every operator" "$out"
 run bin/subdo-resume agent_alice
 is  "resume: exits 0" 0 "$rc"
-is  "resume: the drop-in is back" "agent_alice agent_bob " "$(active)"
+is  "resume: the drop-in is back, the rule is gone" "agent_alice agent_bob " "$(active)$(denied)"
 is  "resume: with its content" "deploy ALL=(agent_alice) NOPASSWD: ALL" "$(cat "$D/agent_alice")"
 is  "resume: the note is lifted" 1 "$(ls "$D" | grep -c '^agent_alice\.paused\.lifted-')"
 run bin/subdo-resume agent_alice
@@ -98,7 +103,7 @@ is  "plain user: resumed" "0 agent-alice agent_alice alice " "$rc $(active)"
 
 reset; rule agent-alice alice   # new-agent.sh alice, with the legacy file there
 run bin/subdo-pause agent_alice
-is  "legacy name for the plain user: not agent_alice's" "1 agent-alice " "$rc $(active)"
+is  "legacy name for the plain user: not agent_alice's" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 run bin/subdo-pause alice
 is  "legacy name for the plain user: paused as alice" "0 " "$rc $(active)"
 
@@ -122,28 +127,52 @@ is  "agent-alice next to agent_alice: resuming agent-alice" "0 agent-alice " "$r
 
 reset; rule agent-alice somebody
 run bin/subdo-pause agent_alice
-is  "legacy name for another user: left alone" "1 agent-alice " "$rc $(active)"
+is  "legacy name for another user: left alone" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 reset; printf '# (agent_alice)\ndeploy ALL=(somebody) NOPASSWD: ALL  # not (agent_alice)\n' > "$D/agent-alice"
 run bin/subdo-pause agent_alice
-is  "legacy name: a comment is not a rule" "1 agent-alice " "$rc $(active)"
+is  "legacy name: a comment is not a rule" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 reset; printf 'Runas_Alias MINE = agent_bob, \\\n  agent_alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
 run bin/subdo-pause agent_alice
 is  "legacy name, alias that names the agent: paused" "0 " "$rc $(active)"
 reset; printf 'Runas_Alias MINE = agent-alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
 run bin/subdo-pause agent_alice
-is  "legacy name, alias that names someone else: left alone" "1 agent-alice " "$rc $(active)"
+is  "legacy name, alias that names someone else: left alone" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 
 # Running the bootstrap again while the agent is paused writes a new file.
 reset; rule agent_alice agent_alice
 run bin/subdo-pause agent_alice
 printf 'newer ALL=(agent_alice) NOPASSWD: ALL\n' > "$D/agent_alice"
 run bin/subdo-pause --list
-has "active again: --list says so" "NOT in effect" "$out"
+is  "active again: still paused by the rule" "agent_alice paused: agent_alice" "$(denied)$(cut -d' ' -f1-2 <<<"$out")"
 run bin/subdo-resume agent_alice
 has "active again: resume keeps the newer file" "newer" "$(cat "$D/agent_alice")"
 run bin/subdo-pause agent_alice
 is  "active again: pause does pause" "0 " "$rc $(active)"
 has "active again: the newer rule is kept" "newer" "$(cat "$D/agent_alice.disabled")"
+
+# Paused by an earlier version, which only renamed the file.
+reset; rule agent_alice.disabled agent_alice; echo then > "$D/agent_alice.paused.txt"; rule agent_alice agent_alice
+run bin/subdo-pause --list
+has "old pause, active again: --list says so" "NOT in effect" "$out"
+rm "$D/agent_alice"
+run bin/subdo-pause agent_alice
+is  "old pause: pausing again adds the rule" "0 agent_alice " "$rc $(denied)"
+run bin/subdo-resume agent_alice
+is  "old pause: resumed" "0 agent_alice " "$rc $(active)$(denied)"
+
+reset; rule agent_alice agent_alice; printf 'boss\n' > /etc/still
+printf 'boss:x:7:7::/:/bin/sh\n' >> /etc/passwd
+run bin/subdo-pause agent_alice
+is  "someone can still get in: exits 1, paused all the same" "1 agent_alice " "$rc $(denied)"
+has "someone can still get in: names them" "sudo still lets these users in: boss" "$out"
+
+reset; rule agents agent_alice
+run bin/subdo-pause agent_alice
+is  "only the shared file: paused" "0 agents agent_alice " "$rc $(active)$(denied)"
+run bin/subdo-pause agent_alice
+has "only the shared file: twice" "already paused" "$out"
+run bin/subdo-resume agent_alice
+is  "only the shared file: resumed" "0 agents " "$rc $(active)$(denied)"
 
 reset; rule agent_alice agent_alice; touch /etc/visudo-fails
 run bin/subdo-pause agent_alice
