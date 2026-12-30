@@ -128,6 +128,7 @@ targets() {
   local f="$1"; [[ -f "$f" ]] || f="$1.disabled"
   awk '
     function names(s,  i, n, a) {
+      gsub(/"/, "", s)
       n = split(s, a, /[ \t,]+/)
       for (i = 1; i <= n; i++) if (a[i] != "") print a[i]
     }
@@ -146,8 +147,16 @@ targets() {
       line = ""
     }' "$f"
 }
+# idents USER: how a rule can name it: alice, #1001, %group, %#1001.
+idents() {
+  printf '%s\n' "$1"
+  id -u "$1" >/dev/null 2>&1 || return 0
+  printf '#%s\n' "$(id -u "$1")"
+  id -Gn "$1" | tr ' ' '\n' | sed 's/^/%/'
+  id -G "$1" | tr ' ' '\n' | sed 's/^/%#/'
+}
 # grants FILE USER: a rule in it runs commands as USER.
-grants() { targets "$1" | grep -xF -e "$2" >/dev/null; }
+grants() { targets "$1" | grep -xF -f <(idents "$2") >/dev/null; }
 # only_aliases FILE: its rules name nobody, only ALL or an alias from elsewhere.
 only_aliases() {
   local t; t="$(targets "$1")"
