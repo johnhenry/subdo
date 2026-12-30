@@ -195,10 +195,10 @@ check_agent() {
       ok "  AGENT_NAME=\"$bare\""
     elif [[ -n "$an" ]]; then
       fail "  AGENT_NAME=\"$an\" (expected \"$bare\") — copied template not patched"
-      fix "sudo sed -i'' 's/^export AGENT_NAME=.*/export AGENT_NAME=\"$bare\"/' $profile"
+      fix "sudo -u $agent sed -i'' 's/^export AGENT_NAME=.*/export AGENT_NAME=\"$bare\"/' $profile"
     else
       fail "  AGENT_NAME not set"
-      fix "echo 'export AGENT_NAME=\"$bare\"' | sudo tee -a $profile"
+      fix "echo 'export AGENT_NAME=\"$bare\"' | sudo -u $agent tee -a $profile"
     fi
     # AGENT_BACKEND.
     local ab
@@ -224,7 +224,7 @@ check_agent() {
           if [[ "$agent" != "$USER" ]]; then
             warn "  apfel + non-operator agent on macOS but AGENT_APFEL_SERVER unset"
             fix "start \`apfel --serve --port 11435 &\` in your shell, then:"
-            fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo tee -a $profile"
+            fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo -u $agent tee -a $profile"
           fi
         else
           ok "  AGENT_APFEL_SERVER set (loopback bridge)"
@@ -232,14 +232,14 @@ check_agent() {
       fi
     else
       fail "  AGENT_BACKEND not set"
-      fix "echo 'export AGENT_BACKEND=ollama' | sudo tee -a $profile  (or your backend of choice)"
+      fix "echo 'export AGENT_BACKEND=ollama' | sudo -u $agent tee -a $profile  (or your backend of choice)"
     fi
     # AGENT_SHARED_DIR.
     if grep -qE '^export AGENT_SHARED_DIR=' "$profile" 2>/dev/null; then
       ok "  AGENT_SHARED_DIR set"
     else
       warn "  AGENT_SHARED_DIR not set (inter-agent coordination won't work)"
-      fix "echo 'export AGENT_SHARED_DIR=$SHARED_DIR' | sudo tee -a $profile"
+      fix "echo 'export AGENT_SHARED_DIR=$SHARED_DIR' | sudo -u $agent tee -a $profile"
     fi
   fi
 

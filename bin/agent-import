@@ -121,6 +121,16 @@ fi
 echo
 echo "Restoring to $home …"
 
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_agent() {
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$AGENT" -- "$@"); else "$@"; fi
+}
+# put FILE MODE < content: replaces the name, also when it is a link.
+put() {
+  as_agent sh -c 't="$(mktemp "$1.XXXXXX")" && { cat > "$t" && chmod "$2" "$t" && rm -f "$1" && mv "$t" "$1"; } || { rm -f "$t"; exit 1; }' sh "$1" "$2"
+}
+
 restored=0
 skipped=0
 while IFS= read -r -d '' src; do
@@ -137,14 +147,15 @@ while IFS= read -r -d '' src; do
     continue
   fi
 
-  if [[ -e "$dst" && $FORCE -eq 0 ]]; then
+  if [[ $FORCE -eq 0 ]] && as_agent sh -c '[ -e "$1" ] || [ -L "$1" ]' sh "$dst" </dev/null; then
     echo "  ~ skip $rel (exists; --force to overwrite)"
     skipped=$((skipped+1))
     continue
   fi
 
-  mkdir -p "$(dirname "$dst")"
-  cp -p "$src" "$dst"
+  as_agent mkdir -p "$(dirname "$dst")" </dev/null
+  mode="$(stat -c %a "$src" 2>/dev/null || stat -f %Lp "$src")"
+  put "$dst" "$mode" < "$src"
   echo "  + $rel"
   restored=$((restored+1))
 done < <(find "$STAGE" -type f -print0)
@@ -156,7 +167,7 @@ if (( DRY_RUN )); then
 fi
 
 # Stash the manifest under a recognisable name for audit.
-cp "$manifest" "$home/.subdo-snapshot.last-restored.json"
+put "$home/.subdo-snapshot.last-restored.json" 0644 < "$manifest"
 
 echo
 echo "✓ restored $restored files (skipped $skipped) to $home"

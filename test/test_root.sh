@@ -80,6 +80,39 @@ rm "$D/admin"
 run bash scripts/new-agent.sh agent_whole --operator deploy --shell /bin/bash
 has "bootstrap: its own check reads the settings" "login env sets AGENT_NAME" "$out"
 
+canary; trap_ .profile; as "$A" ln -sfn "$S" "$H/.plan"
+run new "$A" --operator deploy
+same "bootstrap again, .profile"
+as "$A" ln -sfn /etc/subdo-new "$H/.profile"
+run new "$A" --operator deploy
+is "bootstrap again: makes no file outside the home" no "$([[ -e /etc/subdo-new ]] && echo yes || echo no)"
+rm -f "$H/.profile" /etc/subdo-new; install -o "$A" -g "$A" /tmp/profile "$H/.profile"
+mkdir -p /etc/subdo-dir; echo x > /etc/subdo-dir/agent-ask; chmod 700 /etc/subdo-dir
+as "$A" rm -rf "$H/bin"; as "$A" ln -s /etc/subdo-dir "$H/bin"
+run new "$A" --operator deploy
+is "bootstrap again, ~/bin: nothing in the other directory changes" "agent-ask 700" "$(ls /etc/subdo-dir | xargs) $(stat -c %a /etc/subdo-dir)"
+as "$A" rm "$H/bin"; rm -rf /etc/subdo-dir
+as "$A" rm -f "$H/.plan"
+run new "$A" --operator deploy
+is "bootstrap again: fills in what is missing" "0 $A" "$rc $(stat -c %U "$H/.plan")"
+echo kept > "$H/.plan"; run new "$A" --operator deploy
+is "bootstrap again: leaves what is there" kept "$(cat "$H/.plan")"
+
+run agent-export "$A" /tmp/snap.tar.gz
+canary; trap_ .subdo-snapshot.last-restored.json; trap_ .plan
+run agent-import "$A" /tmp/snap.tar.gz --force
+same "agent-import"
+is "agent-import: restores the file, as the agent's" "0 kept $A" "$rc $(as "$A" cat "$H/.plan" 2>&1) $(stat -c %U "$H/.plan")"
+is "agent-import: everything in the home is the agent's" "" "$(find "$H" ! -user "$A")"
+
+# --- temporary files -------------------------------------------------------
+# Someone else guessed the name. A directory works like a file here, and also
+# where the kernel protects links in /tmp.
+names=(); pid=$(bash -c 'echo $$'); for ((p=pid; p<pid+3000; p++)); do names+=("/tmp/.new-agent.copied.$p"); done
+as other mkdir "${names[@]}"
+run new agent_bob --operator deploy
+is "bootstrap: a name taken in /tmp does not stop the template" yes "$([[ -f /home/agent_bob/.pu_prompt ]] && echo yes || echo no)"
+rm -rf /tmp/.new-agent.copied.*
 
 visudo -c >/dev/null 2>&1; is "sudoers is well-formed at the end" 0 "$?"
 

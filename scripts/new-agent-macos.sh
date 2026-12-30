@@ -273,27 +273,38 @@ fi
 if [[ ! -d "$HOME_DIR" ]]; then
   run mkdir -p "$HOME_DIR"
 fi
-run chown -R "$USER_NAME:staff" "$HOME_DIR"
+# Below the home itself only for a new user: an agent that is there already
+# could have put a second name (hard link) of a file of someone else in it.
+if [[ "$created" == 1 ]]; then
+  run chown -R "$USER_NAME:staff" "$HOME_DIR"
+else
+  run chown "$USER_NAME:staff" "$HOME_DIR"
+fi
 run chmod 750 "$HOME_DIR"
 echo "  + home: $HOME_DIR mode=750 owner=$USER_NAME:staff"
 
 # --- 3) template ----------------------------------------------------------
-copied=0
-( cd "$TEMPLATE" && find . -mindepth 1 -print0 ) | while IFS= read -r -d '' f; do
-  rel="${f#./}"
-  src="$TEMPLATE/$rel"
-  dest="$HOME_DIR/$rel"
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so everything in there is read and written as the agent.
+as_agent() { (cd / && exec sudo -H -u "$USER_NAME" -- "$@"); }
+# put FILE MODE < content: replaces the name, also when it is a link.
+put() {
+  as_agent sh -c 't="$(mktemp "$1.XXXXXX")" && { cat > "$t" && chmod "$2" "$t" && rm -f "$1" && mv "$t" "$1"; } || { rm -f "$t"; exit 1; }' sh "$1" "$2"
+}
+
+while IFS= read -r -d '' f; do
+  src="$TEMPLATE/${f#./}"
+  dest="$HOME_DIR/${f#./}"
   if [[ -d "$src" ]]; then
-    run install -m 0755 -d "$dest"
+    run as_agent mkdir -p "$dest" </dev/null
+  elif [[ "$DRY_RUN" == 1 ]]; then
+    [[ -e "$dest" ]] || run put "$dest" 0644
   else
-    [[ -e "$dest" ]] && continue
-    run install -m 0644 "$src" "$dest"
-    # `&& cmd` returns nonzero when the test fails; under set -e that
-    # would abort the script. The trailing || true is the canonical fix.
-    [[ -x "$src" ]] && run chmod 0755 "$dest" || true
+    as_agent sh -c '[ -e "$1" ] || [ -L "$1" ]' sh "$dest" </dev/null && continue
+    mode=0644; if [[ -x "$src" ]]; then mode=0755; fi
+    put "$dest" "$mode" < "$src"
   fi
-done
-run chown -R "$USER_NAME:staff" "$HOME_DIR"
+done < <(cd "$TEMPLATE" && find . -mindepth 1 -print0)
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
@@ -303,16 +314,15 @@ echo "  + template applied from $TEMPLATE"
 # system one, leaving the agent stuck on the old dispatcher and missing
 # fixes (--hidethinking, new backends, ...). Remove it; users who *want*
 # a custom override can re-add their own after.
-if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then
-  run rm -f "$HOME_DIR/bin/agent-ask"
+if [[ "$DRY_RUN" == 0 ]] && as_agent test -f "$HOME_DIR/bin/agent-ask" </dev/null; then
+  as_agent rm -f "$HOME_DIR/bin/agent-ask" </dev/null
   echo "  - removed legacy ~/bin/agent-ask (system-wide /usr/local/bin/agent-ask now in use)"
 fi
 
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
-if [[ "$DRY_RUN" == 0 && ! -f "$PROFILE" ]]; then
-  printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"
-  run chown "$USER_NAME:staff" "$PROFILE"
+if [[ "$DRY_RUN" == 0 ]] && ! as_agent test -e "$PROFILE" </dev/null; then
+  put "$PROFILE" 0644 <<<"export AGENT_NAME=\"$BARE\""
 fi
 set_env() {
   local key="$1" val="$2"
@@ -322,11 +332,12 @@ set_env() {
     printf '  would: set %s="%s" in %s\n' "$key" "$val" "$PROFILE"
     return 0
   fi
-  if grep -qE "^export $key=" "$PROFILE"; then
-    sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$PROFILE" && rm -f "$PROFILE.bak"
-  else
-    printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
-  fi
+  as_agent sh -c '
+    if grep -qsE "^export $2=" "$1"; then
+      sed -i.bak -E "s|^export $2=.*|export $2=\"$3\"|" "$1" && rm -f "$1.bak"
+    else
+      printf "export %s=\"%s\"\n" "$2" "$3" >> "$1"
+    fi' sh "$PROFILE" "$key" "$val" </dev/null
 }
 set_env AGENT_NAME       "$BARE"
 set_env AGENT_BACKEND    "$BACKEND"
