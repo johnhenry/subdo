@@ -101,6 +101,7 @@ check "test/test_subdo.sh"           bash test/test_subdo.sh
 # Backend dispatch runs against fake CLIs placed on PATH; macOS provisioning
 # runs against a stubbed dscl in --dry-run. Neither needs root, a real
 # agentic CLI, or macOS — check.sh's "runs anywhere" guarantee holds.
+check "test/test_run.sh"             bash test/test_run.sh   # skipped outside a container
 check "test/test_backends.sh"        bash test/test_backends.sh
 check "test/test_macos_provision.sh" bash test/test_macos_provision.sh
 

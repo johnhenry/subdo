@@ -170,11 +170,13 @@ subdo <user> [--env K=V ...] [--debug|--dry-run] -- <command...>
 **Semantics.** `subdo USER CMD` is approximately:
 
 ```bash
-sudo -iu USER -- bash -lc 'CMD'        # non-root caller
-su  -    USER -c 'bash -lc "CMD"'      # root caller
+cd ~USER; sudo -H -u USER -- /bin/bash -lc 'CMD'     # non-root caller
+su - USER -s /bin/bash -c '/bin/bash -lc "CMD"'      # root caller
 ```
 
-`-i` / `-` makes the target shell behave as if the user just logged in. That's
+`bash -l` behaves as if the user just logged in. `subdo` starts it itself, by
+absolute path (on NixOS from `/run/current-system/sw/bin`), so the account's own
+login shell can be `nologin`. That's
 what loads `.profile`, `.bash_profile`, `.bashrc`, and the resulting
 `AGENT_NAME`, `PATH`, `AGENT_MODEL`, `AGENT_SYSTEM` are visible to your
 command.
@@ -499,7 +501,7 @@ The "agents are Unix users" framing implies questions about how humans
 and agents share a host. The honest answers:
 
 **Q: Can a human `subdo` into an agent?**
-**A: Yes — that *is* the design.** `subdo` uses `sudo -iu` under the hood;
+**A: Yes — that *is* the design.** `subdo` uses `sudo -u` under the hood;
 sudoers governs who can. Whoever can `subdo agent_alice` has alice's full
 identity for the duration of the call.
 
