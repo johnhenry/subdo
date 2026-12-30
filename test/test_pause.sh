@@ -106,6 +106,33 @@ reset; rule agent-alice AGENTS
 run bin/subdo-pause agent_alice
 is  "legacy name with an alias: paused" "0 " "$rc $(active)"
 
+# agent_alice and a user called agent-alice, whose drop-in has the legacy name.
+reset; rule agent_alice agent_alice; rule agent-alice agent-alice
+run bin/subdo-pause agent_alice
+is  "agent-alice next to agent_alice: pausing agent_alice" "0 agent-alice " "$rc $(active)"
+run bin/subdo-resume agent_alice
+is  "agent-alice next to agent_alice: resuming agent_alice" "0 agent-alice agent_alice " "$rc $(active)"
+run bin/subdo-pause agent-alice
+is  "agent-alice next to agent_alice: pausing agent-alice" "0 agent_alice " "$rc $(active)"
+run bin/subdo-resume agent_alice
+is  "agent-alice next to agent_alice: resuming the other one" "0 agent_alice " "$rc $(active)"
+run bin/subdo-pause agent_alice
+run bin/subdo-resume agent-alice
+is  "agent-alice next to agent_alice: resuming agent-alice" "0 agent-alice " "$rc $(active)"
+
+reset; rule agent-alice somebody
+run bin/subdo-pause agent_alice
+is  "legacy name for another user: left alone" "1 agent-alice " "$rc $(active)"
+reset; printf '# (agent_alice)\ndeploy ALL=(somebody) NOPASSWD: ALL  # not (agent_alice)\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name: a comment is not a rule" "1 agent-alice " "$rc $(active)"
+reset; printf 'Runas_Alias MINE = agent_bob, \\\n  agent_alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name, alias that names the agent: paused" "0 " "$rc $(active)"
+reset; printf 'Runas_Alias MINE = agent-alice\ndeploy ALL=(MINE) NOPASSWD: ALL\n' > "$D/agent-alice"
+run bin/subdo-pause agent_alice
+is  "legacy name, alias that names someone else: left alone" "1 agent-alice " "$rc $(active)"
+
 # Running the bootstrap again while the agent is paused writes a new file.
 reset; rule agent_alice agent_alice
 run bin/subdo-pause agent_alice
