@@ -187,6 +187,8 @@ account, and the module refuses anything else:
 - A name whose user is declared anywhere else in the configuration, by you or by
   NixOS (`root`, `nobody`, `sshd`, ...). This also means that you cannot add to
   the agent's account through `users.users.<agent>`.
+- An agent that `users.groups.<group>.members` puts in a group other than
+  `agents`.
 - A name that a service with `DynamicUser` would use.
 - A name that already exists on the machine without being an agent: made with
   `useradd`, known through LDAP, or declared until now. The configuration builds,
@@ -195,6 +197,9 @@ account, and the module refuses anything else:
   other files too: NixOS gives the name its old uid again.
 - An operator that is not declared in `users.users`, or that is itself an agent.
 - A name longer than 25 characters.
+
+You get a warning if `security.sudo.extraRules` or `nix.settings.trusted-users`
+names the agent. Rules in `security.sudo.extraConfig` are not looked at.
 
 The name of an existing group (`wheel`, `docker`) is fine. The agent's own group
 is `subdo-wheel`, so it gets nothing from rules or files for `wheel`.
@@ -215,7 +220,15 @@ What is different from the script:
   rebuild. `agent-new` does not work either, and `agent-doctor` and `agent-id`
   do not see the sudo rules.
 - **Removing an agent** from the configuration removes the user and its sudo
-  rule. Its home directory stays.
+  rule. Its home directory stays, and so do its running processes, including
+  its user session (`systemd --user`) if it has one. After the switch the name
+  is gone, so stop them by uid, which the home still shows:
+
+  ```bash
+  uid=$(stat -c %u /home/agent_alice)
+  sudo loginctl terminate-user "$uid"   # an error here means: no session
+  sudo pkill -KILL -u "$uid"
+  ```
 
 API keys go in the agent's home, as below, never in the configuration: that
 ends up in the Nix store, which every user can read. The backends' own commands

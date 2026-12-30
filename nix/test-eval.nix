@@ -4,7 +4,7 @@
 let
   inherit (pkgs) lib;
 
-  failures = module:
+  evaluate = module:
     let
       system = nixpkgs.lib.nixosSystem {
         modules = [
@@ -19,7 +19,10 @@ let
         ];
       };
     in
-    map (a: a.message) (lib.filter (a: !a.assertion && lib.hasInfix "programs.subdo" a.message) system.config.assertions);
+    system.config;
+  failures = module:
+    map (a: a.message) (lib.filter (a: !a.assertion && lib.hasInfix "programs.subdo" a.message) (evaluate module).assertions);
+  warnings = module: lib.filter (lib.hasInfix "programs.subdo") (evaluate module).warnings;
 
   agent = name: { programs.subdo.agents.${name}.operator = "deploy"; };
   with' = name: module: { imports = [ (agent name) module ]; };
@@ -34,6 +37,8 @@ let
     operator-root = { programs.subdo.agents.agent_alice.operator = "root"; };
     no-operator = { programs.subdo.agents.agent_alice.operator = null; };
     user-under-false-condition = with' "agent_alice" { users.users.agent_alice = lib.mkIf false { isNormalUser = true; }; };
+    member-of-agents = with' "agent_alice" { users.groups.agents.members = [ "agent_alice" ]; };
+    others-in-groups = with' "agent_alice" { users.groups.wheel.members = [ "deploy" ]; users.users.deploy.extraGroups = [ "agents" ]; };
     two-files-one-agent = with' "agent_alice" { programs.subdo.agents.agent_alice.backend = "ollama"; };
     service-as-agent = with' "agent_alice" {
       systemd.services.job = { script = "true"; serviceConfig.User = "agent_alice"; };
@@ -54,6 +59,8 @@ let
     weakly-declared = [ (with' "bob" { users.users.bob = lib.mkDefault { isNormalUser = true; }; }) "'bob' is also declared" ];
     old-option-name = [ (with' "bob" { users.extraUsers.bob.isNormalUser = true; }) "'bob' is also declared" ];
     in-wheel-elsewhere = [ (with' "bob" { users.users.bob.extraGroups = [ "wheel" ]; }) "'bob' is also declared" ];
+    member-of-wheel = [ (with' "bob" { users.groups.wheel.members = [ "bob" ]; }) "puts the agent in wheel" ];
+    member-of-new-group = [ (with' "bob" { users.groups.team.members = [ "deploy" "bob" ]; }) "puts the agent in team" ];
     other-attribute-same-name = [
       (with' "bob" { users.users.robert = { name = "bob"; isNormalUser = true; }; })
       "'bob' is also declared"
@@ -87,6 +94,22 @@ let
     sudo-rs = [ (with' "bob" { security.sudo.enable = false; security.sudo-rs.enable = true; }) "need security.sudo.enable" ];
   };
 
+  # Accepted, with a warning that has this text; null: with none.
+  warned = {
+    ordinary = [ (agent "bob") null ];
+    rules-for-others = [
+      (with' "bob" {
+        security.sudo.extraRules = [ { users = [ "deploy" ]; commands = [ "ALL" ]; } ];
+        nix.settings.trusted-users = [ "deploy" "@wheel" ];
+      })
+      null
+    ];
+    sudo-rule = [ (with' "bob" { security.sudo.extraRules = [ { users = [ "bob" ]; commands = [ "ALL" ]; } ]; }) "lets the agent itself use sudo" ];
+    sudo-rule-group = [ (with' "bob" { security.sudo.extraRules = [ { groups = [ "agents" ]; commands = [ "ALL" ]; } ]; }) "lets the agent itself use sudo" ];
+    nix-trusted = [ (with' "bob" { nix.settings.trusted-users = [ "bob" ]; }) "trusted-users includes the agent" ];
+    nix-trusts-all = [ (with' "bob" { nix.settings.trusted-users = [ "*" ]; }) "trusted-users includes the agent" ];
+  };
+
   wrong =
     lib.concatLists (lib.mapAttrsToList
       (name: module: let f = failures module; in lib.optional (f != [ ]) "${name}: refused: ${toString f}")
@@ -95,9 +118,14 @@ let
       (name: c:
         let f = failures (lib.head c); in
         lib.optional (!lib.any (lib.hasInfix (lib.last c)) f) "${name}: not refused as expected: ${toString f}")
-      refused);
+      refused)
+    ++ lib.concatLists (lib.mapAttrsToList
+      (name: c:
+        let w = warnings (lib.head c); text = lib.last c; in
+        lib.optional (if text == null then w != [ ] else !lib.any (lib.hasInfix text) w) "${name}: other warnings than expected: ${toString w}")
+      warned);
 in
 assert lib.assertMsg (wrong == [ ]) (lib.concatStringsSep "\n" wrong);
 pkgs.runCommand "subdo-module-eval" { } ''
-  echo "${toString (lib.length (lib.attrNames accepted))} accepted, ${toString (lib.length (lib.attrNames refused))} refused" | tee $out
+  echo "${toString (lib.length (lib.attrNames accepted))} accepted, ${toString (lib.length (lib.attrNames refused))} refused, ${toString (lib.length (lib.attrNames warned))} checked for warnings" | tee $out
 ''

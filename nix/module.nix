@@ -146,6 +146,20 @@ let
   # Accounts have a `name` that can differ from the attribute's.
   otherWithName = set: name: lib.attrNames (lib.filterAttrs (key: v: key != name && v.name == name) set);
 
+  # A group can list its members itself; NixOS adds those from extraGroups.
+  memberOf = user: lib.attrNames (lib.filterAttrs
+    (_: g: g.name != sharedGroup && lib.elem user g.members)
+    config.users.groups);
+
+  # Settings that give the agent more than an account of its own. They can be
+  # meant, so they are a warning. extraConfig is text and is not looked at.
+  sudoRulesFor = user: lib.filter
+    (r: r.commands != [ ] && (lib.elem user r.users || lib.elem "ALL" r.users || lib.elem sharedGroup r.groups || lib.elem (groupOf user) r.groups))
+    config.security.sudo.extraRules;
+  nixTrusts = user: lib.any
+    (t: lib.elem t [ "*" user "@${sharedGroup}" "@${groupOf user}" ])
+    (config.nix.settings.trusted-users or [ ]);
+
   # systemd runs a DynamicUser service as an existing user of that name.
   isTrue = v: lib.elem v [ true 1 "1" "yes" "true" "on" "y" "t" ];
   dynamicUnits = user: lib.attrNames (lib.filterAttrs
@@ -215,6 +229,10 @@ in
         message = "programs.subdo.agents.${user}: something else in the configuration changes the agent's user or group.";
       }
       {
+        assertion = memberOf user == [ ];
+        message = "programs.subdo.agents.${user}: users.groups.<name>.members puts the agent in ${lib.concatStringsSep ", " (memberOf user)}. An agent is only in its own group and '${sharedGroup}'.";
+      }
+      {
         assertion = dynamicUnits user == [ ];
         message = "programs.subdo.agents.${user}: ${lib.concatStringsSep ", " (dynamicUnits user)} (DynamicUser) would run as this agent. Choose another name.";
       }
@@ -227,6 +245,13 @@ in
         message = "programs.subdo.agents.${user}: the operator '${toString a.operator}' is not declared in users.users.";
       }
     ]) cfg.agents);
+
+    warnings = lib.concatLists (lib.mapAttrsToList (user: _:
+      lib.optional (sudoRulesFor user != [ ])
+        "programs.subdo.agents.${user}: security.sudo.extraRules has a rule that lets the agent itself use sudo."
+      ++ lib.optional (nixTrusts user)
+        "programs.subdo.agents.${user}: nix.settings.trusted-users includes the agent; a trusted user can become root."
+    ) cfg.agents);
 
     environment.systemPackages = [ cfg.package pkgs.curl pkgs.jq ];
 
