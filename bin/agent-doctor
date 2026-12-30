@@ -112,7 +112,7 @@ else
 fi
 
 if [[ -d "$SHARED_DIR" ]]; then
-  mode=$(stat -f '%OMp%OLp' "$SHARED_DIR" 2>/dev/null || stat -c '%a' "$SHARED_DIR" 2>/dev/null)
+  mode=$(stat -c '%a' "$SHARED_DIR" 2>/dev/null || stat -f '%OMp%OLp' "$SHARED_DIR" 2>/dev/null)
   if [[ "$mode" == "2770" ]]; then
     ok "$SHARED_DIR mode=2770"
   else
@@ -168,7 +168,7 @@ check_agent() {
   if [[ -d "$home_dir" ]]; then
     ok "home dir: $home_dir"
     local mode owner
-    mode=$(stat -f '%OLp' "$home_dir" 2>/dev/null || stat -c '%a' "$home_dir" 2>/dev/null)
+    mode=$(stat -c '%a' "$home_dir" 2>/dev/null || stat -f '%OLp' "$home_dir" 2>/dev/null)
     case "$mode" in
       700|750) ok "  mode=$mode" ;;
       *)
@@ -244,16 +244,23 @@ check_agent() {
   fi
 
   # 4. Sudoers drop-in.
-  local sudoers="/etc/sudoers.d/agent-$bare"
+  # Named after the user; earlier versions of the bootstrap wrote agent-<bare>.
+  local sudoers="/etc/sudoers.d/$agent"
+  if [[ ! -f "$sudoers" && -f "/etc/sudoers.d/agent-$bare" ]]; then
+    sudoers="/etc/sudoers.d/agent-$bare"
+  fi
   if [[ -f "$sudoers" ]]; then
     local smode
-    smode=$(stat -f '%OLp' "$sudoers" 2>/dev/null || stat -c '%a' "$sudoers" 2>/dev/null)
+    smode=$(stat -c '%a' "$sudoers" 2>/dev/null || stat -f '%OLp' "$sudoers" 2>/dev/null)
     if [[ "$smode" == "440" ]]; then
       ok "sudoers: $sudoers (mode=440)"
     else
       warn "sudoers: $sudoers mode=$smode (expected 440)"
       fix "sudo chmod 440 $sudoers"
     fi
+  elif [[ -f "$sudoers.disabled" || -f "/etc/sudoers.d/agent-$bare.disabled" ]]; then
+    warn "paused: the sudoers drop-in is disabled"
+    fix "sudo subdo-resume $agent"
   else
     warn "no sudoers drop-in at $sudoers"
     fix "operators can't subdo into this agent without one — re-run new-agent script"

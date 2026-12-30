@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # subdo-pause — temporarily revoke an agent's sudoers grant (kill switch).
 #
-# Renames /etc/sudoers.d/agent-<bare> → /etc/sudoers.d/agent-<bare>.disabled
+# Renames /etc/sudoers.d/<user> → /etc/sudoers.d/<user>.disabled
 # (sudoers ignores files containing a `.`, so the rename is the deactivation).
-# Records the reason and timestamp in /etc/sudoers.d/agent-<bare>.paused.txt
+# Records the reason and timestamp in /etc/sudoers.d/<user>.paused.txt
 # for audit / for whoever later asks "why is alice paused?".
+#
+# <user> is the file the bootstrap scripts write. Earlier versions wrote
+# agent-<bare> (agent_alice → agent-alice); that one is paused as well, and
+# if both exist, both are.
 #
 # Effect: no operator can `subdo agent_alice` until you `subdo-resume alice`.
 # Existing in-flight invocations are NOT killed (use systemctl stop for that).
@@ -48,13 +52,20 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
 if [[ "$1" == "--list" ]]; then
   shopt -s nullglob
   found=0
-  for f in /etc/sudoers.d/agent-*.disabled; do
+  for f in /etc/sudoers.d/*.disabled; do
     base="$(basename "$f" .disabled)"
-    bare="${base#agent-}"
     note_file="/etc/sudoers.d/${base}.paused.txt"
+    case "$base" in
+      agent-*) name="agent_${base#agent-}" ;;       # legacy file name
+      *) [[ -e "$note_file" ]] || continue          # disabled by someone else
+         name="$base" ;;
+    esac
     note=""
     [[ -r "$note_file" ]] && note=" — $(head -n1 "$note_file")"
-    printf 'paused: agent_%s%s\n' "$bare" "$note"
+    if [[ -e "/etc/sudoers.d/$base" ]]; then
+      note="$note (NOT in effect: /etc/sudoers.d/$base exists again)"
+    fi
+    printf 'paused: %s%s\n' "$name" "$note"
     found=$((found+1))
   done
   if (( found == 0 )); then
@@ -88,50 +99,94 @@ esac
 
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 
+# --- which drop-ins belong to this agent ---------------------------------
+# Same lookup in subdo-pause and subdo-resume; keep them alike.
+# state FILE: the file, or its .disabled name, exists.
+state() { [[ -f "$1" || -f "$1.disabled" ]]; }
+# grants FILE USER: a rule in it runs commands as USER.
+grants() {
+  local f="$1"; [[ -f "$f" ]] || f="$1.disabled"
+  grep -qE "\\(([^)]*[, ])?$2([,: ][^)]*)?\\)" "$f"
+}
+case "$USER" in
+  *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
+esac
+# "alice" also means agent_alice, unless alice has a drop-in of its own.
+if [[ "$USER" != agent_* ]] \
+   && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
+   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; }; then
+  USER="agent_$USER"
+fi
 BARE="${USER#agent_}"
-DROP="/etc/sudoers.d/agent-${BARE}"
-DISABLED="${DROP}.disabled"
-NOTE="${DROP}.paused.txt"
-
-# --- already paused? ----------------------------------------------------
-if [[ -f "$DISABLED" ]]; then
-  echo "$PROG: agent_${BARE} is already paused"
-  [[ -r "$NOTE" ]] && { echo "  reason: $(cat "$NOTE")"; }
-  exit 0
+DROPS=()
+if state "/etc/sudoers.d/$USER"; then DROPS+=("/etc/sudoers.d/$USER"); fi
+# The legacy file. The bootstrap also writes to it for the plain user "alice"
+# if it is there, so look at whom it is for.
+if state "/etc/sudoers.d/agent-$BARE"; then
+  if grants "/etc/sudoers.d/agent-$BARE" "$USER"; then
+    DROPS+=("/etc/sudoers.d/agent-$BARE")
+  elif [[ "$USER" == agent_* ]] && ! grants "/etc/sudoers.d/agent-$BARE" "$BARE"; then
+    DROPS+=("/etc/sudoers.d/agent-$BARE")   # an alias, or edited by hand
+  fi
 fi
 
-# --- nothing to pause? --------------------------------------------------
-if [[ ! -f "$DROP" ]]; then
-  echo "$PROG: no sudoers drop-in for agent_${BARE} at $DROP" >&2
+if (( ${#DROPS[@]} == 0 )); then
+  echo "$PROG: no sudoers drop-in for $USER at /etc/sudoers.d/$USER or /etc/sudoers.d/agent-$BARE" >&2
   echo "  (was the agent created with scripts/new-agent.sh?)" >&2
   exit 1
 fi
 
+ACTIVE=()
+for d in "${DROPS[@]}"; do if [[ -f "$d" ]]; then ACTIVE+=("$d"); fi; done
+
+# --- already paused? ----------------------------------------------------
+if (( ${#ACTIVE[@]} == 0 )); then
+  echo "$PROG: $USER is already paused"
+  for d in "${DROPS[@]}"; do
+    [[ -r "$d.paused.txt" ]] && echo "  reason: $(cat "$d.paused.txt")"
+  done
+  exit 0
+fi
+
 # --- pause: rename + write note -----------------------------------------
-mv "$DROP" "$DISABLED"
-cat > "$NOTE" <<EOF
-$(date -Iseconds 2>/dev/null || date)
-paused-by: ${SUDO_USER:-$USER}
-host: $(hostname 2>/dev/null || echo unknown)
-reason: ${REASON:-(none given)}
-EOF
-chmod 0440 "$NOTE"
-chown root:root "$NOTE"
+# A .disabled file left from before (the bootstrap was run again while the
+# agent was paused) is older than the active one and is replaced; keep a
+# copy until visudo has agreed.
+for d in "${ACTIVE[@]}"; do
+  if [[ -f "$d.disabled" ]]; then mv "$d.disabled" "$d.disabled.old"; fi
+  mv "$d" "$d.disabled"
+done
 
 # Verify sudoers is still well-formed after the rename.
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the new state.
-  mv "$DISABLED" "$DROP"
-  rm -f "$NOTE"
+  for d in "${ACTIVE[@]}"; do
+    mv "$d.disabled" "$d"
+    if [[ -f "$d.disabled.old" ]]; then mv "$d.disabled.old" "$d.disabled"; fi
+  done
   echo "$PROG: visudo -c rejected the post-pause state; rolled back" >&2
   exit 1
 fi
 
+for d in "${ACTIVE[@]}"; do
+  rm -f "$d.disabled.old"
+  cat > "$d.paused.txt" <<EOF
+$(date -Iseconds 2>/dev/null || date)
+paused-by: ${SUDO_USER:-root}
+host: $(hostname 2>/dev/null || echo unknown)
+reason: ${REASON:-(none given)}
+EOF
+  chmod 0440 "$d.paused.txt"
+  chown 0:0 "$d.paused.txt"   # by number: macOS has no group "root"
+done
+
 # Audit-tag in syslog if logger is around.
 command -v logger >/dev/null && \
-  logger -t subdo-pause -p user.warn "agent_${BARE} paused by ${SUDO_USER:-$USER}: ${REASON:-(no reason)}"
+  logger -t subdo-pause -p user.warn "$USER paused by ${SUDO_USER:-root}: ${REASON:-(no reason)}"
 
-echo "✓ paused: agent_${BARE}"
-echo "  drop-in: $DISABLED"
-echo "  note   : $NOTE"
-echo "  resume : sudo subdo-resume agent_${BARE}"
+echo "✓ paused: $USER"
+for d in "${ACTIVE[@]}"; do
+  echo "  drop-in: $d.disabled"
+  echo "  note   : $d.paused.txt"
+done
+echo "  resume : sudo subdo-resume $USER"

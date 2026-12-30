@@ -271,6 +271,7 @@ subdo/
 ├── test/
 │   ├── test_subdo.sh    # tests for subdo
 │   ├── test_helpers.sh  # install/uninstall/new-agent/check smoke tests
+│   ├── test_pause.sh    # subdo-pause/resume in a user namespace (Linux)
 │   └── test_doclinks.sh # markdown-link lint
 ├── install.sh
 ├── uninstall.sh

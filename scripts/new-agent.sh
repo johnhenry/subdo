@@ -47,7 +47,7 @@ OPTIONS
                    For a custom backend, drop ~/bin/agent-ask in the agent's
                    home — it shadows the system /usr/local/bin/agent-ask.
   --model MODEL    AGENT_MODEL — backend-specific model name
-  --no-sudoers     skip writing /etc/sudoers.d/agent-<bare>
+  --no-sudoers     skip writing /etc/sudoers.d/<user>
   --no-verify      skip the post-install verification (subdo --dry-run)
   -h, --help
 
@@ -70,7 +70,7 @@ $PROG: macOS detected — use the macOS bootstrap instead.
 
   sudo scripts/new-agent-macos.sh "${1:-agent_alice}"
 
-It creates a real macOS user via dscl + writes /etc/sudoers.d/agent-<name>
+It creates a real macOS user via dscl + writes /etc/sudoers.d/<name>
 — same shape as this Linux flow, just dscl in place of useradd.
 
 For multi-user OS-enforced isolation between agents, both platforms work.

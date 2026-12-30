@@ -21,7 +21,7 @@
 #   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/agent-ask)
 #   4. install ~/bin/agent-ask matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
-#   6. write /etc/sudoers.d/agent-<bare>; visudo -c
+#   6. write /etc/sudoers.d/<user>; visudo -c
 #   7. verify subdo --list, agent-finger, and a real `sudo -iu <user> id`
 
 set -euo pipefail
@@ -57,7 +57,7 @@ OPTIONS
                     custom ~/bin/agent-ask in the agent's home — it shadows
                     the system one.
   --model MODEL     AGENT_MODEL — backend-specific model name
-  --no-sudoers      skip /etc/sudoers.d/agent-<bare>
+  --no-sudoers      skip /etc/sudoers.d/<user>
   --no-verify       skip post-install verification
   --dry-run         print the planned dscl / file / sudoers operations and
                     exit without changing anything. Needs no root and runs

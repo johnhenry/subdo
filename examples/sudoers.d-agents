@@ -19,7 +19,7 @@ User_Alias  AGENT_OPERATORS = operator, deploy
 # --- WHICH agents are runnable ---------------------------------------------
 # Maintain this list in lockstep with `getent passwd | grep ^agent_`.
 # Tip: if you create agents with scripts/new-agent.sh it writes a per-agent
-# drop-in for you (under /etc/sudoers.d/agent-<name>) so you don't have to
+# drop-in for you (under /etc/sudoers.d/<name>) so you don't have to
 # touch this file for routine adds.
 Runas_Alias AGENTS = agent_alice, agent_bob, agent_judge
 

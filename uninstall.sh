@@ -2,7 +2,7 @@
 # uninstall.sh — remove subdo binaries from PREFIX/bin (default /usr/local).
 #
 # Does NOT touch:
-#   - /etc/sudoers.d/agent-* (the per-agent drop-ins from new-agent.sh)
+#   - /etc/sudoers.d/agent_*, agent-* (the per-agent drop-ins from new-agent.sh)
 #   - /home/agent_* (agent home dirs and their accumulated state)
 #   - /var/log/agents/ (audit + per-agent logs)
 #   - any systemd units you enabled
@@ -37,7 +37,8 @@ if (( PURGE )); then
 --purge: the following are NOT auto-removed because they hold state.
 Review and delete manually if you want a clean slate:
 
-  - /etc/sudoers.d/agent-*    (per-agent sudoers drop-ins)
+  - /etc/sudoers.d/agent_*    (per-agent sudoers drop-ins, named after the user)
+  - /etc/sudoers.d/agent-*    (the same, from earlier versions)
   - /etc/sudoers.d/agents     (the umbrella drop-in, if installed)
   - /var/log/agents/          (audit log + per-agent logs)
   - /var/lib/agents/shared/   (shared workspace — may hold real work)
