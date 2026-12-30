@@ -114,6 +114,16 @@ run new agent_bob --operator deploy
 is "bootstrap: a name taken in /tmp does not stop the template" yes "$([[ -f /home/agent_bob/.pu_prompt ]] && echo yes || echo no)"
 rm -rf /tmp/.new-agent.copied.*
 
+# --- whose drop-in it is ---------------------------------------------------
+rm -f "$D"/agent*
+echo "deploy ALL=($A) NOPASSWD: ALL" > "$D/agent-alice"; chmod 440 "$D/agent-alice"
+run new alice --operator other
+is "bootstrap alice: agent_alice's old drop-in stays" "deploy ALL=($A) NOPASSWD: ALL" "$(cat "$D/agent-alice")"
+is "bootstrap alice: gets one of its own" "other ALL=(alice) NOPASSWD: ALL" "$(cat "$D/alice" 2>&1)"
+run new "$A" --operator other
+is "bootstrap agent_alice: refreshes its old drop-in" "other ALL=($A) NOPASSWD: ALL no" "$(cat "$D/agent-alice") $([[ -e $D/$A ]] && echo yes || echo no)"
+rm -f "$D/agent-alice" "$D/alice"
+
 visudo -c >/dev/null 2>&1; is "sudoers is well-formed at the end" 0 "$?"
 
 echo

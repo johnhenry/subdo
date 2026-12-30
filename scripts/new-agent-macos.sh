@@ -357,10 +357,15 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   # "agents are regular users" model. Keep the legacy `agent-<bare>`
   # filename if it already exists so an in-place refresh doesn't leave
   # a stale duplicate.
-  if [[ -f "/etc/sudoers.d/agent-$BARE" ]]; then
-    drop="/etc/sudoers.d/agent-$BARE"
-  else
-    drop="/etc/sudoers.d/$USER_NAME"
+  # It can be for agent_alice or for alice: only if it is this user's.
+  drop="/etc/sudoers.d/$USER_NAME"
+  legacy="/etc/sudoers.d/agent-${USER_NAME#agent_}"
+  if [[ -f "$legacy" ]]; then
+    if grep -qsE "\\(([^)]*[, ])?$USER_NAME([,: ][^)]*)?\\)" "$legacy"; then
+      drop="$legacy"
+    else
+      echo "  ~ $legacy is not for $USER_NAME, leaving it alone"
+    fi
   fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"

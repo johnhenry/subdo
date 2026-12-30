@@ -262,10 +262,16 @@ echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 # --- 4) sudoers -----------------------------------------------------------
 sudoers_path=""
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
-  if [[ -f "/etc/sudoers.d/agent-$BARE" ]]; then
-    drop="/etc/sudoers.d/agent-$BARE"
-  else
-    drop="/etc/sudoers.d/$USER"
+  # Earlier versions wrote agent-<bare>, which can be for agent_alice or for
+  # alice. Refresh it only if it is this user's; it may be the other one's.
+  drop="/etc/sudoers.d/$USER"
+  legacy="/etc/sudoers.d/agent-${USER#agent_}"
+  if [[ -f "$legacy" ]]; then
+    if grep -qE "\\(([^)]*[, ])?$USER([,: ][^)]*)?\\)" "$legacy"; then
+      drop="$legacy"
+    else
+      echo "  ~ $legacy is not for $USER, leaving it alone"
+    fi
   fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER" > "$tmp"
