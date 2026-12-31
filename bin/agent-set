@@ -22,15 +22,18 @@ PROG="${0##*/}"
 #   env-enum    → like env-string but VAL must match a whitelist
 #   file-copy   → copy a file from VAL into $HOME/<dest>
 #   file-text   → write VAL verbatim into $HOME/<dest>
-declare -A FIELDS=(
-  [backend]="env-enum:AGENT_BACKEND:pu.sh,ollama,pi,claude,codex,copilot,cursor-agent,apfel,ds4"
-  [model]="env-string:AGENT_MODEL"
-  [provider]="env-enum:AGENT_PROVIDER:openai,ollama,anthropic"
-  [prompt]="file-copy:.pu_prompt"
-  [agents]="file-copy:AGENTS.md"
-  [plan]="file-text:.plan"
-  [project]="file-text:.project"
-)
+# A function: the bash of macOS (3.2) has no associative arrays.
+spec_of() {
+  case "$1" in
+    backend)  echo "env-enum:AGENT_BACKEND:pu.sh,ollama,pi,claude,codex,copilot,cursor-agent,apfel,ds4" ;;
+    model)    echo "env-string:AGENT_MODEL" ;;
+    provider) echo "env-enum:AGENT_PROVIDER:openai,ollama,anthropic" ;;
+    prompt)   echo "file-copy:.pu_prompt" ;;
+    agents)   echo "file-copy:AGENTS.md" ;;
+    plan)     echo "file-text:.plan" ;;
+    project)  echo "file-text:.project" ;;
+  esac
+}
 
 usage() {
   cat <<EOF
@@ -74,7 +77,7 @@ list_fields() {
   local k
   printf '%-12s  %s\n' "FIELD" "TARGET"
   for k in backend model provider prompt agents plan project; do
-    printf '%-12s  %s\n' "$k" "${FIELDS[$k]}"
+    printf '%-12s  %s\n' "$k" "$(spec_of "$k")"
   done
 }
 
@@ -193,7 +196,7 @@ for arg in "$@"; do
   key="${arg%%=*}"
   val="${arg#*=}"
 
-  spec="${FIELDS[$key]:-}"
+  spec="$(spec_of "$key")"
   if [[ -z "$spec" ]]; then
     echo "$PROG: unknown field '$key' (try '$PROG --list-fields')" >&2
     errors=$((errors+1)); continue

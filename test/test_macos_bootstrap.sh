@@ -59,7 +59,8 @@ by other sudo -n -u "$A" true </dev/null >/dev/null 2>&1; is "another user has n
 has "subdo --list" "$A" "$(by deploy subdo --list 2>&1)"
 has "agent-finger" "$A" "$(by deploy agent-finger "$A" 2>&1)"
 
-echo "my own" > "$H/.plan"
+/bin/bash bin/agent-set "$A" --force-self model=m1 plan="my own" >/dev/null 2>&1 </dev/null; is "agent-set, with the bash of macOS" 0 "$?"
+is  "agent-set: the agent has the values" "m1 my own" "$(by deploy subdo "$A" sh -c 'echo "$AGENT_MODEL $(cat ~/.plan)"' </dev/null 2>&1)"
 new
 is  "bootstrap again: exits 0" 0 "$rc"
 has "bootstrap again: refreshes" "exists, refreshing" "$out"
