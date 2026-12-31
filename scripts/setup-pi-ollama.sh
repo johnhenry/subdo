@@ -95,7 +95,8 @@ command -v ollama >/dev/null 2>&1 || {
 
 # --- discover installed ollama models -------------------------------------
 # `ollama list` columns: NAME ID SIZE MODIFIED
-mapfile -t MODELS_LIST < <(ollama list 2>/dev/null | awk 'NR>1 && $1 != "" {print $1}')
+MODELS_LIST=()   # no mapfile: the bash of macOS is 3.2
+while IFS= read -r m; do MODELS_LIST+=("$m"); done < <(ollama list 2>/dev/null | awk 'NR>1 && $1 != "" {print $1}')
 if [[ ${#MODELS_LIST[@]} -eq 0 ]]; then
   echo "$PROG: ollama list returned no models — pull one first:" >&2
   echo "       ollama pull qwen3:0.6b" >&2
