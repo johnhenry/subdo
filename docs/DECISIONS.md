@@ -43,8 +43,8 @@ likely to break around the same time the rest of the architecture does.
 **Why:** the conversation flagged this directly. Letting an LLM-controlled
 identity attach to an interactive shell makes the agent a **continuously
 running process**, which is exactly the model we're avoiding (D5). Agents
-are *invoked*; they aren't *logged in*. `subdo` uses `bash -lc` to source
-`.profile` regardless of the login shell, so the agent's environment still
+are *invoked*; they aren't *logged in*. `subdo` starts `bash -lc` itself, not
+through the login shell (as `sudo -i` would), and that reads `.profile`, so the agent's environment still
 loads correctly.
 
 **Side benefit:** `ssh agent_alice@host` from anywhere on the network is
@@ -54,7 +54,7 @@ denied by the OS, not by us. One less thing to defend.
 
 ## D3 — `subdo`, not modified `sudo` or `su`
 
-**Decision:** ship a thin (~180 LOC) wrapper that delegates to `sudo -iu`
+**Decision:** ship a thin (~180 LOC) wrapper that delegates to `sudo -u`
 (or `su -` when root). Don't patch `sudo`. Don't write a custom PAM module.
 
 **Rejected:**

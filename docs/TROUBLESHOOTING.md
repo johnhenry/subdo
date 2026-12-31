@@ -128,7 +128,7 @@ line — they'll say which of these is wrong:
   dir lacks `.pu_prompt`/`AGENTS.md`/`.plan` (the marker files that
   identify a directory as an agent home), or the home dir is outside
   `/home` and `/Users`.
-- `subdo --dry-run failed` → the operator user can't `sudo -iu agent_alice`.
+- `subdo --dry-run failed` → the operator user can't `sudo -u agent_alice`.
   Sudoers is wrong. Run `sudo -ln` to confirm.
 - `login env did NOT set AGENT_NAME` → the template didn't get copied or
   `.profile` is broken. Check `cat /home/agent_alice/.profile`.

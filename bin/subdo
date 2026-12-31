@@ -13,8 +13,9 @@
 #   subdo --list                       list all agent users (uid >= 1000, home dir present)
 #   subdo --help                       show help
 #
-# By default uses `sudo -iu <user>` (sudoers-gated, login env). If already root,
-# uses `su - <user> -c ...` directly. Override with SUBDO_BACKEND=sudo|su.
+# By default uses `sudo -u <user>` (sudoers-gated) and starts a login bash there
+# itself, so it works for accounts whose login shell is nologin. If already root,
+# uses `su - <user>`. Override with SUBDO_BACKEND=sudo|su.
 #
 # Agents are regular Unix users: provisioned by scripts/new-agent.sh (Linux)
 # or new-agent-macos.sh (macOS). No fake-user / fixture mode.
@@ -39,7 +40,8 @@ OPTIONS
                    Use this for per-invocation task context (e.g. TASK="...").
   --debug          Print the resolved invocation to stderr, then run it.
   --dry-run        Print the resolved invocation to stderr; do not run.
-  --shell SHELL    Override the login shell (default: bash).
+  --shell SHELL    Run the command with this shell instead of bash: an absolute
+                   path, or a name in the system's own directories.
   --              Explicit end-of-options marker.
 
 ENVIRONMENT
@@ -113,7 +115,7 @@ case "$1" in
   --list)       list_agents; exit 0 ;;
 esac
 
-USER_NAME="$1"; shift
+USER_NAME=""
 
 ENV_PAIRS=()
 DEBUG=0
@@ -131,11 +133,18 @@ while [[ $# -gt 0 ]]; do
     --shell)
       [[ $# -ge 2 ]] || { echo "$PROG: --shell requires a path/name" >&2; exit 2; }
       SHELL_BIN="$2"; shift 2 ;;
-    --)         shift; break ;;
+    --)         [[ -n "$USER_NAME" ]] || break; shift; break ;;
     -*)         echo "$PROG: unknown option '$1'" >&2; exit 2 ;;
-    *)          break ;;
+    *)          # options can come before the user as well
+                [[ -z "$USER_NAME" ]] || break
+                USER_NAME="$1"; shift ;;
   esac
 done
+
+if [[ -z "$USER_NAME" ]]; then
+  echo "$PROG: missing user (try '$PROG --help')" >&2
+  exit 2
+fi
 
 if [[ $# -eq 0 ]]; then
   echo "$PROG: missing command (try '$PROG --help')" >&2
@@ -161,6 +170,32 @@ if (( ${#ENV_PAIRS[@]} > 0 )); then
   inner="$env_prefix$inner"
 fi
 
+# --- which shell ---------------------------------------------------------
+# By absolute path: not from the caller's PATH, and not the account's login
+# shell, which is nologin for agents. NixOS has its shells in the first one.
+SHELL_DIRS=(/run/current-system/sw/bin /bin /usr/bin /usr/local/bin /opt/homebrew/bin)
+find_shell() {
+  local d
+  case "$1" in
+    /*)  printf '%s\n' "$1"; return 0 ;;
+    */*) return 1 ;;
+  esac
+  for d in "${SHELL_DIRS[@]}"; do
+    if [[ -x "$d/$1" ]]; then printf '%s\n' "$d/$1"; return 0; fi
+  done
+  return 1
+}
+BASH_BIN="$(find_shell bash)" || { echo "$PROG: no bash in ${SHELL_DIRS[*]}" >&2; exit 127; }
+SHELL_BIN="$(find_shell "$SHELL_BIN")" || { echo "$PROG: shell not found: use an absolute path, or a name in ${SHELL_DIRS[*]}" >&2; exit 127; }
+
+# $SHELL for the command: the account's own, or bash if that one refuses logins.
+if [[ "$(uname -s)" == Darwin ]]; then
+  user_shell="$(dscl . -read "/Users/$USER_NAME" UserShell 2>/dev/null | awk '{print $2}')" || user_shell=""
+else
+  user_shell="$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f7)" || user_shell=""
+fi
+case "${user_shell##*/}" in ""|nologin|false) user_shell="$BASH_BIN" ;; esac
+
 # --- choose backend ------------------------------------------------------
 backend="${SUBDO_BACKEND:-}"
 if [[ -z "$backend" ]]; then
@@ -169,17 +204,21 @@ fi
 
 case "$backend" in
   sudo)
-    # -i = simulate initial login (loads target's env), -u = target user.
-    # bash -lc forces login + interactive-ish startup file sourcing.
-    cmd=(sudo -iu "$USER_NAME" -- "$SHELL_BIN" -lc "$inner")
+    # What `sudo -i` does, but with our own shell: the target's HOME, start in
+    # it, no PATH from the caller, and a login shell that reads ~/.profile.
+    # -p: the first bash reads no startup file.
+    SUDO_BIN="$(type -P sudo)" || { echo "$PROG: 'sudo' not found" >&2; exit 127; }
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    cmd=("$SUDO_BIN" -H -u "$USER_NAME" -- "$BASH_BIN" -p -c 'cd; unset OLDPWD; export SHELL="$1"; exec "$2" -lc "$3"' "$PROG" "$user_shell" "$SHELL_BIN" "$inner")
     ;;
   su)
-    cmd=(su - "$USER_NAME" -s "/usr/bin/env" -- "$SHELL_BIN" -lc "$inner")
-    # Some `su` impls don't accept -s with env; fall back if needed.
-    if ! command -v su >/dev/null 2>&1; then
-      echo "$PROG: 'su' not found" >&2; exit 127
+    SU_BIN="$(type -P su)" || { echo "$PROG: 'su' not found" >&2; exit 127; }
+    run="SHELL=$(printf '%q' "$user_shell") exec $(printf '%q' "$SHELL_BIN") -lc $(printf '%q' "$inner")"
+    if [[ "$(uname -s)" == Darwin ]]; then
+      cmd=("$SU_BIN" - "$USER_NAME" -c "$run")   # no -s there
+    else
+      cmd=("$SU_BIN" - "$USER_NAME" -s "$BASH_BIN" -c "$run")
     fi
-    cmd=(su - "$USER_NAME" -c "$SHELL_BIN -lc $(printf '%q' "$inner")")
     ;;
   *)
     echo "$PROG: unknown SUBDO_BACKEND '$backend' (use sudo|su)" >&2; exit 2 ;;
