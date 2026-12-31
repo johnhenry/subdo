@@ -201,7 +201,7 @@ check_agent() {
     ok ".profile present"
     # AGENT_NAME — must match bare name (the carla-via-alice bug).
     local an
-    an=$(grep -E '^export AGENT_NAME=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
+    an=$(grep -E '^export AGENT_NAME=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|' || true)
     if [[ "$an" == "$bare" ]]; then
       ok "  AGENT_NAME=\"$bare\""
     elif [[ -n "$an" ]]; then
@@ -213,7 +213,7 @@ check_agent() {
     fi
     # AGENT_BACKEND.
     local ab
-    ab=$(grep -E '^export AGENT_BACKEND=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
+    ab=$(grep -E '^export AGENT_BACKEND=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|' || true)
     if [[ -n "$ab" ]]; then
       ok "  AGENT_BACKEND=\"$ab\""
       # Backend tooling check.

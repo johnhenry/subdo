@@ -238,10 +238,14 @@ if id "$USER" >/dev/null 2>&1; then
   echo "  ~ user '$USER' exists, refreshing"
 else
   # Without the .bash_profile that Fedora has in /etc/skel: bash would read it
-  # instead of the .profile that this script writes.
+  # instead of the .profile that this script writes. And without what the
+  # template has too (Debian: .profile): a file that is there is not replaced.
   skel="$(mktemp -d)"
   if [[ -d /etc/skel ]]; then cp -a /etc/skel/. "$skel"; fi
   rm -f "$skel"/.bash_{profile,login}
+  for f in "$TEMPLATE"/* "$TEMPLATE"/.[!.]*; do
+    if [[ -f "$f" ]]; then rm -f "$skel/${f##*/}"; fi
+  done
   useradd -m -k "$skel" -s "$SHELL_BIN" -G "$SHARED_GROUP" "$USER"
   rm -rf "$skel"
   echo "  + created user '$USER' (shell=$SHELL_BIN, secondary group=$SHARED_GROUP)"
@@ -398,10 +402,22 @@ if [[ -n "$others" ]]; then
   verify_msgs+=("other rules in $others stay in force, see above")
 fi
 
-if [[ "$DO_VERIFY" == 0 ]]; then
+# The rule of a pause goes by number too, and outlives the user: a new one can
+# get the number of a deleted agent.
+uid="$(id -u "$USER" 2>/dev/null || echo none)"
+for d in /etc/sudoers.d/zz-subdo-paused-*; do
+  name="${d##*/zz-subdo-paused-}"
+  [[ -f "$d" && "$name" != *.* && "$name" != "$USER" ]] || continue
+  if grep -qsE "^ALL, !root ALL=\(([^)]*, )?#$uid[ ,]" "$d"; then
+    verify_ok=0
+    verify_msgs+=("the pause of $name refuses $USER too: both have the number $uid. See: sudo subdo-pause --list; lift it: sudo subdo-resume $name")
+  fi
+done
+
+if paused_by="$(paused)"; then
+  verify_msgs+=("$USER is paused ($paused_by) and stays paused: sudo subdo-resume $USER")
+elif [[ "$DO_VERIFY" == 0 ]]; then
   verify_msgs+=("verification skipped (--no-verify)")
-elif [[ -e "/etc/sudoers.d/zz-subdo-paused-$USER" ]]; then
-  verify_msgs+=("$USER is paused and stays paused: sudo subdo-resume $USER")
 else
   # Find subdo
   SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"

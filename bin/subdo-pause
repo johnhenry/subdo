@@ -196,9 +196,6 @@ only_for() {
     { check(line $0); line = "" }
     END { check(line); exit (doubt || (mine && other) ? 1 : (other ? 3 : (rules ? 0 : 2))) }' "$1"
 }
-# ours FILE: FILE.disabled was made by subdo-pause, which leaves a note, and it
-# has rules for USER only. Someone else may have switched off anything else.
-ours() { [[ -f "$1.disabled" && -f "$1.paused.txt" ]] && only_for "$1.disabled" "$USER"; }
 case "$USER" in
   *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
 esac
@@ -248,12 +245,12 @@ if (( ${#DROPS[@]} == 0 )) && [[ ! -f "$DENY" ]] && ! id "$USER" >/dev/null 2>&1
 fi
 
 # Rename a file only if all its rules are for this agent: the others in it can
-# be what lets an administrator in. Nor if there is a .disabled file that
-# somebody else made. The rule in $DENY is enough.
+# be what lets an administrator in. Nor if there is a .disabled file already:
+# its rules would be lost. The rule in $DENY is enough.
 ACTIVE=() KEPT=()
 for d in ${DROPS[@]+"${DROPS[@]}"}; do
   [[ -f "$d" ]] || continue
-  if only_for "$d" "$USER" && { [[ ! -f "$d.disabled" ]] || ours "$d"; }; then
+  if [[ ! -f "$d.disabled" ]] && only_for "$d" "$USER"; then
     ACTIVE+=("$d")
   else
     KEPT+=("$d")
@@ -360,9 +357,6 @@ if (( ${#ACTIVE[@]} == 0 )) && grep -qsxF "$RULE" "$DENY"; then
 fi
 
 # --- pause: rename + write note -----------------------------------------
-# A .disabled file left from before (the bootstrap was run again while the
-# agent was paused) is older than the active one and is replaced; keep a
-# copy until visudo has agreed.
 had_deny=0; if [[ -f "$DENY" ]]; then had_deny=1; fi
 cat > "$DENY.new" <<EOF
 # Written by subdo-pause; subdo-resume removes it.
@@ -371,27 +365,24 @@ EOF
 chmod 0440 "$DENY.new"
 chown 0:0 "$DENY.new"
 mv "$DENY.new" "$DENY"
-for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
-  if [[ -f "$d.disabled" ]]; then mv "$d.disabled" "$d.disabled.old"; fi
-  mv "$d" "$d.disabled"
-done
+for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do mv "$d" "$d.disabled"; done
 
 # Verify sudoers is still well-formed after the rename.
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the new state.
   if (( ! had_deny )); then rm -f "$DENY"; fi
-  for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do
-    mv "$d.disabled" "$d"
-    if [[ -f "$d.disabled.old" ]]; then mv "$d.disabled.old" "$d.disabled"; fi
-  done
+  for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do mv "$d.disabled" "$d"; done
   echo "$PROG: visudo -c rejected the post-pause state; rolled back" >&2
   exit 1
 fi
 
 NOTES=(${ACTIVE[@]+"${ACTIVE[@]}"})
+# The note of an earlier pause next to a file that is active again: replace it.
+for d in ${KEPT[@]+"${KEPT[@]}"}; do
+  if [[ -f "$d.paused.txt" ]]; then NOTES+=("$d"); fi
+done
 if (( ${#NOTES[@]} == 0 )); then NOTES=("$DENY"); fi
 for d in "${NOTES[@]}"; do
-  rm -f "$d.disabled.old"
   cat > "$d.paused.txt" <<EOF
 $(date -Iseconds 2>/dev/null || date)
 paused-by: ${SUDO_USER:-root}

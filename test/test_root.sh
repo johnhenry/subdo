@@ -33,6 +33,7 @@ run new "$A" --operator deploy
 is "bootstrap: exits 0" 0 "$rc"
 is "bootstrap: everything in the home is the agent's" "" "$(find "$H" ! -user "$A")"
 has "bootstrap: the settings are there" 'export AGENT_NAME="alice"' "$(cat "$H/.profile")"
+has "bootstrap: and the rest of the template's .profile" '.agent_last_run' "$(cat "$H/.profile")"
 is "bootstrap: the home is closed" 700 "$(stat -c %a "$H")"
 
 # --- links that the agent put in its home ----------------------------------
@@ -200,6 +201,13 @@ has "agent-id: the settings" 'AGENT_MODEL="m9"' "$out"
 has "agent-id: the tools" "  count" "$out"
 run agent-doctor --no-color "$A"
 has "agent-doctor: reads the name" 'AGENT_NAME="alice"' "$out"
+cp -p "$H/.profile" /tmp/profile
+sed -i '/^export AGENT_BACKEND=/d' "$H/.profile"; run agent-doctor --no-color "$A"
+has "agent-doctor: no backend: says so" "AGENT_BACKEND not set" "$out"
+sed -i '/^export AGENT_NAME=/d' "$H/.profile"; run agent-doctor --no-color "$A"
+has "agent-doctor: no name: says so" "AGENT_NAME not set" "$out"
+has "agent-doctor: no name: goes on to the end" "sudoers:" "$out"
+cp -p /tmp/profile "$H/.profile"
 run agent-export "$A" /tmp/snap2.tar.gz --extra notes/file
 is "agent-export: exits 0" 0 "$rc"
 m="$(tar -xzOf /tmp/snap2.tar.gz .subdo-snapshot.manifest.json)"
@@ -265,6 +273,8 @@ for f in "$A" agent-alice; do
   echo "$rule" > "$D/$f.disabled"; chmod 440 "$D/$f.disabled"; echo then > "$D/$f.paused.txt"
   run new "$A" --operator deploy
   is "bootstrap, paused by an earlier version ($f): stops, and stays paused" "1 yes no" "$rc $(grep -q "Resume first: sudo subdo-resume $A" <<<"$out" && echo yes || echo no) $(can deploy $A)"
+  run bash scripts/new-agent.sh "$A" --no-sudoers
+  is "bootstrap --no-sudoers, paused by an earlier version ($f): says so" "0 yes" "$rc $(grep -q "is paused ($D/$f.disabled)" <<<"$out" && echo yes || echo no)"
   run subdo-resume "$A"
   is "resume, paused by an earlier version ($f)" "0 yes" "$rc $(can deploy $A)"
   rm -f "$D/$f"*
@@ -273,6 +283,16 @@ echo 'deploy ALL=(agent_alice) NOPASSWD: ALL' > "$D/agent-alice.disabled"; echo 
 run new alice --operator deploy
 is "bootstrap: a pause of agent_alice does not stop alice" 0 "$rc"
 rm -f "$D"/agent-alice* "$D/alice"
+
+# --- the number of a deleted agent that is still paused --------------------
+run new agent_gone --operator deploy; n="$(id -u agent_gone)"
+run subdo-pause agent_gone; userdel -r agent_gone 2>/dev/null; rm -f "$D"/agent_gone*
+useradd -m -u "$n" -s /bin/bash agent_new
+run new agent_new --operator deploy
+is "bootstrap: the pause of a deleted agent with the same number is named" "1 yes no" "$rc $(grep -q 'pause of agent_gone refuses agent_new too.*subdo-pause --list' <<<"$out" && echo yes || echo no) $(can deploy agent_new)"
+run subdo-resume agent_gone; run new agent_new --operator deploy
+is "bootstrap: and works when that is lifted" "0 yes" "$rc $(can deploy agent_new)"
+userdel -r agent_new 2>/dev/null; rm -f "$D"/agent_new* "$D"/*gone*
 
 # --- a rule that somebody switched off by hand -----------------------------
 useradd -m dora   # and no agent_dora, whom the short name would mean
