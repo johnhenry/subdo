@@ -123,13 +123,17 @@ json_esc() {
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
-# An operator cannot enter the home and becomes the agent too, if sudo allows it.
+# Without root, a closed home or a closed file (the last argument) is read as
+# the agent too, if sudo allows it.
 as_user() {
-  local u="$1"; shift
+  local u="$1" last="${!#}"; shift
   if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
-  elif [[ -x "$home" ]]; then "$@" </dev/null
+  elif [[ -x "$home" && ( ! -e "$last" || -r "$last" ) ]]; then "$@" </dev/null
   else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
+# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
+may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
+REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
 
@@ -155,6 +159,7 @@ emit_card() {
   local user="$1" home bare role description version provider_org agent_url profile
   home="$(home_of "$user")" || { echo "$PROG: no home dir for '$user'" >&2; return 1; }
   bare="$(bare_of "$user")"
+  may_read "$user" "$home/.profile" || echo "$PROG: $user: $REFUSED; the card has only defaults" >&2
 
   profile="$(home_file "$user" "$home/.profile" || true)"
   role="$(extract_env AGENT_ROLE "$profile")"
@@ -186,7 +191,7 @@ emit_card() {
       [[ -z "$tool_desc" ]] && tool_desc="Custom tool: $tool_name"
       skills_json+=("$(printf '{"id":"%s","name":"%s","description":"%s","tags":["custom-tool"]}' \
         "$(json_esc "$tool_name")" "$(json_esc "$tool_name")" "$(json_esc "$tool_desc")")")
-    done < <(as_user "$user" find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
+    done < <(as_user "$user" sh -c 'find "$1" -maxdepth 1 -type f -perm -u+x' sh "$home/bin" 2>/dev/null | sort)
   fi
   # Always advertise a "agent-ask" skill — that's the cognition ABI entry point.
   skills_json+=("$(printf '{"id":"agent-ask","name":"agent-ask","description":"%s","tags":["cognition-abi"]}' \
@@ -248,7 +253,7 @@ if [[ -n "$PUBLISH" ]]; then
     bare="$(bare_of "$u")"
     dest_dir="$PUBLISH/$bare/.well-known"
     mkdir -p "$dest_dir"
-    emit_card "$u" --pretty > "$dest_dir/agent-card.json" 2>/dev/null \
+    emit_card "$u" --pretty > "$dest_dir/agent-card.json" \
       || emit_card "$u" > "$dest_dir/agent-card.json"
     echo "$PROG: wrote $dest_dir/agent-card.json" >&2
   done

@@ -64,21 +64,28 @@ groups="$(id -Gn "$AGENT" 2>/dev/null || echo '?')"
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
-# An operator cannot enter the home and becomes the agent too, if sudo allows it.
+# Without root, a closed home or a closed file (the last argument) is read as
+# the agent too, if sudo allows it.
 as_user() {
-  local u="$1"; shift
+  local u="$1" last="${!#}"; shift
   if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
-  elif [[ -x "$home" ]]; then "$@" </dev/null
+  elif [[ -x "$home" && ( ! -e "$last" || -r "$last" ) ]]; then "$@" </dev/null
   else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
+may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
+REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
+denied=0
+may_read "$AGENT" "$home/.profile" || { denied=1; echo "$PROG: $AGENT: $REFUSED" >&2; }
+
 # Pull AGENT_* assignments from .profile without sourcing it (no side effects).
 agent_env=()
-if profile="$(home_file "$AGENT" "$home/.profile")"; then
+if (( ! denied )) && profile="$(home_file "$AGENT" "$home/.profile")"; then
   while IFS= read -r line; do
     agent_env+=("$line")
   done < <(grep -E '^[[:space:]]*(export[[:space:]]+)?AGENT_[A-Z_]+=' <<<"$profile" | sed 's/^[[:space:]]*export[[:space:]]\+//')
@@ -86,8 +93,8 @@ fi
 
 # Tools in ~/bin.
 tools=()
-if as_user "$AGENT" test -d "$home/bin"; then
-  while IFS= read -r t; do tools+=("$(basename "$t")"); done < <(as_user "$AGENT" find "$home/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | sort)
+if (( ! denied )) && as_user "$AGENT" test -d "$home/bin"; then
+  while IFS= read -r t; do tools+=("$(basename "$t")"); done < <(as_user "$AGENT" sh -c 'find "$1" -maxdepth 1 -type f -perm -u+x' sh "$home/bin" 2>/dev/null | sort)
 fi
 
 # Who can subdo into this agent? Scan sudoers drop-ins.
@@ -100,8 +107,9 @@ fi
 
 case "$MODE" in
   short)
-    printf '%s uid=%s home=%s tools=%d callers=%s\n' \
-      "$AGENT" "$uid" "$home" "${#tools[@]}" "${callers[*]:-none}"
+    n="${#tools[@]}"; if (( denied )); then n='?'; fi
+    printf '%s uid=%s home=%s tools=%s callers=%s\n' \
+      "$AGENT" "$uid" "$home" "$n" "${callers[*]:-none}"
     ;;
   json)
     # Hand-rolled JSON to avoid jq dep.
@@ -111,12 +119,14 @@ case "$MODE" in
     printf '"gid":%s,' "$gid"
     printf '"home":"%s",' "$home"
     printf '"groups":"%s",' "$groups"
+    if (( denied )); then printf '"tools":null,'; else
     printf '"tools":['
     for i in "${!tools[@]}"; do
       [[ $i -gt 0 ]] && printf ','
       printf '"%s"' "${tools[$i]}"
     done
     printf '],'
+    fi
     printf '"callers":['
     for i in "${!callers[@]}"; do
       [[ $i -gt 0 ]] && printf ','
@@ -137,14 +147,16 @@ case "$MODE" in
     fi
 
     printf '\nIdentity (from %s/.profile):\n' "$home"
-    if [[ ${#agent_env[@]} -eq 0 ]]; then
+    if (( denied )); then printf '  (%s)\n' "$REFUSED"
+    elif [[ ${#agent_env[@]} -eq 0 ]]; then
       printf '  (none — no AGENT_* exports found)\n'
     else
       printf '  %s\n' "${agent_env[@]}"
     fi
 
     printf '\nTools available (~/bin):\n'
-    if [[ ${#tools[@]} -eq 0 ]]; then
+    if (( denied )); then printf '  (%s)\n' "$REFUSED"
+    elif [[ ${#tools[@]} -eq 0 ]]; then
       printf '  (empty — agent will fall back to system $PATH)\n'
     else
       printf '  %s\n' "${tools[@]}"

@@ -13,7 +13,15 @@ fail=0
 
 # The home is closed to others: read it as the agent (needs a rule in sudoers).
 while IFS=$'\t' read -r u home; do
-  if ! ts="$(cd / && sudo -n -H -u "$u" -- cat "$home/.agent_last_run" 2>/dev/null </dev/null)"; then
+  # The agent owns the file, so it can be anything, and never end: only a regular
+  # file, only its start, and no longer than 10 seconds.
+  ts=""
+  IFS= read -r -t 10 -n 100 ts < <(cd / && exec sudo -n -H -u "$u" -- sh -c \
+    'if [ -f "$1" ]; then head -c 100 "$1"; fi; echo; echo' sh "$home/.agent_last_run" 2>/dev/null </dev/null) || {
+    printf 'UNKNOWN\t%s\tcannot read the home (no rule in sudoers, one that asks for a password, or paused), or no answer\n' "$u"
+    fail=1; continue
+  }
+  if [[ -z "$ts" ]]; then
     printf 'STALE\t%s\tnever ran\n' "$u"; fail=1; continue
   fi
   # Linux: GNU `date -d` parses ISO-8601 natively, including "-07:00".

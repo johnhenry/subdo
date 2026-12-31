@@ -85,6 +85,16 @@ SEE ALSO
 EOF
 }
 
+# People can be in the group agents too. No agent is an administrator, and on
+# macOS the number of an agent is 700 or more, while people start at 501.
+in_agents() {
+  local groups uid
+  groups=" $(id -Gn "$1" 2>/dev/null) " uid="$(id -u "$1" 2>/dev/null)"
+  [[ "$groups" == *" agents "* ]] || return 1
+  [[ "$groups" != *" sudo "* && "$groups" != *" wheel "* && "$groups" != *" admin "* ]] || return 1
+  [[ "$2" != /Users || "$uid" -ge 700 ]]
+}
+
 list_agents() {
   local roots=()
   [[ -d /home ]]  && roots+=("/home")
@@ -101,7 +111,7 @@ list_agents() {
       # this directory was deliberately set up as an agent home.
       # The home of an agent is closed to others; then its group tells.
       if [[ -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]] \
-         || { [[ ! -x "$d" ]] && id -Gn "$u" 2>/dev/null | tr ' ' '\n' | grep -qx agents; }; then
+         || { [[ ! -x "$d" ]] && in_agents "$u" "$root"; }; then
         printf "%s\t%s\n" "$u" "$d"
       fi
     done
