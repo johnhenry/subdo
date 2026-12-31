@@ -67,6 +67,7 @@ done
 # PI_CODING_AGENT_SESSION_DIR (default ~/.pi/sessions). Don't clobber
 # an explicit --resume / --continue the caller already passed.
 if [[ -n "${AGENT_SESSION:-}" ]]; then
+  [[ "$AGENT_SESSION" != -* ]] || { echo "$PROG: invalid session id '$AGENT_SESSION' (no - at the start)" >&2; exit 2; }
   has_resume=0
   for f in ${forward[@]+"${forward[@]}"}; do
     [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1

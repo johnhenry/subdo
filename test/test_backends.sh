@@ -278,6 +278,15 @@ is "ds4: -p stands before the text, not before an option" "ds4 [--kv-disk-dir] [
 for b in claude pi codex pu.sh; do
   exits "$b: a session id that starts with a dash is refused" 2 env AGENT_BACKEND=$b AGENT_SESSION=--x PATH="$FAKEBIN:$PATH" "$THINK" x
 done
+for t in claude pi; do
+  exits "$t (template): a session id that starts with a dash is refused" 2 env AGENT_SESSION=--x PATH="$FAKEBIN:$PATH" "examples/agent-think/agent-think-$t" x
+done
+id="telegram:-100123"   # a dash inside is fine
+has "claude: the id $id"            "[--resume] [$id] [--] [x]" "$(AGENT_SESSION="$id" through "$THINK" claude x)"
+has "pi: the id $id"                "[--resume] [$id] [x]"      "$(AGENT_SESSION="$id" through "$THINK" pi x)"
+has "claude (template): the id $id" "[--resume] [$id] [--] [x]" "$(AGENT_SESSION="$id" through examples/agent-think/agent-think-claude claude x)"
+has "pi (template): the id $id"     "[--resume] [$id] [x]"      "$(AGENT_SESSION="$id" through examples/agent-think/agent-think-pi pi x)"
+is  "pu.sh: the id $id"             "pu.sh [--pipe] [x]"        "$(HOME="$FAKEBIN/home" AGENT_SESSION="$id" through "$THINK" pu.sh x)"
 exits "pu.sh: a session id with a slash is refused" 2 env AGENT_BACKEND=pu.sh AGENT_SESSION=../x PATH="$FAKEBIN:$PATH" "$THINK" x
 unset AGENT_MODEL LOCAL_MODEL
 

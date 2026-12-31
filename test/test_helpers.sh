@@ -315,6 +315,8 @@ chat agent_x --session s1 -- "-c"
 came "agent-chat: text after --, with a session" "subdo <agent_x> <agent-think> <--session> <s1> <--> <-c>"
 chat -- agent_x hello
 came "agent-chat: the agent after --" "subdo <agent_x> <agent-think> <hello>"
+chat -- agent_x -- hi
+came "agent-chat: -- before and after the agent" "subdo <agent_x> <agent-think> <hi>"
 chat agent_x hello you
 came "agent-chat: other text as before" "subdo <agent_x> <agent-think> <hello> <you>"
 cp bin/agent-broadcast "$EX/bin/"   # it calls the subdo next to it

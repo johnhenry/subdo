@@ -752,7 +752,7 @@ Yes `--pipe` on the judge because it's reading a stream.)
 `xargs -P` is the simplest parallelism you'll ever wire up:
 
 ```bash
-cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice agent-ask "{}"
+cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice agent-ask -- "{}"
 ```
 
 When you need a `--joblog` (durable accounting), `--resume-failed`, or
@@ -760,7 +760,7 @@ When you need a `--joblog` (durable accounting), `--resume-failed`, or
 
 ```bash
 parallel --jobs 4 --joblog j.log --resume-failed --delay 0.5 \
-  -- "subdo agent_alice agent-ask {}" :::: tasks.txt
+  -- "subdo agent_alice agent-ask -- {}" :::: tasks.txt
 ```
 
 For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.

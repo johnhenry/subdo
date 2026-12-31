@@ -65,7 +65,10 @@ while [[ $# -gt 0 ]]; do
     --)           # Everything after it is text: pass the -- on if it starts with
                   # a dash. The agent can still come first here.
                   shift
-                  if [[ ${#ARGS[@]} -eq 0 && $# -gt 0 ]]; then ARGS=("$1"); shift; fi
+                  if [[ ${#ARGS[@]} -eq 0 && $# -gt 0 ]]; then
+                    ARGS=("$1"); shift
+                    [[ "${1:-}" != -- ]] || shift
+                  fi
                   case "${1:-}" in -*) ARGS+=(--) ;; esac
                   ARGS+=("$@"); break ;;
     *)            ARGS+=("$1"); shift ;;

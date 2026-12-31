@@ -99,6 +99,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ -n "${AGENT_SESSION:-}" ]]; then
+  [[ "$AGENT_SESSION" != -* ]] || { echo "$PROG: invalid session id '$AGENT_SESSION' (no - at the start)" >&2; exit 2; }
   (( ${#forward[@]} )) || forward=(--resume "$AGENT_SESSION")
 fi
 
