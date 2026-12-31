@@ -10,7 +10,7 @@
 #   subdo <user> --env K=V <command>   inject extra env vars (repeatable)
 #   subdo <user> --debug <command>     print resolved invocation, then exec
 #   subdo <user> --dry-run <command>   print resolved invocation, do not exec
-#   subdo --list                       list all agent users (uid >= 1000, home dir present)
+#   subdo --list                       list all agent users
 #   subdo --help                       show help
 #
 # By default uses `sudo -u <user>` (sudoers-gated) and starts a login bash there
@@ -85,14 +85,21 @@ SEE ALSO
 EOF
 }
 
-# People can be in the group agents too. No agent is an administrator, and on
-# macOS the number of an agent is 700 or more, while people start at 501.
-in_agents() {
+# is_agent USER HOME: by what only the bootstrap makes. An AGENTS.md or a .plan
+# does not count: people have them too, and agent-broadcast talks to who is listed.
+is_agent() {
   local groups uid
-  groups=" $(id -Gn "$1" 2>/dev/null) " uid="$(id -u "$1" 2>/dev/null)"
-  [[ "$groups" == *" agents "* ]] || return 1
-  [[ "$groups" != *" sudo "* && "$groups" != *" wheel "* && "$groups" != *" admin "* ]] || return 1
-  [[ "$2" != /Users || "$uid" -ge 700 ]]
+  uid="$(id -u "$1" 2>/dev/null)" || return 1
+  if [[ "$1" == agent_* ]]; then return 0; fi   # so the first versions named them all
+  # People can be in the group agents. No agent is an administrator, and on
+  # macOS the number of an agent is 700 or more, while people start at 501.
+  groups=" $(id -Gn "$1" 2>/dev/null) "
+  case "$groups" in *" sudo "*|*" wheel "*|*" admin "*) return 1 ;; esac
+  if [[ "$2" == /Users/* && "$uid" -lt 700 ]]; then return 1; fi
+  if [[ "$groups" == *" agents "* ]]; then return 0; fi
+  # An agent from before that group: both files are from the bootstrap.
+  [[ -f "$2/.pu_prompt" && -f "$2/.profile" && ! -L "$2/.profile" ]] \
+    && grep -qsE '^export AGENT_NAME=' "$2/.profile"
 }
 
 list_agents() {
@@ -103,15 +110,7 @@ list_agents() {
     for d in "$root"/*; do
       [[ -d "$d" ]] || continue
       local u; u="$(basename "$d")"
-      # Show users that have agent-specific markers. We deliberately do
-      # NOT count `.profile` (every macOS user has one, including the
-      # operator running subdo) or `.agent_last_run` (any process can
-      # accidentally drop one). The three markers below are written by
-      # the new-agent bootstrap, so at least one being present means
-      # this directory was deliberately set up as an agent home.
-      # The home of an agent is closed to others; then its group tells.
-      if [[ -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]] \
-         || { [[ ! -x "$d" ]] && in_agents "$u" "$root"; }; then
+      if is_agent "$u" "$d"; then
         printf "%s\t%s\n" "$u" "$d"
       fi
     done

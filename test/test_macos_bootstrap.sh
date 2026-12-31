@@ -30,6 +30,16 @@ by()  { local who="$1"; shift; (cd / && sudo -H -u "$who" -- "$@"); }
 
 export PATH="/usr/local/bin:$PATH"
 bash install.sh >/dev/null; is "install.sh" 0 "$?"
+
+# A fresh Mac without any agent. Exit 1 is right where a tool needs one.
+is  "no agents yet" "" "$(subdo --list)"
+for t in "0 subdo --list" "0 agent-list" "0 agent-list --quiet" "0 agent-finger --all" "1 agent-card --all" "1 agent-broadcast hello" \
+         "1 agent-doctor" "1 agent-id nobody_here" "1 agent-log" "0 agnt --help" "0 agnt --list"; do
+  set -- $t; want=$1; shift; f="/usr/local/bin/$1"; shift
+  out="$(/bin/bash "$f" "$@" 2>&1 </dev/null)"; rc=$?
+  is "without agents: ${f##*/} $*" "$want 0" "$rc $(grep -c 'unbound variable\|syntax error\|command not found' <<<"$out")"
+done
+out="$(/bin/bash examples/25_heartbeat.sh 2>&1 </dev/null)"; is "without agents: the heartbeat" "0 " "$? $out"
 printf '#!/bin/sh\necho "pu.sh stand-in"\n' > /usr/local/bin/pu.sh; chmod 755 /usr/local/bin/pu.sh
 n=650
 for u in deploy other; do   # below the numbers that the bootstrap picks
@@ -63,7 +73,10 @@ is  "subdo: stdin" "in put" "$(echo 'in put' | by deploy subdo "$A" cat 2>&1)"
 by deploy subdo "$A" sh -c 'exit 37' </dev/null >/dev/null 2>&1; is "subdo: exit code" 37 "$?"
 is  "subdo: finds the backend" "pu.sh stand-in" "$(by deploy subdo "$A" pu.sh </dev/null 2>&1)"
 by other sudo -n -u "$A" true </dev/null >/dev/null 2>&1; is "another user has no rule" 1 "$?"
-has "subdo --list" "$A" "$(by deploy subdo --list 2>&1)"
+# A person with files that agents have too, in an open home.
+by other sh -c 'cd; chmod 755 .; echo "rules for coding assistants" > AGENTS.md; echo "a holiday" > .plan'
+is  "subdo --list: the agent, not a person with AGENTS.md and .plan" "$A	$H" "$(by deploy subdo --list 2>&1)"
+is  "agent-broadcast: talks to the agent only" "=== $A ===" "$(by deploy agent-broadcast hello 2>&1 </dev/null | grep '^===')"
 has "agent-finger" "$A" "$(by deploy agent-finger "$A" 2>&1)"
 
 /bin/bash bin/agent-set "$A" --force-self model=m1 plan="my own" >/dev/null 2>&1 </dev/null; is "agent-set, with the bash of macOS" 0 "$?"

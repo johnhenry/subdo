@@ -453,7 +453,7 @@ else
         fi
       else
         verify_ok=0
-        verify_msgs+=("subdo $USER env failed: $env_out")
+        verify_msgs+=("subdo $USER env failed: $(LC_ALL=C tr -d '\000-\010\013-\037\177' <<<"$env_out")")
       fi
     else
       verify_msgs+=("skipped real exec test (no sudoers drop-in)")

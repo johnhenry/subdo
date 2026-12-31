@@ -21,7 +21,7 @@ for a in "$@"; do
   case "$a" in -*|--*) ;; *) agent="$a"; break;; esac
 done
 
-caller="${SUDO_USER:-$USER}"
+caller="${SUDO_USER:-${USER:-$(id -un)}}"
 start=$(date +%s)
 "$SUBDO_REAL" "$@"
 rc=$?

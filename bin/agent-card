@@ -131,11 +131,21 @@ as_user() {
   elif [[ -x "$home" && ( ! -e "$last" || -r "$last" ) ]]; then "$@" </dev/null
   else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
-# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
-may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
-REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
+# may_read USER FILE: 0 if we can read the file or there is none, 1 if sudo refuses,
+# 3 if the agent cannot read it either. WHY says which.
+may_read() {
+  local rc=0
+  as_user "$1" sh -c '[ -r "$1" ] && exit 0; [ -e "$1" ] || [ -L "$1" ] || exit 0; exit 3' sh "$2" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) WHY="cannot read ~/${2##*/}: the agent itself cannot (a closed file, or a link to one or to nowhere)"; return 3 ;;
+    *) WHY="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"; return 1 ;;
+  esac
+}
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
 # home_file USER FILE: the text of a regular file; fails if there is none.
-home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 # Pull the value of a `KEY=...` line from the text of .profile (no expansion).
 extract_env() {
@@ -159,7 +169,7 @@ emit_card() {
   local user="$1" home bare role description version provider_org agent_url profile
   home="$(home_of "$user")" || { echo "$PROG: no home dir for '$user'" >&2; return 1; }
   bare="$(bare_of "$user")"
-  may_read "$user" "$home/.profile" || echo "$PROG: $user: $REFUSED; the card has only defaults" >&2
+  may_read "$user" "$home/.profile" || echo "$PROG: $user: $WHY; the card has defaults instead" >&2
 
   profile="$(home_file "$user" "$home/.profile" || true)"
   role="$(extract_env AGENT_ROLE "$profile")"
@@ -180,7 +190,7 @@ emit_card() {
   if as_user "$user" test -d "$home/bin"; then
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue
-      local tool_name="${tool##*/}"
+      local tool_name; tool_name="$(plain <<<"${tool##*/}")"
       # Skip dotfiles and the agent-ask entry (we synthesise it explicitly).
       [[ "$tool_name" =~ ^\. ]] && continue
       [[ "$tool_name" == "agent-ask" ]] && continue

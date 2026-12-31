@@ -24,6 +24,9 @@ while IFS=$'\t' read -r u home; do
   if [[ -z "$ts" ]]; then
     printf 'STALE\t%s\tnever ran\n' "$u"; fail=1; continue
   fi
+  # Only printable characters: `date` skips a comment in brackets, and the rest
+  # is shown. An empty text would be midnight for it.
+  ts="$(LC_ALL=C tr -cd ' -~' <<<"$ts")"; [[ -n "$ts" ]] || ts="?"
   # Linux: GNU `date -d` parses ISO-8601 natively, including "-07:00".
   # macOS BSD `date -j -f "%z"` rejects the colon in the tz offset, so
   # strip it before parsing on that path. `.profile`'s `date -Iseconds`

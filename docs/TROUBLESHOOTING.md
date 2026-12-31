@@ -124,10 +124,11 @@ read the verification block at the end.
 The script ran but verification failed. Read the messages above the `✗`
 line — they'll say which of these is wrong:
 
-- `subdo --list does NOT see agent_alice` → the user exists but the home
-  dir lacks `.pu_prompt`/`AGENTS.md`/`.plan` (the marker files that
-  identify a directory as an agent home), or the home dir is outside
-  `/home` and `/Users`.
+- `subdo --list does NOT see agent_alice` → the user exists but is not in
+  the group `agents`, or is in an administrator group (`sudo`, `wheel`,
+  `admin`), or the home dir is outside `/home` and `/Users`. A name that
+  starts with `agent_` is always listed. Files such as `AGENTS.md` do not
+  count: people have them too.
 - `subdo --dry-run failed` → the operator user can't `sudo -u agent_alice`.
   Sudoers is wrong. Run `sudo -ln` to confirm.
 - `login env did NOT set AGENT_NAME` → the template didn't get copied or

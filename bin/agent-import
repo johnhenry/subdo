@@ -83,13 +83,17 @@ manifest="$STAGE/.subdo-snapshot.manifest.json"
 
 if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA="sha256sum"; fi
 
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+show() { printf '%s\n' "$1" | plain; }
+
 # Print snapshot summary.
 echo "Snapshot summary:"
-sed -n 's/.*"agent": *"\([^"]*\)".*/  agent     : \1/p' "$manifest" | head -1
-sed -n 's/.*"host": *"\([^"]*\)".*/  origin    : \1/p' "$manifest" | head -1
-sed -n 's/.*"captured_at": *"\([^"]*\)".*/  captured  : \1/p' "$manifest" | head -1
-sed -n 's/.*"agent_model": *"\([^"]*\)".*/  model     : \1/p' "$manifest" | head -1
-sed -n 's/.*"operator": *"\([^"]*\)".*/  by        : \1/p' "$manifest" | head -1
+sed -n 's/.*"agent": *"\([^"]*\)".*/  agent     : \1/p' "$manifest" | head -1 | plain
+sed -n 's/.*"host": *"\([^"]*\)".*/  origin    : \1/p' "$manifest" | head -1 | plain
+sed -n 's/.*"captured_at": *"\([^"]*\)".*/  captured  : \1/p' "$manifest" | head -1 | plain
+sed -n 's/.*"agent_model": *"\([^"]*\)".*/  model     : \1/p' "$manifest" | head -1 | plain
+sed -n 's/.*"operator": *"\([^"]*\)".*/  by        : \1/p' "$manifest" | head -1 | plain
 echo
 
 # Verify each file in the manifest.
@@ -99,19 +103,19 @@ verified=0
 while IFS=$'\t' read -r path expected; do
   [[ -z "$path" ]] && continue
   if [[ "/$path/" == */../* ]]; then
-    echo "  ✗ PATH     $path  (outside the snapshot)" >&2
+    show "  ✗ PATH     $path  (outside the snapshot)" >&2
     mismatched=$((mismatched+1))
     continue
   fi
   abs="$STAGE/$path"
   if [[ ! -f "$abs" ]]; then
-    echo "  ✗ MISSING  $path" >&2
+    show "  ✗ MISSING  $path" >&2
     mismatched=$((mismatched+1))
     continue
   fi
   actual="$($SHA "$abs" | awk '{print $1}')"
   if [[ "$actual" != "$expected" ]]; then
-    echo "  ✗ HASH     $path  (expected $expected, got $actual)" >&2
+    show "  ✗ HASH     $path  (expected $expected, got $actual)" >&2
     mismatched=$((mismatched+1))
   else
     verified=$((verified+1))
@@ -164,15 +168,15 @@ while IFS= read -r -d '' src; do
 
   if (( DRY_RUN )); then
     if [[ -e "$dst" && $FORCE -eq 0 ]]; then
-      echo "  ~ would skip $rel (exists; --force to overwrite)"
+      show "  ~ would skip $rel (exists; --force to overwrite)"
     else
-      echo "  + would write $rel"
+      show "  + would write $rel"
     fi
     continue
   fi
 
   if [[ $FORCE -eq 0 ]] && as_agent sh -c '[ -e "$1" ] || [ -L "$1" ]' sh "$dst" </dev/null; then
-    echo "  ~ skip $rel (exists; --force to overwrite)"
+    show "  ~ skip $rel (exists; --force to overwrite)"
     skipped=$((skipped+1))
     continue
   fi
@@ -183,7 +187,7 @@ while IFS= read -r -d '' src; do
   # What can hold a key is for the agent only, whatever the snapshot says.
   case "$rel" in .profile|.pu_prompt|.pi_prompt|.claude_prompt|.pu.env|.env|.pu-history.json|.pu-events.jsonl) mode=600 ;; esac
   content "$src" | put "$dst" "$mode"
-  echo "  + $rel"
+  show "  + $rel"
   restored=$((restored+1))
 done < <(find "$STAGE" -type f -print0)
 
