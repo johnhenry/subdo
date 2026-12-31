@@ -351,6 +351,21 @@ has "agent-doctor: a home open to staff is not" "[WARN]   mode=750 (expected 700
 has "agent-doctor: says how to close it" "sudo -H -u agent_mac chmod 700 $M" "$out"
 rm -rf /Users /tmp/mac "$D/agent_mac"; userdel agent_mac
 
+# --- the audit log: a line in it is text, not a command --------------------
+install -d -m 755 /tmp/log; install -m 666 /dev/null /tmp/log/audit.jsonl
+as deploy sh -c 'cat >> /tmp/log/audit.jsonl' <<'L'
+{"t":"2026-12-31T00:00:00$(id -un > /tmp/log/ran)","caller":"deploy","agent":"x","rc":0,"dur":1,"argv":["x"]}
+{"t":"2026-12-31T00:00:00`id -un > /tmp/log/ran`","caller":"deploy","agent":"x","rc":0,"dur":1,"argv":["x"]}
+L
+SUBDO_AUDIT=/tmp/log/audit.jsonl SUBDO_REAL=/bin/true bash examples/22_audit_wrap.sh $'a"}\n{"t":"0$(id -un > /tmp/log/ran)' $'word\033[2J' 2>/dev/null
+SUBDO_AUDIT=/tmp/log/audit.jsonl SUBDO_REAL=/bin/true bash examples/22_audit_wrap.sh agent_ok hello 2>/dev/null
+run env SUBDO_AUDIT=/tmp/log/audit.jsonl bash bin/agent-log --since 1h
+is "agent-log --since: runs nothing from the log" "0 no" "$rc $([[ -e /tmp/log/ran ]] && echo "ran as $(cat /tmp/log/ran)" || echo no)"
+has "agent-log --since: shows the calls" "agent_ok hello" "$out"
+is "the audit wrapper: each call is one well-formed line" "a}\" x|b\\ c" "$(SUBDO_AUDIT=/tmp/log/two SUBDO_REAL=/bin/true bash examples/22_audit_wrap.sh $'a}"\nx' 'b\ c'; SUBDO_AUDIT=/tmp/log/two SUBDO_REAL=/bin/true bash examples/22_audit_wrap.sh; python3 -c 'import json; print("|".join(sum((json.loads(l)["argv"] for l in open("/tmp/log/two")), [])))' 2>&1 | tail -1)"
+is "agent-log: no control characters" 0 "$(LC_ALL=C grep -c $'\033' <<<"$out")"
+rm -r /tmp/log
+
 # --- temporary files -------------------------------------------------------
 # Someone else guessed the name. A directory works like a file here, and also
 # where the kernel protects links in /tmp.
