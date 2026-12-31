@@ -151,8 +151,8 @@ if [[ "${SUBDO_IN_CHECK:-0}" == 1 ]]; then
   echo "  ~ check.sh tests skipped (running inside check.sh)"
 else
   # Full check should pass on this repo.
-  SUBDO_IN_CHECK=1 bash scripts/check.sh --quiet >/dev/null 2>&1; rc=$?
-  [[ "$rc" == 0 ]] && ok "full --quiet run exits 0" || bad "full check" "rc=$rc"
+  out="$(SUBDO_IN_CHECK=1 bash scripts/check.sh 2>&1)"; rc=$?
+  [[ "$rc" == 0 ]] && ok "full run exits 0" || bad "full check" "rc=$rc: $(grep -A15 FAIL <<<"$out")"
 
   # --quick run also passes.
   SUBDO_IN_CHECK=1 bash scripts/check.sh --quick --quiet >/dev/null 2>&1; rc=$?
