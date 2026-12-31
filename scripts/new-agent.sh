@@ -183,7 +183,13 @@ created=0
 if id "$USER" >/dev/null 2>&1; then
   echo "  ~ user '$USER' exists, refreshing"
 else
-  useradd -m -s "$SHELL_BIN" -G "$SHARED_GROUP" "$USER"
+  # Without the .bash_profile that Fedora has in /etc/skel: bash would read it
+  # instead of the .profile that this script writes.
+  skel="$(mktemp -d)"
+  if [[ -d /etc/skel ]]; then cp -a /etc/skel/. "$skel"; fi
+  rm -f "$skel"/.bash_{profile,login}
+  useradd -m -k "$skel" -s "$SHELL_BIN" -G "$SHARED_GROUP" "$USER"
+  rm -rf "$skel"
   echo "  + created user '$USER' (shell=$SHELL_BIN, secondary group=$SHARED_GROUP)"
   created=1
 fi
