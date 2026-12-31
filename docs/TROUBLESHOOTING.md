@@ -173,6 +173,11 @@ leaking variables into the agent). This is by design.
 Put the key where the **agent** can read it (its `~/.pu.env` or
 `~/.profile`), not where the operator can read it.
 
+### The agent sees variables of my shell
+
+Your sudoers have `Defaults !env_reset`, so sudo keeps them, and `subdo` does
+not clear them either. Remove that line; `env_reset` is sudo's default.
+
 ### My API key shows up in `subdo agent_alice env` output
 
 That's expected if it's exported from `.profile`. If you don't want this:
@@ -210,6 +215,21 @@ If you're confused, use the long form (`--pipe` vs `--print`).
 ---
 
 ## Permissions and isolation
+
+### `sudo` asks for a password after an update of subdo
+
+`subdo` now starts bash itself instead of going through the agent's login shell
+(so that agents can keep `nologin`), and the command that sudo sees is another
+one. Rules with `ALL` as the command, such as those the bootstrap scripts
+write, still match. A rule that allowed only the old command line
+(`/bin/bash -c bash -lc ...`) does not. Look at the new one with
+`subdo agent_alice --dry-run -- <command>`.
+
+### `--shell sh` or `--shell fish` breaks an argument with a line break
+
+`subdo` quotes the arguments for bash, which writes a line break or a tab as
+`$'...'`. Other shells do not all read that. Leave out `--shell`, or pass such
+text on stdin.
 
 ### `Permission denied` writing to `/var/log/agents/...`
 
