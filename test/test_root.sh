@@ -346,6 +346,18 @@ admin=sudo; getent group sudo >/dev/null || admin=wheel
 useradd -m -G "agents,$admin" boss; chmod 700 /home/boss
 is "subdo --list: not an administrator in the group agents" "$A" "$(as deploy "$tools/subdo" --list | cut -f1 | grep -xE "$A|boss")"
 userdel -r boss 2>/dev/null
+
+# By what the bootstrap makes, not by files that people have too.
+listed() { "$@" | cut -f1 | grep -xE 'zoe|oldie|agent_old|reader' | xargs; }
+(cd "$OLDPWD"; new zoe --operator deploy; new oldie --operator deploy; new agent_old --operator deploy) >/dev/null 2>&1
+for u in oldie agent_old; do gpasswd -d "$u" agents >/dev/null; done   # as before that group
+useradd -m reader; chmod 755 /home/reader
+as reader sh -c 'echo "rules for coding assistants" > ~/AGENTS.md; echo "a holiday" > ~/.plan'
+is "subdo --list: agents, new and old, not a person with AGENTS.md and .plan" "agent_old oldie zoe" "$(listed "$tools/subdo" --list)"
+is "subdo --list, by an operator: an old agent with a closed home by its name" "agent_old zoe" "$(listed as deploy "$tools/subdo" --list)"
+run timeout 120 env PATH="$PATH" "$tools/agent-broadcast" hello
+is "agent-broadcast: talks to the agents, not to that person" "1 1 1 0" "$(for u in zoe oldie agent_old reader; do grep -c "^=== $u ===" <<<"$out"; done | xargs)"
+for u in zoe oldie agent_old reader; do userdel -r "$u" 2>/dev/null; rm -f "$D/$u"; done
 cd "$OLDPWD"; rm -f "$D/$A" /tmp/by-deploy.tar.gz
 chmod 644 "$H/.profile"; run agent-export "$A" /tmp/snap3.tar.gz; run agent-import "$A" /tmp/snap3.tar.gz --force
 is "agent-import: what can hold a key is for the agent only" "0 600 600 755" "$rc $(stat -c %a "$H/.profile" "$H/.pu_prompt" "$H/bin/count" | xargs)"

@@ -73,7 +73,10 @@ is  "subdo: stdin" "in put" "$(echo 'in put' | by deploy subdo "$A" cat 2>&1)"
 by deploy subdo "$A" sh -c 'exit 37' </dev/null >/dev/null 2>&1; is "subdo: exit code" 37 "$?"
 is  "subdo: finds the backend" "pu.sh stand-in" "$(by deploy subdo "$A" pu.sh </dev/null 2>&1)"
 by other sudo -n -u "$A" true </dev/null >/dev/null 2>&1; is "another user has no rule" 1 "$?"
-has "subdo --list" "$A" "$(by deploy subdo --list 2>&1)"
+# A person with files that agents have too, in an open home.
+by other sh -c 'cd; chmod 755 .; echo "rules for coding assistants" > AGENTS.md; echo "a holiday" > .plan'
+is  "subdo --list: the agent, not a person with AGENTS.md and .plan" "$A	$H" "$(by deploy subdo --list 2>&1)"
+is  "agent-broadcast: talks to the agent only" "=== $A ===" "$(by deploy agent-broadcast hello 2>&1 </dev/null | grep '^===')"
 has "agent-finger" "$A" "$(by deploy agent-finger "$A" 2>&1)"
 
 /bin/bash bin/agent-set "$A" --force-self model=m1 plan="my own" >/dev/null 2>&1 </dev/null; is "agent-set, with the bash of macOS" 0 "$?"

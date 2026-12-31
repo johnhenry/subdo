@@ -322,7 +322,7 @@ check_agent() {
       ok "subdo --list sees this agent"
     else
       warn "subdo --list does not see '$agent'"
-      fix "verify the user is real and has /home/$agent or /Users/$agent (and at least one of .pu_prompt/AGENTS.md/.plan)"
+      fix "it needs /home/$agent or /Users/$agent, the group '$SHARED_GROUP', and no administrator group"
     fi
     # Optional dry-run as the operator.
     if subdo --dry-run "$agent" -- env >/dev/null 2>&1; then
