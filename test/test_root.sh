@@ -410,6 +410,22 @@ has "agent-doctor: a home open to staff is not" "[WARN]   mode=750 (expected 700
 has "agent-doctor: says how to close it" "sudo -H -u agent_mac chmod 700 $M" "$out"
 rm -rf /Users /tmp/mac "$D/agent_mac"; userdel agent_mac
 
+# --- subdo --list, agent-list, agent-doctor: odd homes ----------------------
+useradd -m slow; install -m 644 /tmp/profile /home/slow/.profile; touch /home/slow/.pu_prompt; chmod 755 /home/slow
+mkdir -p /tmp/stub; mkfifo /tmp/stub/pipe
+# As if the file became a named pipe just before grep opened it.
+printf '#!/bin/sh\ncase "$*" in *slow/.profile*) exec cat /tmp/stub/pipe ;; esac\nexec /usr/bin/grep "$@"\n' > /tmp/stub/grep; chmod +x /tmp/stub/grep
+PATH="/tmp/stub:$PATH" run timeout 20 subdo --list
+is "subdo --list: a named pipe in place of .profile does not stop it" "0 $A" "$rc $(cut -f1 <<<"$out" | grep -x "$A")"
+rm -r /tmp/stub; userdel -r slow 2>/dev/null
+useradd -m old; useradd -m -G agents old-ie
+run agent-doctor --no-color old
+has "agent-doctor: the whole name counts" "subdo --list does not see 'old'" "$out"
+userdel -r old 2>/dev/null; userdel -r old-ie 2>/dev/null
+printf '2026-01-01T00:00:00+00:00\t9\nagent_forged\tnow\t0s\n' > "$H/.agent_last_run"
+run agent-list --quiet --only "$A"
+is "agent-list --quiet: one row with three fields" "1 3" "$(wc -l <<<"$out") $(head -n1 <<<"$out" | awk -F'\t' '{print NF}')"
+
 # --- the audit log: a line in it is text, not a command --------------------
 install -d -m 755 /tmp/log; install -m 666 /dev/null /tmp/log/audit.jsonl
 as deploy sh -c 'cat >> /tmp/log/audit.jsonl' <<'L'

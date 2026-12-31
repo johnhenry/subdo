@@ -318,7 +318,7 @@ check_agent() {
 
   # 6. subdo can see it (--list).
   if command -v subdo >/dev/null 2>&1; then
-    if subdo --list 2>/dev/null | grep -q "^$agent\b"; then
+    if subdo --list 2>/dev/null | cut -f1 | grep -xF -- "$agent" >/dev/null; then
       ok "subdo --list sees this agent"
     else
       warn "subdo --list does not see '$agent'"
