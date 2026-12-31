@@ -426,6 +426,34 @@ printf '2026-01-01T00:00:00+00:00\t9\nagent_forged\tnow\t0s\n' > "$H/.agent_last
 run agent-list --quiet --only "$A"
 is "agent-list --quiet: one row with three fields" "1 3" "$(wc -l <<<"$out") $(head -n1 <<<"$out" | awk -F'\t' '{print NF}')"
 
+# --- a snapshot: every name, and what is not in it --------------------------
+odd=$'odd\nna\tme "q" \\n back\\slash \x01\x7f \xc3\xbc'
+as "$A" sh -c 'echo odd > "$1"' sh "$H/bin/$odd"; as "$A" ln -s /etc/hostname "$H/bin/link"
+as "$A" ln -sfn /root/closed "$H/.pi_prompt"
+run agent-export "$A" /tmp/odd.tar.gz --extra not-here
+is "agent-export: exits 0" 0 "$rc"
+has "agent-export: says what is missing" ".pi_prompt (a link" "$out"
+has "agent-export: also what was asked for" "not-here (not there)" "$out"
+has "agent-export: and the links" "links     : 1," "$out"
+as "$A" rm -f "$H/.pi_prompt" "$H/bin/link" "$H/bin/$odd"
+n="$(tar -xzOf /tmp/odd.tar.gz .subdo-snapshot.manifest.json | grep -c '"path"')"
+run agent-import "$A" /tmp/odd.tar.gz --verify-only
+is "agent-import: checks every file, also with an odd name" "0 yes" "$rc $(grep -q "  $n ok / 0 mismatched" <<<"$out" && echo yes || echo "$out")"
+run agent-import "$A" /tmp/odd.tar.gz
+is "agent-import: restores that file" odd "$(cat "$H/bin/$odd" 2>&1)"
+rm -f "$H/bin/$odd"
+run agent-export "$A" /tmp/full.tar.gz; hides_missing="$(grep -c 'not everything' <<<"$out")"
+is "agent-export: no such message if all is there" 0 "$hides_missing"
+# A file that was changed in the snapshot, and one with an unescaped name as before.
+rm -rf /tmp/un; mkdir /tmp/un; tar -C /tmp/un -xzf /tmp/full.tar.gz; echo changed >> /tmp/un/.plan
+tar -C /tmp/un -czf /tmp/changed.tar.gz .; run agent-import "$A" /tmp/changed.tar.gz --verify-only
+is "agent-import: a changed file is refused" "1 yes" "$rc $(grep -q 'HASH     .plan' <<<"$out" && echo yes || echo "$out")"
+rm -rf /tmp/un; mkdir /tmp/un; echo x > '/tmp/un/a "b\t'; h="$(sha256sum < '/tmp/un/a "b\t' | cut -d' ' -f1)"
+printf '{\n  "files": [\n    {"path": "%s", "sha256": "%s", "size": 2}\n  ]\n}\n' 'a "b\t' "$h" > /tmp/un/.subdo-snapshot.manifest.json
+tar -C /tmp/un -czf /tmp/before.tar.gz .; run agent-import "$A" /tmp/before.tar.gz --verify-only
+is "agent-import: a snapshot of an earlier version" "0 yes" "$rc $(grep -q '1 ok / 0' <<<"$out" && echo yes || echo "$out")"
+rm -rf /tmp/un
+
 # --- the audit log: a line in it is text, not a command --------------------
 install -d -m 755 /tmp/log; install -m 666 /dev/null /tmp/log/audit.jsonl
 as deploy sh -c 'cat >> /tmp/log/audit.jsonl' <<'L'

@@ -96,12 +96,29 @@ sed -n 's/.*"agent_model": *"\([^"]*\)".*/  model     : \1/p' "$manifest" | head
 sed -n 's/.*"operator": *"\([^"]*\)".*/  by        : \1/p' "$manifest" | head -1 | plain
 echo
 
+# unescape TEXT: a name as agent-export writes it into the manifest.
+unescape() {
+  local s="$1" out="" c
+  while [[ "$s" == *\\* ]]; do
+    out+="${s%%\\*}"; s="${s#*\\}"
+    case "$s" in
+      u00[0-7][0-9a-f]*) printf -v c "\\x${s:3:2}"; out+="$c"; s="${s:5}" ;;
+      t*) out+=$'\t'; s="${s:1}" ;;   # earlier versions
+      r*) out+=$'\r'; s="${s:1}" ;;
+      *)  out+="${s:0:1}"; s="${s:1}" ;;
+    esac
+  done
+  printf '%s' "$out$s"
+}
+
 # Verify each file in the manifest.
 echo "Verifying $SNAP …"
 mismatched=0
 verified=0
-while IFS=$'\t' read -r path expected; do
+while IFS=$'\t' read -r expected path; do
   [[ -z "$path" ]] && continue
+  # Snapshots from earlier versions have the names as they are, not as JSON.
+  if name="$(unescape "$path"; echo x)"; name="${name%x}"; [[ -f "$STAGE/$name" ]]; then path="$name"; fi
   if [[ "/$path/" == */../* ]]; then
     show "  ✗ PATH     $path  (outside the snapshot)" >&2
     mismatched=$((mismatched+1))
@@ -113,7 +130,7 @@ while IFS=$'\t' read -r path expected; do
     mismatched=$((mismatched+1))
     continue
   fi
-  actual="$($SHA "$abs" | awk '{print $1}')"
+  actual="$($SHA < "$abs" | awk '{print $1}')"
   if [[ "$actual" != "$expected" ]]; then
     show "  ✗ HASH     $path  (expected $expected, got $actual)" >&2
     mismatched=$((mismatched+1))
@@ -121,11 +138,23 @@ while IFS=$'\t' read -r path expected; do
     verified=$((verified+1))
   fi
 done < <(
-  awk '
-    /"path": *"/ { sub(/.*"path": *"/, ""); sub(/".*/, ""); p=$0; next_h=1; next }
-    next_h && /"sha256": *"/ { sub(/.*"sha256": *"/, ""); sub(/".*/, ""); print p "\t" $0; next_h=0 }
+  # agent-export writes one file on each line: {"path": "NAME", "sha256": "HASH", "size": N}
+  # A manifest that somebody formatted has them on two lines.
+  LC_ALL=C awk '
+    function hash(s) { sub(/^.*"sha256": *"/, "", s); sub(/".*/, "", s); return s }
+    /^[ {,]*"path": *"/ {
+      p = $0; sub(/^[ {,]*"path": *"/, "", p)
+      if (match(p, /", *"sha256": *"[0-9a-f]*"[^"]*("size": *[0-9]*)?[ },]*$/)) {
+        print hash(substr(p, RSTART)) "\t" substr(p, 1, RSTART - 1); next_h = 0
+      } else { sub(/",? *$/, "", p); next_h = 1 }
+      next
+    }
+    next_h && /"sha256": *"/ { print hash($0) "\t" p; next_h = 0 }
   ' "$manifest"
 )
+if (( ! verified && ! mismatched )); then
+  echo "$PROG: the manifest names no file; refusing" >&2; exit 1
+fi
 
 echo "  $verified ok / $mismatched mismatched"
 if [[ $mismatched -gt 0 ]]; then
