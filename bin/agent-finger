@@ -31,12 +31,19 @@ resolve_home() {
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
+# Without root, a closed home or a closed file (the last argument) is read as
+# the agent too, if sudo allows it.
 as_user() {
-  local u="$1"; shift
-  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+  local u="$1" last="${!#}"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
+  elif [[ -x "$home" && ( ! -e "$last" || -r "$last" ) ]]; then "$@" </dev/null
+  else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
+may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
+REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
@@ -46,7 +53,8 @@ render_finger_fallback() {
   local user="$1" home="$2" text
   printf 'Login: %-25s Name: %s\n' "$user" "$user"
   printf 'Directory: %-21s Shell: %s\n' "$home" "${SHELL:-/bin/sh}"
-  if text="$(home_file "$user" "$home/.plan")"; then
+  if (( $3 )); then :   # the caller says that we cannot read it
+  elif text="$(home_file "$user" "$home/.plan")"; then
     printf 'Plan:\n'
     printf '%s\n' "$text" | sed 's/^/    /'
   else
@@ -60,6 +68,9 @@ show_one() {
     echo "agent-finger: no home dir for '$user'" >&2; return 1
   }
 
+  local denied=0
+  may_read "$user" "$home/.pu_prompt" || denied=1
+
   # Canonical finger view first (the real tool if present, fallback otherwise).
   #
   # Subtlety: macOS finger writes "no such user" to *stderr* and exits 0
@@ -67,15 +78,20 @@ show_one() {
   # trigger the fallback because finger exited 0. So: capture stdout,
   # check whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
-    finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"
+    finger_out=""
+    if (( ! denied )); then finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"; fi
+    if [[ -z "$finger_out" && "$EUID" -ne 0 ]]; then finger_out="$(finger "$user" 2>/dev/null </dev/null | plain || true)"; fi
+    if (( denied )); then finger_out="$(sed '/^No [Pp]lan\.*$/d' <<<"$finger_out")"; fi   # we do not know that
     if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
       printf '%s\n' "$finger_out"
     else
-      render_finger_fallback "$user" "$home"
+      render_finger_fallback "$user" "$home" "$denied"
     fi
   else
-    render_finger_fallback "$user" "$home"
+    render_finger_fallback "$user" "$home" "$denied"
   fi
+
+  if (( denied )); then printf '\n%s\n\n' "$REFUSED"; return 0; fi
 
   # Now the agent-specific extensions finger doesn't know about.
   if text="$(home_file "$user" "$home/.pu_prompt")"; then

@@ -180,6 +180,8 @@ while IFS= read -r -d '' src; do
   as_agent sh -c 'umask 022; mkdir -p "$1"' sh "$(dirname "$dst")" </dev/null
   mode="$(stat -c %a "$src" 2>/dev/null || stat -f %Lp "$src")"
   mode="$(printf '%o' $(( 8#$mode & 8#777 )))"   # no setuid or setgid
+  # What can hold a key is for the agent only, whatever the snapshot says.
+  case "$rel" in .profile|.pu_prompt|.pi_prompt|.claude_prompt|.pu.env|.env|.pu-history.json|.pu-events.jsonl) mode=600 ;; esac
   content "$src" | put "$dst" "$mode"
   echo "  + $rel"
   restored=$((restored+1))

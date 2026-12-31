@@ -89,12 +89,19 @@ home_of() {
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
+# Without root, a closed home or a closed file (the last argument) is read as
+# the agent too, if sudo allows it.
 as_user() {
-  local u="$1"; shift
-  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+  local u="$1" last="${!#}"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
+  elif [[ -x "$home" && ( ! -e "$last" || -r "$last" ) ]]; then "$@" </dev/null
+  else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
+may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
+REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
@@ -113,8 +120,11 @@ for a in "${agents[@]}"; do
   home="$(home_of "$a")"
   [[ -z "$home" ]] && continue
 
-  last_iso="never"; idle="-"
-  if text="$(home_file "$a" "$home/.agent_last_run")"; then
+  last_iso="never"; idle="-"; denied=0
+  may_read "$a" "$home/.agent_last_run" || { denied=1; last_iso="?"; }
+  if (( denied && since_secs > 0 )); then echo "$PROG: $a: $REFUSED" >&2; continue
+  elif (( denied )); then :
+  elif text="$(home_file "$a" "$home/.agent_last_run")"; then
     last_iso="$text"
     last_secs="$(parse_iso "$last_iso")"
     if [[ "$last_secs" -gt 0 ]]; then
@@ -133,7 +143,8 @@ for a in "${agents[@]}"; do
     printf '%s\t%s\t%s\n' "$a" "$last_iso" "$idle"
   else
     plan="(no .plan)"
-    if text="$(home_file "$a" "$home/.plan")"; then plan="${text%%$'\n'*}"; fi
+    if (( denied )); then plan="$REFUSED"
+    elif text="$(home_file "$a" "$home/.plan")"; then plan="${text%%$'\n'*}"; fi
     printf '%-18s %-20s %-8s %s\n' "$a" "$last_iso" "$idle" "$plan"
 
     # Most recent audit line, if available.

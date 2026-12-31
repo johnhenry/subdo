@@ -99,10 +99,19 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # The agent owns this home and can put a link to any file in it. Root would
-# follow it, so root does everything in there as the agent.
-as_agent() {
-  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$AGENT" -- "$@") </dev/null; else "$@" </dev/null; fi
+# follow it, so root does everything in there as the agent. An operator, who
+# cannot enter the home, does so too, if sudo allows it.
+VIA=()
+via_sudo() {
+  VIA=(sudo -n -H -u "$AGENT" --)
+  if ! (cd / && "${VIA[@]}" true) </dev/null 2>/dev/null; then
+    echo "$PROG: cannot read $home: run it as root, or as an operator who may subdo into $AGENT" >&2; exit 1
+  fi
 }
+if [[ "$EUID" -eq 0 ]]; then VIA=(sudo -H -u "$AGENT" --)
+elif [[ ! -x "$home" ]]; then via_sudo
+fi
+as_agent() { if (( ${#VIA[@]} )); then (cd / && exec "${VIA[@]}" "$@") </dev/null; else "$@" </dev/null; fi; }
 
 files=()
 add_if_exists() {
@@ -135,10 +144,13 @@ done
 
 [[ ${#files[@]} -gt 0 ]] || { echo "$PROG: nothing to capture in $home" >&2; exit 1; }
 
-# Root works on a copy that the agent has read, in a directory only root can
-# enter: the agent can neither show a file it may not read nor swap one later.
+# An open home can have closed files (.profile).
+if (( ! ${#VIA[@]} )) && [[ -n "$(cd "$home" && find "${files[@]}" ! -type l ! -exec test -r {} \; -print 2>/dev/null)" ]]; then via_sudo; fi
+
+# Root, or the operator, works on a copy that the agent has read, in a directory
+# that nobody else can enter: the agent can neither show a file it may not read nor swap one later.
 src="$home"
-if [[ "$EUID" -eq 0 ]]; then
+if (( ${#VIA[@]} )); then
   src="$WORK/home"; mkdir "$src"
   if ! as_agent tar -cf - -C "$home" "${files[@]}" | tar -xf - -C "$src" "${files[@]}"; then
     echo "$PROG: could not read everything as $AGENT (a file in $home that $AGENT cannot read?)" >&2
@@ -208,7 +220,7 @@ cd - >/dev/null
 # Add the manifest at the top level, then the captured files preserving
 # their relative-to-home paths. The manifest used to be cp'd into the
 # agent's home (so tar -C "$home" could pick it up at "./.subdo-...json"),
-# but that requires write access to the agent's mode-750 home from the
+# but that requires write access to the agent's closed home from the
 # operator — which fails when the operator isn't the agent. Instead we
 # tar from $WORK using --transform to give the manifest its top-level
 # name without ever touching the agent's home directory.
@@ -229,9 +241,19 @@ if tar --version 2>/dev/null | grep -q "GNU\|gnu"; then
 else
   tar_xform_flag="-s|^manifest.json$|.subdo-snapshot.manifest.json|"
 fi
-tar -czf "$OUT" $tar_xform_flag \
+# It has the .profile, which can hold a key: for nobody else to read.
+# An older file of this name can be open to others: a new one takes its place.
+to="$OUT"
+case "$OUT" in /dev/*|/proc/*) ;; *)
+  if [[ ! -e "$OUT" || -f "$OUT" ]]; then
+    new="$(mktemp "$(dirname -- "$OUT")/.agent-export.XXXXXX")"; to="$new"
+    trap 'rm -rf "$WORK"; rm -f "$new"' EXIT
+  fi ;;
+esac
+(umask 077; exec tar -czf "$to" $tar_xform_flag \
   -C "$WORK" "manifest.json" \
-  -C "$src" "${files[@]}"
+  -C "$src" "${files[@]}")
+if [[ "$to" != "$OUT" ]]; then mv -f -- "$new" "$OUT"; fi
 
 # --- summary --------------------------------------------------------------
 size="$(wc -c < "$OUT" | tr -d ' ')"
@@ -241,7 +263,7 @@ echo "✓ snapshot ready"
 echo "  agent     : $AGENT"
 echo "  files     : $n_files"
 echo "  size      : ${size} bytes"
-echo "  output    : $OUT"
+echo "  output    : $OUT  (can hold keys from .profile: keep it private)"
 echo "  manifest  : $manifest"
 echo
 echo "Inspect:  tar -tzf '$OUT' | head"
