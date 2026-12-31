@@ -301,7 +301,7 @@ while IFS= read -r -d '' f; do
   src="$TEMPLATE/${f#./}"
   dest="$HOME_DIR/${f#./}"
   if [[ -d "$src" ]]; then
-    run as_agent mkdir -p "$dest" </dev/null
+    run as_agent mkdir -p -m 755 "$dest" </dev/null
   elif [[ "$DRY_RUN" == 1 ]]; then
     [[ -e "$dest" ]] || run put "$dest" 0644
   else
@@ -357,41 +357,35 @@ esac
 echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 6) sudoers -----------------------------------------------------------
-# targets and only_aliases are those of subdo-pause; keep them alike.
-# targets FILE: the names its rules run commands as, one per line, with the
-# users of the aliases it defines. Not from comments.
-targets() {
-  awk '
-    function names(s,  i, n, a) {
-      gsub(/"/, "", s)
-      n = split(s, a, /[ \t,]+/)
-      for (i = 1; i <= n; i++) if (a[i] != "") print a[i]
+# This is also in bin/subdo-pause; keep them alike.
+# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
+# number, and as nobody else; 2 if it has no rules; else 1. In doubt it is 1:
+# an alias, an include or a Defaults line can be for others as well.
+only_for() {
+  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
+    function check(s,  i, spec) {
+      if (s ~ /^[ \t]*$/) return
+      rules++
+      i = index(s, "="); if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) i = 0
+      s = substr(s, i + 1)
+      if (!i || s !~ /^[ \t]*\(/) { other = 1; return }
+      while (match(s, /\([^)]*\)/)) {
+        spec = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
+        if (spec != user && spec != uid) other = 1
+      }
+      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
+      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
     }
+    /^[ \t]*[#@]include/ { other = 1 }
     { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
     /\\$/ { sub(/\\$/, " "); line = line $0; next }
-    {
-      line = line $0
-      if (line ~ /^[ \t]*Runas_Alias[ \t]/) {
-        n = split(line, defs, ":")
-        for (i = 1; i <= n; i++) { sub(/^[^=]*=/, "", defs[i]); names(defs[i]) }
-      } else while (match(line, /\([^)]*\)/)) {
-        spec = substr(line, RSTART + 1, RLENGTH - 2)
-        line = substr(line, RSTART + RLENGTH)
-        sub(/:.*/, "", spec); names(spec)
-      }
-      line = ""
-    }' "$1" 2>/dev/null
-}
-# grants FILE USER: a rule in it runs commands as USER, by name or number. Not
-# by group: such a rule is for others too and must not be replaced.
-grants() { targets "$1" | grep -xF -e "$2" -e "#$(id -u "$2" 2>/dev/null || echo none)" >/dev/null; }
-# only_aliases FILE: its rules name nobody, only ALL or an alias from elsewhere.
-only_aliases() {
-  local t; t="$(targets "$1")"
-  [[ -n "$t" ]] && ! grep -qvE '^[A-Z][A-Z0-9_]*$' <<<"$t"
+    { check(line $0); line = "" }
+    END { check(line); exit (other ? 1 : (rules ? 0 : 2)) }' "$1"
 }
 SUDOERS_OK=1
-sudoers_path=""
+sudoers_path=""; drop_rm="# (remove the rule for $USER_NAME from the sudoers files)"
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
   # Sudoers drop-in: filename is the username itself, matching the
   # "agents are regular users" model. Keep the legacy `agent-<bare>`
@@ -401,27 +395,32 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   drop="/etc/sudoers.d/$USER_NAME"
   legacy="/etc/sudoers.d/agent-${USER_NAME#agent_}"
   if [[ -f "$legacy" ]]; then
-    if grants "$legacy" "$USER_NAME"; then
+    if only_for "$legacy" "$USER_NAME"; then
       drop="$legacy"
     else
-      echo "  ~ $legacy is not for $USER_NAME, leaving it alone"
+      echo "  ~ $legacy is not only for $USER_NAME, leaving it alone"
     fi
   fi
-  # The other way round: the file with this user's name can be the old one of
-  # another user (agent-alice for agent_alice).
-  if [[ -f "$drop" && -n "$(targets "$drop")" ]] && ! only_aliases "$drop" && ! grants "$drop" "$USER_NAME"; then
-    echo "  ✗ sudoers: $drop has rules for someone else; nothing written" >&2
-    echo "    rename it after the user it is for, then run this again" >&2
-    drop=""
-  fi
+  # A file with rules for others is not replaced: it can be the old one of
+  # another user (agent-alice for agent_alice), or an administrator's own.
+  rule="$OPERATOR ALL=($USER_NAME) NOPASSWD: ALL"
+  rules=2
+  if [[ -f "$drop" ]]; then rules=0; only_for "$drop" "$USER_NAME" || rules=$?; fi
   tmp="$(mktemp)"
-  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
-  if [[ -z "$drop" ]]; then
+  printf '%s\n' "$rule" > "$tmp"
+  if [[ "$rules" == 1 ]] && grep -qxF "$rule" "$drop"; then
+    rm -f "$tmp"
+    sudoers_path="$drop"
+    echo "  ~ sudoers: $drop has the rule already, and others; left as it is"
+  elif [[ "$rules" == 1 ]]; then
     rm -f "$tmp"; SUDOERS_OK=0
+    echo "  ✗ sudoers: $drop is not only for $USER_NAME; nothing written" >&2
+    echo "    add this line to it: sudo visudo -f $drop" >&2
+    echo "      $rule" >&2
   elif visudo -cf "$tmp" >/dev/null 2>&1; then
     run install -m 0440 -o root -g wheel "$tmp" "$drop"
     rm -f "$tmp"
-    sudoers_path="$drop"
+    sudoers_path="$drop"; drop_rm="sudo rm -f $drop"
     echo "  + sudoers: $drop  ($OPERATOR -> $USER_NAME, NOPASSWD)"
   else
     rm -f "$tmp"
@@ -538,7 +537,7 @@ Tear down with:
   sudo dscl . -delete /Users/$USER_NAME
   sudo dscl . -delete /Groups/$SHARED_GROUP GroupMembership $USER_NAME 2>/dev/null || true
   sudo rm -rf $HOME_DIR
-  sudo rm -f /etc/sudoers.d/$USER_NAME /etc/sudoers.d/agent-$BARE
+  $drop_rm
   # Shared workspace ($SHARED_DIR) and the '$SHARED_GROUP' group itself
   # are NOT removed — other agents may still depend on them.
 EOF

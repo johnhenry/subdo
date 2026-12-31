@@ -38,7 +38,8 @@ esac
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 
 # --- which drop-ins belong to this agent ---------------------------------
-# Same lookup in subdo-pause and subdo-resume; keep them alike.
+# Same lookup in subdo-pause and subdo-resume; keep them alike. (subdo-pause
+# renames fewer files than earlier versions did; this puts back any of them.)
 # state FILE: the file, or its .disabled name, exists.
 state() { [[ -f "$1" || -f "$1.disabled" ]]; }
 # targets FILE: the names its rules run commands as, one per line, with the
@@ -84,6 +85,9 @@ only_aliases() {
 case "$USER" in
   *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
 esac
+if [[ "$USER" =~ ^[0-9]+$ ]]; then
+  echo "$PROG: '$USER' is a number; give the user's name" >&2; exit 2
+fi
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
 if [[ "$USER" != agent_* ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \

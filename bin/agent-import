@@ -61,10 +61,16 @@ fi
 [[ -n "$home" && -d "$home" ]] || { echo "$PROG: no home for '$AGENT'" >&2; exit 1; }
 
 # --- extract to a staging dir; verify hashes ------------------------------
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+# tar gives the folder it unpacks into the owner and mode of the snapshot's "./".
+# So that is a folder inside the one that mktemp made, which stays closed: the
+# agent must not get at the files between the check and the restore.
+OUTER="$(mktemp -d)"
+trap 'rm -rf "$OUTER"' EXIT
+STAGE="$OUTER/files"
+mkdir "$STAGE"
 
-tar -C "$STAGE" -xzf "$SNAP"
+tar -C "$STAGE" --no-same-owner -xzf "$SNAP"
+chmod 700 "$STAGE"
 if [[ -L "$STAGE/.subdo-snapshot.manifest.json" ]]; then
   echo "$PROG: the manifest in $SNAP is a link, not a file; refusing" >&2; exit 1
 fi
@@ -92,6 +98,11 @@ mismatched=0
 verified=0
 while IFS=$'\t' read -r path expected; do
   [[ -z "$path" ]] && continue
+  if [[ "/$path/" == */../* ]]; then
+    echo "  ✗ PATH     $path  (outside the snapshot)" >&2
+    mismatched=$((mismatched+1))
+    continue
+  fi
   abs="$STAGE/$path"
   if [[ ! -f "$abs" ]]; then
     echo "  ✗ MISSING  $path" >&2
@@ -137,6 +148,13 @@ put() {
   as_agent sh -c 't="$(mktemp "$1.XXXXXX")" && { cat > "$t" && chmod "$2" "$t" && rm -f "$1" && mv "$t" "$1"; } || { rm -f "$t"; exit 1; }' sh "$1" "$2"
 }
 
+# content FILE: does not follow a link, where dd can refuse one (GNU).
+if dd if=/dev/null iflag=nofollow status=none 2>/dev/null; then
+  content() { dd if="$1" iflag=nofollow bs=64k status=none; }
+else
+  content() { [[ ! -L "$1" ]] && cat "$1"; }
+fi
+
 restored=0
 skipped=0
 while IFS= read -r -d '' src; do
@@ -159,10 +177,10 @@ while IFS= read -r -d '' src; do
     continue
   fi
 
-  as_agent mkdir -p "$(dirname "$dst")" </dev/null
+  as_agent sh -c 'umask 022; mkdir -p "$1"' sh "$(dirname "$dst")" </dev/null
   mode="$(stat -c %a "$src" 2>/dev/null || stat -f %Lp "$src")"
   mode="$(printf '%o' $(( 8#$mode & 8#777 )))"   # no setuid or setgid
-  put "$dst" "$mode" < "$src"
+  content "$src" | put "$dst" "$mode"
   echo "  + $rel"
   restored=$((restored+1))
 done < <(find "$STAGE" -type f -print0)
@@ -174,7 +192,7 @@ if (( DRY_RUN )); then
 fi
 
 # Stash the manifest under a recognisable name for audit.
-put "$home/.subdo-snapshot.last-restored.json" 0644 < "$manifest"
+put "$home/.subdo-snapshot.last-restored.json" 0644 < <(content "$manifest")
 
 echo
 echo "✓ restored $restored files (skipped $skipped) to $home"

@@ -98,6 +98,15 @@ is "bootstrap again: fills in what is missing" "0 $A" "$rc $(stat -c %U "$H/.pla
 echo kept > "$H/.plan"; run new "$A" --operator deploy
 is "bootstrap again: leaves what is there" kept "$(cat "$H/.plan")"
 
+# A folder of the template is not open to the group, whatever umask pam sets.
+as "$A" rm -rf "$H/bin"; run new "$A" --operator deploy
+is "bootstrap: ~/bin is not writable for others" 755 "$(stat -c %a "$H/bin")"
+# find fails if the agent deletes a file while it looks.
+mkdir /tmp/stub; printf '#!/bin/sh\n/usr/bin/find "$@"\ncase "$*" in *xdev*) exit 1 ;; esac\n' > /tmp/stub/find; chmod +x /tmp/stub/find
+PATH="/tmp/stub:$PATH" run new "$A" --operator deploy
+is "bootstrap: a file that vanishes does not stop it" 0 "$rc"
+rm -r /tmp/stub
+
 run agent-export "$A" /tmp/snap.tar.gz
 canary; trap_ .subdo-snapshot.last-restored.json; trap_ .plan
 run agent-import "$A" /tmp/snap.tar.gz --force
@@ -144,6 +153,35 @@ tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
 run agent-import "$A" /tmp/forged.tar.gz --force
 is "agent-import: no setuid file" "0 $A 755" "$rc $(stat -c '%U %a' "$H/tool" 2>&1)"
 as "$A" rm -f "$H/tool"
+
+# The agent swaps the files of its snapshot for links while they are restored.
+# It made the snapshot, so "./" in it has its owner and is open to all.
+rm -f /tmp/stop
+as "$A" sh -c 'mkdir -m 777 /tmp/swap && cd /tmp/swap && mkdir d && chmod 777 d && {
+  printf "{\n  \"files\": [\n"
+  for n in $(seq 150); do
+    echo "mine $n" > d/f$n
+    printf "    {\n      \"path\": \"d/f$n\",\n      \"sha256\": \"%s\"\n    },\n" "$(sha256sum d/f$n | cut -d" " -f1)"
+  done
+  printf "  ]\n}\n"; } > .subdo-snapshot.manifest.json && tar -czf /tmp/swap.tar.gz .'
+as "$A" sh -c 'h="$1"; while [ ! -e /tmp/stop ]; do
+  set -- "$h"/d/f*; [ -e "$1" ] || continue
+  for d in /tmp/tmp.*/d /tmp/tmp.*/*/d; do
+    [ -d "$d" ] || continue
+    for n in $(seq 150); do [ -L "$d/f$n" ] || ln -sf "$0" "$d/f$n"; done
+  done
+done 2>/dev/null' "$S" "$H" & swapper=$!
+run agent-import "$A" /tmp/swap.tar.gz --force
+touch /tmp/stop; wait "$swapper"
+is "agent-import: checks the snapshot" yes "$(grep -q '150 ok / 0 mismatched' <<<"$out" && echo yes || echo no)"
+is "agent-import, swapped for links meanwhile: no file has root's text" 0 "$(grep -lr "$SECRET" "$H/d" | wc -l)"
+is "agent-import, swapped for links meanwhile: the agent's files are there" "0 150" "$rc $(grep -l '^mine' "$H"/d/* | wc -l)"
+is "agent-import: leaves nothing in /tmp" "" "$(ls -d /tmp/tmp.* 2>/dev/null)"
+printf '{\n"path": "../../../etc/passwd",\n"sha256": "0"\n}\n' > /tmp/swap/.subdo-snapshot.manifest.json
+rm /tmp/swap.tar.gz; tar -czf /tmp/swap.tar.gz -C /tmp/swap .subdo-snapshot.manifest.json
+run agent-import "$A" /tmp/swap.tar.gz --verify-only
+is "agent-import: a path outside the snapshot is refused, unread" "1 yes" "$rc $(grep -q 'outside the snapshot' <<<"$out" && ! grep -q got <<<"$out" && echo yes || echo no)"
+rm -rf /tmp/swap /tmp/swap.tar.gz /tmp/stop "$H/d"
 
 # The same commands with the agent's own files.
 for f in "${names[@]}"; do as "$A" rm -f "$H/$f"; done
@@ -192,7 +230,7 @@ is "bootstrap alice: gets one of its own" "other ALL=(alice) NOPASSWD: ALL" "$(c
 run new "$A" --operator other
 is "bootstrap agent_alice: refreshes its old drop-in" "other ALL=($A) NOPASSWD: ALL no" "$(cat "$D/agent-alice") $([[ -e $D/$A ]] && echo yes || echo no)"
 rm -f "$D/$A"; run new agent-alice --operator other
-is "bootstrap agent-alice: agent_alice's old drop-in stays, and it says so" "other ALL=($A) NOPASSWD: ALL yes" "$(cat "$D/agent-alice") $(grep -q 'rules for someone else' <<<"$out" && echo yes || echo no)"
+is "bootstrap agent-alice: agent_alice's old drop-in stays, and it says so" "other ALL=($A) NOPASSWD: ALL yes" "$(cat "$D/agent-alice") $(grep -q 'is not only for agent-alice' <<<"$out" && echo yes || echo no)"
 is "bootstrap agent-alice: exits not 0" yes "$( ((rc)) && echo yes || echo no)"
 printf '# not (alice)\ndeploy ALL=(%s) NOPASSWD: ALL\n' "$A" > "$D/agent-alice"
 run new alice --operator other
@@ -201,6 +239,20 @@ echo 'deploy ALL=(%agents) NOPASSWD: ALL' > "$D/agent-alice"
 run new "$A" --operator other
 is "bootstrap: a rule for a group is not replaced" 'deploy ALL=(%agents) NOPASSWD: ALL' "$(cat "$D/agent-alice")"
 rm -f "$D/agent-alice" "$D/alice" "$D/$A"
+
+echo 'admin ALL=(ALL:ALL) NOPASSWD: ALL' > "$D/admin"; chmod 440 "$D/admin"
+run new admin --operator admin
+is "bootstrap: an administrator's own rule is not replaced" "yes admin ALL=(ALL:ALL) NOPASSWD: ALL" "$( ((rc)) && echo yes || echo no) $(cat "$D/admin")"
+is "bootstrap: and works" yes "$(as admin sudo -n id >/dev/null 2>&1 && echo yes || echo no)"
+run subdo-pause admin
+is "pause: an administrator keeps sudo" "0 yes" "$rc $(as admin sudo -n id >/dev/null 2>&1 && echo yes || echo no)"
+run subdo-resume admin; rm -f "$D/admin"
+printf '%s\n' "deploy ALL=($A) NOPASSWD: ALL" 'deploy ALL=(agent_bob) NOPASSWD: ALL' > "$D/$A"; chmod 440 "$D/$A"
+run new "$A" --operator other
+is "bootstrap: a file that is for another agent too is not replaced" "yes 2" "$( ((rc)) && echo yes || echo no) $(grep -c ^deploy "$D/$A")"
+run new "$A" --operator deploy
+is "bootstrap: unless it has the rule" "0 2" "$rc $(grep -c ^deploy "$D/$A")"
+rm -f "$D/$A"
 
 # --- a home, or a .profile, that is something else -------------------------
 useradd -m carol; mv /home/carol /home/carol-real; mkdir -m 755 /etc/subdo-dir
@@ -255,6 +307,30 @@ sed -i '/^boss /d' /etc/sudoers
 run subdo-pause "$A"
 is "pause: exits 0 when nobody is left" "0 no" "$rc $(can other $A)"
 run subdo-resume "$A"
+# Rules after ours that do not allow a shell, or not this one.
+while IFS= read -r rule; do
+  cp -p /etc/sudoers /tmp/sudoers; echo "$rule" >> /etc/sudoers
+  run subdo-pause "$A"
+  is "pause, later: $rule" "1 yes yes" "$rc $(can other $A) $(grep -q 'lets these users in: other$' <<<"$out" && echo yes || echo no)"
+  run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
+done <<EOF
+other ALL=($A) NOPASSWD: /usr/bin/id
+other ALL=(ALL) NOPASSWD: /usr/bin/id
+other ALL=(ALL:ALL) NOPASSWD: ALL, !/bin/sh
+other ALL=(#$(id -u $A)) NOPASSWD: /usr/bin/id, !/bin/sh
+other ALL=(%$A) NOPASSWD: /usr/bin/id
+EOF
+cp -p /etc/sudoers /tmp/sudoers
+printf '%s\n' "Runas_Alias LATE = agent_bob, $A" 'User_Alias WHO = other' 'Cmnd_Alias WHAT = /usr/bin/id' 'WHO ALL=(LATE) NOPASSWD: WHAT' >> /etc/sudoers
+run subdo-pause "$A"
+is "pause, later: a rule made of aliases" "1 yes yes" "$rc $(can other $A) $(grep -q 'lets these users in: other$' <<<"$out" && echo yes || echo no)"
+run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
+echo 'other ALL=(root, agent_bob) NOPASSWD: ALL' >> /etc/sudoers
+run subdo-pause "$A"
+is "pause, later: a rule for others only" 0 "$rc"
+run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
+run subdo-pause "$(id -u "$A")"
+is "pause: a number is refused" "2 yes" "$rc $(can other $A)"
 rm -f "$D/agent_bob"
 run subdo-pause agent_bob
 is "pause: an agent that only the shared file names" "0 no" "$rc $(can other agent_bob)"

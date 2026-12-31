@@ -8,7 +8,7 @@
 #
 # <user> is the file the bootstrap scripts write. Earlier versions wrote
 # agent-<bare> (agent_alice → agent-alice); that one is paused as well, and
-# if both exist, both are.
+# if both exist, both are. A file that has other rules too is not renamed.
 #
 # Other files can let someone in as well, such as the shared
 # /etc/sudoers.d/agents from examples/sudoers.d-agents. So it also writes
@@ -44,8 +44,9 @@ EXAMPLES
   sudo subdo-resume agent_alice
 
 NOTES
-  - Exits 1 and names the users if someone can still get in, because of a
-    rule that sudo reads later. Whoever can become root always can.
+  - Exits 1 and names the users if someone can still run anything as the
+    agent, because of a rule that sudo reads later, or if it cannot tell.
+    Whoever can become root always can.
   - Does NOT kill in-flight processes — use 'agent-service stop' for that.
   - Idempotent: pausing a paused agent is a no-op (with a warning).
   - The .disabled drop-in is left on disk so the pause survives reboots.
@@ -119,7 +120,8 @@ esac
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 
 # --- which drop-ins belong to this agent ---------------------------------
-# Same lookup in subdo-pause and subdo-resume; keep them alike.
+# Same lookup in subdo-pause and subdo-resume; keep them alike (only_for is in
+# scripts/new-agent*.sh too).
 # state FILE: the file, or its .disabled name, exists.
 state() { [[ -f "$1" || -f "$1.disabled" ]]; }
 # targets FILE: the names its rules run commands as, one per line, with the
@@ -162,9 +164,38 @@ only_aliases() {
   local t; t="$(targets "$1")"
   [[ -n "$t" ]] && ! grep -qvE '^[A-Z][A-Z0-9_]*$' <<<"$t"
 }
+# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
+# number, and as nobody else; 2 if it has no rules; else 1. In doubt it is 1:
+# an alias, an include or a Defaults line can be for others as well.
+only_for() {
+  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
+    function check(s,  i, spec) {
+      if (s ~ /^[ \t]*$/) return
+      rules++
+      i = index(s, "="); if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) i = 0
+      s = substr(s, i + 1)
+      if (!i || s !~ /^[ \t]*\(/) { other = 1; return }
+      while (match(s, /\([^)]*\)/)) {
+        spec = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
+        if (spec != user && spec != uid) other = 1
+      }
+      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
+      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
+    }
+    /^[ \t]*[#@]include/ { other = 1 }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    { check(line $0); line = "" }
+    END { check(line); exit (other ? 1 : (rules ? 0 : 2)) }' "$1"
+}
 case "$USER" in
   *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
 esac
+if [[ "$USER" =~ ^[0-9]+$ ]]; then
+  echo "$PROG: '$USER' is a number; give the user's name" >&2; exit 2
+fi
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
 if [[ "$USER" != agent_* && "$USER" != ALL ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
@@ -203,27 +234,85 @@ if (( ${#DROPS[@]} == 0 )) && [[ ! -f "$DENY" ]] && ! id "$USER" >/dev/null 2>&1
   exit 1
 fi
 
-ACTIVE=()
-for d in "${DROPS[@]}"; do if [[ -f "$d" ]]; then ACTIVE+=("$d"); fi; done
+# Rename a file only if all its rules are for this agent: the others in it can
+# be what lets an administrator in. The rule in $DENY is enough.
+ACTIVE=() KEPT=()
+for d in ${DROPS[@]+"${DROPS[@]}"}; do
+  [[ -f "$d" ]] || continue
+  if only_for "$d" "$USER"; then ACTIVE+=("$d"); else KEPT+=("$d"); fi
+done
 
 # find_left: whom sudo still lets in, other than root and the agent itself.
 users() {
-  if command -v getent >/dev/null 2>&1; then getent passwd | awk -F: '$3 != 0 {print $1}'
-  else dscl . -list /Users UniqueID | awk '$2 != 0 {print $1}'; fi
+  {
+    if command -v getent >/dev/null 2>&1; then
+      getent passwd | cut -d: -f1
+      getent group | cut -d: -f4 | tr , '\n'    # LDAP does not always list its users
+    else dscl . -list /Users; fi
+    echo "${SUDO_USER:-}"
+  } | sort -u | while IFS= read -r u; do
+    if [[ -n "$u" && "$(id -u "$u" 2>/dev/null || echo 0)" != 0 ]]; then printf '%s\n' "$u"; fi
+  done
 }
-LEFT=()
+# may_run USER: "yes" if a rule after ours can let USER run something as the
+# agent, whatever the command; "unknown" if sudo does not show our rule. sudo
+# lists the rules in the order in which it reads them, with aliases resolved.
+may_run() {
+  { LC_ALL=C sudo -n -l -U "$1" </dev/null 2>/dev/null || true; } | awk -v user="$USER" -v idents="$IDENTS" '
+    function agent(list,  n, a, i, not, m, hit) {
+      n = split(list, a, ",")
+      for (i = 1; i <= n; i++) {
+        gsub(/^[ \t]+|[ \t]+$/, "", a[i])
+        not = sub(/^!/, "", a[i])
+        sub(/#0+/, "#", a[i])                       # sudo reads #01000 as #1000
+        m = 1                                       # not sure
+        if (a[i] == "ALL" || tolower(a[i]) in is) m = 2
+        else if (a[i] == "" || a[i] ~ /^%?#[0-9]+$/) m = 0
+        else if (a[i] ~ /^%?[A-Za-z0-9_.-]+$/ && a[i] !~ /^[A-Z][A-Z0-9_]*$/) m = 0
+        if (!not && m) hit = 1
+        if (not && m == 2) hit = 0
+      }
+      return hit
+    }
+    function allows(cmds,  n, a, i) {
+      n = split(cmds, a, ",")
+      for (i = 1; i <= n; i++) {
+        while (sub(/^[ \t]*[A-Z_]+:/, "", a[i])) ;  # NOPASSWD:
+        if (a[i] !~ /^[ \t]*(!|$)/) return 1
+      }
+      return 0
+    }
+    BEGIN { n = split(tolower(idents), a, " "); for (i = 1; i <= n; i++) is[a[i]] = 1 }
+    { sub(/^[ \t]+/, "") }
+    $0 == "(" user " : ALL) !ALL" { seen = 1; hit = 0; next }
+    !seen || $0 == "" { next }
+    !/^\([^)]*\)/ { hit = 1; next }
+    {
+      i = index($0, ")"); who = substr($0, 2, i - 2); sub(/:.*/, "", who)
+      if (agent(who) && allows(substr($0, i + 1))) hit = 1
+    }
+    END { print (!seen ? "unknown" : (hit ? "yes" : "no")) }'
+}
+LEFT=() UNKNOWN=()
 find_left() {
   local u
+  IDENTS="$(idents "$USER" | tr '\n' ' ')"
   while IFS= read -r u; do
     [[ "$u" == "$USER" ]] && continue
-    if sudo -n -l -U "$u" -u "$USER" /bin/sh </dev/null >/dev/null 2>&1; then LEFT+=("$u"); fi
+    case "$(may_run "$u")" in no) ;; yes) LEFT+=("$u") ;; *) UNKNOWN+=("$u") ;; esac
   done < <(users)
 }
 # finish: exit, with 1 and their names if there are any.
 finish() {
-  if (( ${#LEFT[@]} == 0 )); then exit 0; fi
-  echo "$PROG: sudo still lets these users in: ${LEFT[*]}" >&2
-  echo "  A rule that comes after $DENY allows it; look in /etc/sudoers (sudo visudo)." >&2
+  if (( ${#LEFT[@]} + ${#UNKNOWN[@]} == 0 )); then exit 0; fi
+  if (( ${#LEFT[@]} )); then
+    echo "$PROG: sudo still lets these users in: ${LEFT[*]}" >&2
+    echo "  A rule that comes after $DENY allows it; look in /etc/sudoers (sudo visudo)." >&2
+  fi
+  if (( ${#UNKNOWN[@]} )); then
+    echo "$PROG: cannot tell whether sudo still lets these users in: ${UNKNOWN[*]}" >&2
+    echo "  sudo does not show the rule in $DENY for them; look: sudo -l -U ${UNKNOWN[0]}" >&2
+  fi
   exit 1
 }
 
@@ -287,9 +376,10 @@ command -v logger >/dev/null && \
 # --- did it work? -------------------------------------------------------
 find_left
 
-if (( ${#LEFT[@]} == 0 )); then echo "✓ paused: $USER"; else echo "✗ NOT fully paused: $USER"; fi
+if (( ${#LEFT[@]} + ${#UNKNOWN[@]} == 0 )); then echo "✓ paused: $USER"; else echo "✗ NOT fully paused: $USER"; fi
 echo "  rule   : $DENY"
 for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do echo "  drop-in: $d.disabled"; done
+for d in ${KEPT[@]+"${KEPT[@]}"}; do echo "  kept   : $d (not only for $USER)"; done
 for d in "${NOTES[@]}"; do echo "  note   : $d.paused.txt"; done
 echo "  resume : sudo subdo-resume $USER"
 finish
