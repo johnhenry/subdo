@@ -14,7 +14,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # Run three agents in parallel.
 for a in alice bob carla; do
-  ( agent-ask "agent_$a" "$QUESTION" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" agent-ask "$QUESTION" > "$TMP/$a.txt" ) &
 done
 wait
 
