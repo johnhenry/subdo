@@ -14,5 +14,5 @@ set -euo pipefail
 
 cat "${1:-/var/log/syslog}" \
   | subdo agent_alice agent-ask "extract anomalies (one per line, with timestamp)" \
-  | subdo agent_bob   think "summarize into 5 bullets, preserve timestamps"   \
+  | subdo agent_bob   agent-ask "summarize into 5 bullets, preserve timestamps"   \
   | subdo agent_judge agent-ask "decide whether this warrants paging an SRE"

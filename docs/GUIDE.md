@@ -739,7 +739,7 @@ Three agents, same question, judge picks. Ensemble reasoning with no library:
 
 ```bash
 for a in alice bob carla; do
-  ( agent-ask "agent_$a" "$Q" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" agent-ask "$Q" > "$TMP/$a.txt" ) &
 done; wait
 cat "$TMP"/*.txt | subdo agent_judge agent-ask "pick the best"
 ```
@@ -854,7 +854,7 @@ Cheapest possible API budget: a `sleep` between calls.
 
 ```bash
 while IFS= read -r task; do
-  subdo agent_alice agent-ask "$task"
+  subdo agent_alice agent-ask "$task" </dev/null   # or it reads the other tasks
   sleep 1
 done < tasks.txt
 ```
@@ -986,8 +986,8 @@ agents. The two patterns that *do* survive:
 echo "summarise yesterday's syslog" | mail -s "task" agent_alice
 # drainer (long-running, see 16_mail_inbox.sh)
 formail -s sh -c '
-  body=$(formail -I "" | sed "1,/^$/d")
-  echo "$body" | subdo agent_alice agent-ask "answer this inbox message"
+  body=$(formail -I "")
+  printf "%s\n" "$body" | subdo agent_alice agent-ask "answer this inbox message"
 ' < /var/mail/agent_alice
 ```
 
@@ -1039,7 +1039,7 @@ metaphor stays in `agent-chat` (synchronous) + `mail` (async).
 ```bash
 mkfifo -m 0600 /tmp/agent_alice_in
 # reader (long-running)
-while IFS= read -r line; do subdo agent_alice agent-ask "$line"; done < /tmp/agent_alice_in
+while IFS= read -r line; do subdo agent_alice agent-ask "$line" </dev/null; done < /tmp/agent_alice_in
 # writer (any process)
 echo "what's wrong with /var/log/foo?" > /tmp/agent_alice_in
 ```
@@ -1078,6 +1078,14 @@ ssh ops@gpu-host -- subdo agent_alice agent-ask "extract anomalies"
 That's the entire federation protocol. No daemon, no service mesh, no
 cross-host trust to design — SSH already solved it.
 
+**Quote what you did not write yourself.** `ssh` joins its arguments with
+spaces, and the login shell on the other host runs the result as a command
+line. The quotes in the line above are gone by then. That is fine for these
+plain words, but `$(...)`, `;` or a backtick in the text would run on the other
+host as the SSH user. For text from a variable, a file, a mail or an agent, use
+`examples/26_federated.sh`, which quotes the task for the other shell (not for
+csh and tcsh). Data on standard input is not affected.
+
 **Trust model.** The *remote* host's sudoers governs what runs there;
 nothing on the calling host changes. API keys live on the remote
 (`~agent_alice/.pu.env` on that host) and never traverse your network —
@@ -1106,7 +1114,7 @@ cat /var/log/syslog \
 ```
 
 `examples/26_federated.sh` wraps this with `BatchMode=yes` (no password
-prompts, fail fast) and a `REMOTE=` env var so the call sites stay clean.
+prompts, fail fast), quotes for the remote shell, and a `REMOTE=` env var so the call sites stay clean.
 
 ---
 
@@ -1291,8 +1299,8 @@ jq . < ~agent_alice/.pu-events.jsonl | tail -n 50
 
 ```bash
 # session capture (replayable) — see 19_script_replay.sh
-script -q -t 2>./alice.timing ./alice.script \
-  subdo agent_alice agent-ask "long task"
+# (Linux; for a task from a variable, use 19_script_replay.sh, which quotes it)
+script -q --timing=./alice.timing -c 'subdo agent_alice agent-ask "long task"' ./alice.script
 scriptreplay ./alice.timing ./alice.script
 ```
 

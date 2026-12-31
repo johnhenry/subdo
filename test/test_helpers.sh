@@ -179,6 +179,132 @@ if [[ "${SUBDO_IN_CHECK:-0}" != 1 ]]; then
   [[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
 fi
 
+# ------------------------------------------------------- examples and shells
+# The examples pass text on to other shells: over ssh, in a container, in tmux.
+# That text must arrive as it is and never run. The programs are stand-ins.
+echo
+echo "[examples: text for another shell]"
+
+EX="$TMP/ex"; mkdir -p "$EX/bin" "$EX/home/bin"; RAN="$EX/ran"
+export EX
+# ssh joins what follows the host with spaces and gives it to a shell there.
+cat > "$EX/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [[ "$1" == -* ]]; do case "$1" in --) shift; break ;; -o) shift 2 ;; *) echo "option: $1" > "$EX/ran"; shift ;; esac; done
+shift; [[ "${1:-}" == -- ]] && shift
+exec "$REMOTE_SHELL" -c "$*"
+EOF
+# These write down their arguments, each between < and >.
+cat > "$EX/bin/subdo" <<'EOF'
+#!/usr/bin/env bash
+[[ -t 0 ]] || cat >/dev/null   # as a real agent reads its standard input
+{ printf '%s' "${0##*/}"; printf ' <%s>' "$@"; echo; } >> "$EX/out"
+EOF
+cp "$EX/bin/subdo" "$EX/bin/agent-ask"
+# docker: run what follows the image; the path of the agent's program is real.
+cat > "$EX/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 && "$1" != agent-runtime:latest ]]; do shift; done
+shift; exec "$@"
+EOF
+printf '#!/bin/sh\necho 0\n' > "$EX/bin/id"
+# tmux: one word is for a shell, several words are the command itself.
+cat > "$EX/bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+cmd="$1"; shift
+case "$cmd" in has-session) exit 1 ;; new-session|split-window) ;; *) exit 0 ;; esac
+while [[ "${1:-}" == -* ]]; do [[ "$1" == -d ]] && shift || shift 2; done
+if [[ $# == 1 ]]; then exec sh -c "$1"; else exec "$@"; fi
+EOF
+printf '#!/bin/sh\nwhile [ "$1" != bash ]; do shift; done\nexec "$@"\n' > "$EX/bin/rlwrap"
+chmod +x "$EX/bin/"*
+
+ex() {   # ex SCRIPT ARGS...: run an example with the stand-ins
+  rm -f "$EX/out" "$RAN"
+  PATH="$EX/bin:$PATH" bash "examples/$@" </dev/null >/dev/null 2>"$EX/err"
+}
+came() { [[ ! -e "$RAN" && "$(cat "$EX/out" 2>/dev/null)" == "$2" ]] && ok "$1" || bad "$1" "$([[ -e "$RAN" ]] && echo 'the text was run;') got: $(cat "$EX/out" 2>/dev/null)"; }
+
+nl=$'\n'
+texts=(
+  "\$(touch '$RAN')"
+  "x; touch $RAN; echo \`touch $RAN\`"
+  "it's \"quoted\" & a * ~ \$HOME | # ! \\"
+  "'; touch $RAN; '"
+  "\\'; touch $RAN; \\'"
+  "one${nl}two' \$(touch $RAN) '\\"
+  "${nl}touch $RAN${nl}"
+  "--option  two  spaces"
+)
+for sh in sh dash bash zsh ksh fish; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  n=0
+  for t in "${texts[@]}"; do
+    n=$((n+1))
+    REMOTE_SHELL="$sh" REMOTE=ops@host AGENT=agent_x ex 26_federated.sh "$t"
+    came "26_federated: text $n arrives unchanged ($sh)" "subdo <agent_x> <agent-ask> <$t>"
+  done
+done
+REMOTE_SHELL=sh REMOTE=ops@host AGENT="x\$(touch $RAN)" ex 26_federated.sh hello
+came "26_federated: the agent's name is not run" "subdo <x\$(touch $RAN)> <agent-ask> <hello>"
+REMOTE_SHELL=sh REMOTE="-oProxyCommand=touch" ex 26_federated.sh hello
+came "26_federated: a host that starts with - is not an option" "subdo <agent_alice> <agent-ask> <hello>"
+
+# The container has the agent's program under /home; let bash find ours there.
+sed "s|/home/\$AGENT/bin|$EX/bin|" examples/23_container_isolation.sh > "$EX/23.sh"
+n=0
+for t in "${texts[@]}"; do
+  n=$((n+1)); rm -f "$EX/out" "$RAN"
+  PATH="$EX/bin:$PATH" SUBDO_ISO=docker bash "$EX/23.sh" agent_x -- "$t" two </dev/null >/dev/null 2>&1
+  came "23_container_isolation: text $n arrives unchanged" "agent-ask <$t> <two>"
+done
+
+ex 17_tmux_panes.sh agent_x "x;touch\${IFS}$RAN"
+came "17_tmux_panes: the agent's name is not run" "subdo <agent_x> <bash> <-lc> <exec \"\${PI_CLI:-pu.sh}\">
+subdo <x;touch\${IFS}$RAN> <bash> <-lc> <exec \"\${PI_CLI:-pu.sh}\">"
+
+rm -f "$EX/out" "$RAN"
+printf '%s\n' "\$(touch $RAN)" | PATH="$EX/bin:$PATH" HOME="$EX/home" bash examples/11_rlwrap_repl.sh "x\$(touch $RAN)" >/dev/null 2>&1
+came "11_rlwrap_repl: neither the name nor the line is run" "subdo <x\$(touch $RAN)> <agent-ask> <\$(touch $RAN)>"
+
+# With the real GNU parallel, where it is installed.
+if parallel --version 2>/dev/null | grep -q GNU; then
+  printf '%s\n' "\$(touch $RAN)" > "$EX/tasks"
+  JOBLOG="$EX/log" ex 20_gnu_parallel.sh "$EX/tasks" "x\$(touch $RAN)" 1
+  came "20_gnu_parallel: neither the name nor the task is run" "subdo <x\$(touch $RAN)> <agent-ask> <\$(touch $RAN)>"
+fi
+
+# script(1) of Linux gives the command to a shell, that of macOS does not.
+if command -v script >/dev/null 2>&1; then
+  n=0
+  for t in "${texts[@]}"; do
+    n=$((n+1))
+    OUT="$EX/rec" ex 19_script_replay.sh agent_x "$t"
+    came "19_script_replay: text $n arrives unchanged" "subdo <agent_x> <agent-ask> <$t>"
+  done
+fi
+
+# agent-ask takes no agent. Without subdo in front, the task would run as the
+# person who calls the example and not as the agent.
+echo
+echo "[examples: subdo changes to the agent]"
+WORK="$EX/w" ex 24_debate.sh q 1 agent_x agent_y
+came "24_debate" "subdo <agent_x> <agent-ask> <q>
+subdo <agent_y> <agent-ask> <q>
+subdo <agent_judge> <agent-ask> <Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review.>"
+SUBDO_CACHE="$EX/cache" ex 10_cache.sh agent_x q
+came "10_cache" "subdo <agent_x> <agent-ask> <q>"
+ex 13_agentic_task.sh agent_x q
+came "13_agentic_task" "subdo <agent_x> <agent-ask> <q>"
+printf 'one\ntwo\n' > "$EX/tasks"
+ex 14_rate_limit.sh agent_x "$EX/tasks" 0
+came "14_rate_limit: each task is one call" "subdo <agent_x> <agent-ask> <one>
+subdo <agent_x> <agent-ask> <two>"
+# These run without an end or at the same time, so look at the text of all.
+# What follows agent-ask must not be the name of an agent.
+direct="$(grep -nE "agent-(ask|think) +(-- +)?[\"']?(agent_|[$][{]?(AGENT|A|B|a|1)\\b)" -r examples docs README.md agents scripts bin)"
+[[ -z "$direct" ]] && ok "no example or document gives agent-ask the name of an agent" || bad "agent-ask gets the name of an agent" "$direct"
+
 # ------------------------------------------------------------------ summary
 echo
 echo "passed: $pass  failed: $fail"

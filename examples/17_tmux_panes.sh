@@ -18,14 +18,16 @@ if tmux has-session -t "$SESSION" 2>/dev/null; then
   exec tmux attach -t "$SESSION"
 fi
 
+# Given as separate words, tmux starts the command itself, without a shell that
+# would read the agent's name as code.
 # First agent → first pane. We launch the agent's native CLI directly here
 # (think is one-shot by design); use the agent's preferred REPL.
 tmux new-session -d -s "$SESSION" -n agents \
-  "subdo ${AGENTS[0]} bash -lc 'exec \"\${PI_CLI:-pu.sh}\"'"
+  subdo "${AGENTS[0]}" bash -lc 'exec "${PI_CLI:-pu.sh}"'
 
 for a in "${AGENTS[@]:1}"; do
   tmux split-window -t "$SESSION:agents" \
-    "subdo $a bash -lc 'exec \"\${PI_CLI:-pu.sh}\"'"
+    subdo "$a" bash -lc 'exec "${PI_CLI:-pu.sh}"'
   tmux select-layout -t "$SESSION:agents" tiled
 done
 

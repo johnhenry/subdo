@@ -59,11 +59,23 @@ EOF
   exit 0
 fi
 
+# ssh joins its arguments with spaces, and the login shell on $REMOTE runs the
+# result as a command line. Without quotes, `$(...)` or `;` in the task would
+# run there as the SSH user. `printf %q` is not enough: for some text it writes
+# $'...', which dash reads differently and can still run. The form below means
+# the same to sh, dash, bash, zsh, ksh and fish. It does NOT protect a host where
+# the login shell is csh or tcsh.
+quote() {
+  printf "'"
+  printf '%s' "$1" | LC_ALL=C sed "s/['\\\\]/'\\\\&'/g"
+  printf "'"
+}
+
 # -o BatchMode=yes  → no password prompts; fail fast if key auth doesn't work
 # -o StrictHostKeyChecking=accept-new → accept first-time host keys
 # subdo's own --debug works through SSH if you want to see the resolved sudo invocation.
 exec ssh \
   -o BatchMode=yes \
   -o StrictHostKeyChecking=accept-new \
-  "$REMOTE" \
-  -- agent-ask "$AGENT" "$TASK"
+  -- "$REMOTE" \
+  "subdo $(quote "$AGENT") agent-ask $(quote "$TASK")"

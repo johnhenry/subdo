@@ -16,6 +16,9 @@ JOBLOG="${JOBLOG:-./parallel.joblog}"
 # --resume-failed: re-run only what didn't finish last time (uses $JOBLOG).
 # --tagstring '{}':  prefix every line of output with the task it came from.
 # --delay 0.5:       at most ~2 starts/sec, gentle on the LLM API.
+# parallel starts a shell for each job. It quotes {} for that shell itself; $AGENT
+# comes from the environment, so that it is not read as code either.
+export AGENT
 parallel \
   --jobs "$JOBS" \
   --joblog "$JOBLOG" \
@@ -23,7 +26,7 @@ parallel \
   --tagstring '{}' \
   --delay 0.5 \
   --eta \
-  -- "agent-ask $AGENT {}" \
+  -- 'subdo "$AGENT" agent-ask {}' \
   :::: "$TASKS"
 
 echo >&2 "joblog at $JOBLOG (re-run with --resume-failed to retry only failures)"

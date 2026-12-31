@@ -16,6 +16,6 @@ exec rlwrap -S "${AGENT##agent_}> " -H "$HOME/.subdo_${AGENT}_history" \
   bash -c '
     while IFS= read -r line; do
       [[ -z "$line" ]] && continue
-      agent-ask "'"$AGENT"'" "$line"
+      subdo "$1" agent-ask "$line" </dev/null
     done
-  '
+  ' _ "$AGENT"
