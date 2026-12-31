@@ -204,6 +204,21 @@ echo '# someone else' > "$W/bin/subdo-real"; PREFIX="$W" bash uninstall.sh >/dev
 is "uninstall.sh leaves a foreign subdo-real" subdo-real "$(ls "$W/bin")"
 is "a normal installation has no subdo-real" no "$([[ -e "$TMP/inst1/bin/subdo-real" ]] && echo yes || echo no)"
 
+# ------------------------------------------------------------------- agent-log
+echo
+echo "[agent-log]"
+now="$(date -Iseconds)"; row() { printf '{"t":"%s","caller":"c","agent":"%s","rc":0,"dur":1,"argv":["%s"]}\n' "$1" "$2" "$3"; }
+long="$(printf 'x%.0s' {1..55})"
+{ row 2020-01-01T00:00:00+00:00 agent_old old; row "$now" agent_bad $'a\xffb'
+  row "$now" agent_c1 $'a\xc2\x9b31mb'; row "$now" agent_utf $'gr\xc3\xbc\xc3\x9f'
+  row "$now" agent_cut "$long"$'\xc3\xbc\xc3\xbcxxxxxxxx'; row "$(date -u +%Y-%m-%dT%H:%M:%SZ)" agent_z z; } > "$SUBDO_AUDIT"
+names() { awk '{print $2}' | xargs; }
+out="$(LC_ALL=en_US.UTF-8 bash bin/agent-log 2>/dev/null)"
+is "a byte that is no UTF-8 does not end it" "agent_old agent_bad agent_c1 agent_utf agent_cut agent_z" "$(LC_ALL=C names <<<"$out")"
+is "--since shows the calls of that time (date of macOS too)" "agent_bad agent_c1 agent_utf agent_cut agent_z" "$(bash bin/agent-log --since 1h 2>&1 | LC_ALL=C names)"
+is "no control characters U+0080 to U+009F" 0 "$(LC_ALL=C grep -c $'\xc2\x9b' <<<"$out")"
+is "letters stay" 1 "$(LC_ALL=C grep -c $'gr\xc3\xbc\xc3\x9f' <<<"$out")"
+is "a long call is not cut inside a letter" 1 "$(LC_ALL=C grep -c "$long"'\.\.\.$' <<<"$out")"
 unset SUBDO_AUDIT
 
 # ------------------------------------------------------------------ summary
