@@ -54,6 +54,8 @@ assert lib.assertMsg (lib.hasInfix grantLine bootstrap)
             t.assertEqual(machine.succeed(f"stat -c '%U:%G %a' /home/{a}").strip(), f"{a}:subdo-{a} 700")
             t.assertEqual(set(machine.succeed(f"id -nG {a}").split()), {f"subdo-{a}", "agents"})
             t.assertIn(machine.succeed(f"getent shadow {a} | cut -d: -f2").strip(), ["!", "!*", "*"])
+            t.assertTrue(machine.succeed(f"getent passwd {a}").strip().endswith("/bin/nologin"))
+            machine.fail(f"su - {a} -c true </dev/null")
         t.assertEqual(machine.succeed("stat -c '%U:%G %a' /var/lib/agents/shared").strip(), "root:agents 2770")
 
     with subtest("the sudo rules are the bootstrap's, and nothing else"):
@@ -127,5 +129,16 @@ assert lib.assertMsg (lib.hasInfix grantLine bootstrap)
         ssh = "ssh -n -i /root/key -o BatchMode=yes -o StrictHostKeyChecking=no {}@localhost whoami"
         t.assertEqual(machine.succeed(ssh.format("deploy")).strip(), "deploy")
         machine.fail(ssh.format("agent_alice"))
+        # nologin refuses the login too, without DenyUsers.
+        machine.succeed("grep -v '^DenyUsers' /etc/ssh/sshd_config > /root/sshd_config",
+                        "$(readlink -f $(command -v sshd)) -f /root/sshd_config -o Port=2222 -o PidFile=/root/sshd.pid")
+        t.assertEqual(machine.succeed(ssh.replace("ssh -n", "ssh -n -p 2222").format("deploy")).strip(), "deploy")
+        t.assertIn("not available", machine.fail(ssh.replace("ssh -n", "ssh -n -p 2222").format("agent_alice") + " 2>&1"))
+
+    with subtest("subdo uses the system's bash, not the caller's"):
+        machine.succeed("install -d -m 755 /tmp/evil", "printf '#!/bin/sh\necho evil\n' > /tmp/evil/bash", "chmod 755 /tmp/evil/bash")
+        t.assertEqual(run("deploy", "PATH=/tmp/evil:$PATH /run/current-system/sw/bin/bash $(command -v subdo) agent_alice whoami").strip(), "agent_alice")
+        t.assertIn("x y", run("deploy", "subdo agent_alice echo \"x y\""))
+        t.assertEqual(machine.succeed("subdo agent_alice pwd").strip(), "/home/agent_alice")
   '';
 }

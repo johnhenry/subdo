@@ -40,11 +40,11 @@ That's it. No daemon. No framework. No vendor lock-in. Unix is the agent runtime
 | Loads target's `.profile` / `.bashrc` | ❌ (sanitized) | ✅ | ✅ |
 | One-shot command (no interactive shell) | ✅ | ⚠️ via `-c`, fragile quoting | ✅ |
 | Per-invocation env injection (`--env K=V`) | partial (`env_keep`) | manual | ✅ first-class |
-| Sudoers-gated auth | ✅ | ❌ root or password each time | ✅ (uses `sudo -iu` under the hood for non-root) |
+| Sudoers-gated auth | ✅ | ❌ root or password each time | ✅ (uses `sudo -u` under the hood for non-root) |
 | Intent-revealing name | "do as super-user" | "substitute user" | "**sub**stitute-**do** with full env" |
 
 `subdo` is a thin, intention-revealing wrapper. ~150 lines of bash. No new
-auth model — it delegates to `sudo -iu` (or to `su -` if you're already root).
+auth model — it delegates to `sudo -u` (or to `su -` if you're already root).
 
 ---
 
@@ -164,7 +164,7 @@ scripts/setup-pi-ollama.sh
 #    sudoers drop-in granting you NOPASSWD subdo into it
 sudo scripts/new-agent-macos.sh agent_alice --backend ollama --model qwen3:0.6b
 
-# 7. First call (subdo defaults to sudo -iu, same as Linux)
+# 7. First call (subdo defaults to sudo -u, same as Linux)
 subdo agent_alice agent-ask "say hi in five words"
 ```
 
@@ -177,7 +177,7 @@ Two scripts, one per platform — same security model:
 - **Linux** — `sudo scripts/new-agent.sh agent_alice`: `useradd`, sudoers drop-in.
 - **macOS** — `sudo scripts/new-agent-macos.sh agent_alice`: `dscl` user, sudoers drop-in.
 
-Both end with `subdo agent_alice ...` working via `sudo -iu`. The
+Both end with `subdo agent_alice ...` working via `sudo -u`. The
 operator-to-agent boundary is kernel-enforced on both platforms.
 
 ---
@@ -274,6 +274,7 @@ subdo/
 ├── flake.nix, nix/      # NixOS module (programs.subdo), package and VM test
 ├── test/
 │   ├── test_subdo.sh    # tests for subdo
+│   ├── test_run.sh      # subdo with real users and sudo; throwaway container only
 │   ├── test_helpers.sh  # install/uninstall/new-agent/check smoke tests
 │   ├── test_pause.sh    # subdo-pause/resume in a user namespace (Linux)
 │   └── test_doclinks.sh # markdown-link lint

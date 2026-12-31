@@ -73,12 +73,11 @@ let
       };
       shell = mkOption {
         type = types.either types.shellPackage types.path;
-        default = pkgs.bashInteractive;
-        defaultText = lib.literalExpression "pkgs.bashInteractive";
+        default = "${pkgs.shadow}/bin/nologin";
+        defaultText = lib.literalExpression "\"\${pkgs.shadow}/bin/nologin\"";
         description = ''
-          Login shell. `sudo -i`, which subdo uses, runs the command through
-          it, so `nologin` makes the agent unusable. The account has no
-          password and sshd is told to refuse it.
+          Login shell. subdo starts bash itself and does not need one. The
+          account has no password and sshd is told to refuse it.
         '';
       };
     };

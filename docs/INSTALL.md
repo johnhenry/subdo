@@ -27,7 +27,7 @@ exactly what's happening.
 
 | Component | Linux | macOS | Notes |
 |---|:---:|:---:|---|
-| `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -iu` (default), `su -` (when root). |
+| `subdo` (run-as-agent)        | ✅ | ✅ | Backends: `sudo -u` (default), `su -` (when root). |
 | `agent-finger`/`-w`/`-id`/`-last`/`-write`/`-wall` | ✅ | ✅ | Read-only or pure dispatch over real Unix users. |
 | `scripts/new-agent.sh`        | ✅ | ❌ | Linux bootstrap: `useradd` + sudoers + verify. The script detects macOS and points at the macOS bootstrap. |
 | `programs.subdo` NixOS module | ✅ | ❌ | NixOS only: agents declared in the system configuration. See [NixOS](#nixos). |
@@ -133,7 +133,7 @@ OPENAI_API_KEY=sk-your-key-here
 EOF
 sudo chmod 600 /home/agent_alice/.pu.env
 
-# 8. First call (subdo defaults to backend=sudo → sudo -iu agent_alice)
+# 8. First call (subdo defaults to backend=sudo → sudo -u agent_alice)
 subdo agent_alice pu.sh "hello"
 ```
 
@@ -207,9 +207,8 @@ is `subdo-wheel`, so it gets nothing from rules or files for `wheel`.
 What is different from the script:
 
 - **The agent's group is `subdo-<agent>`**, not `<agent>`, for the reason above.
-- **The login shell is bash, not `nologin`.** `sudo -i`, which subdo uses, runs
-  the command through the login shell, and `nologin` refuses it. The account
-  has no password, and sshd is told to refuse agents (`DenyUsers`).
+- **sshd is told to refuse agents** (`DenyUsers`), on top of the `nologin` shell
+  and the missing password.
 - **The declared settings win.** At boot, and when the configuration changes,
   a service that runs as the agent copies template files that are missing and
   sets `AGENT_BACKEND`, `AGENT_MODEL`, `AGENT_NAME`, `AGENT_PROVIDER` and
@@ -242,7 +241,7 @@ with names that already mean something (`test-names.nix`).
 ### macOS
 
 Same security model as Linux — real Unix users via `dscl`, sudoers
-drop-ins under `/etc/sudoers.d/`, `subdo` defaults to `sudo -iu`. Only
+drop-ins under `/etc/sudoers.d/`, `subdo` defaults to `sudo -u`. Only
 the bootstrap differs: `dscl` instead of `useradd`.
 
 ```bash
@@ -275,7 +274,7 @@ OPENAI_API_KEY=sk-your-key-here
 EOF
 sudo chmod 600 /Users/agent_alice/.pu.env
 
-# 8. First call — subdo defaults to sudo -iu, same as Linux
+# 8. First call — subdo defaults to sudo -u, same as Linux
 subdo agent_alice agent-ask "say hi in five words"
 ```
 
