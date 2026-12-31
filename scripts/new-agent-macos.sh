@@ -482,6 +482,7 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   else
     rm -f "$tmp"
     echo "  ✗ sudoers: visudo rejected the generated drop-in" >&2
+    SUDOERS_OK=0
   fi
   if [[ -n "$others" ]]; then
     echo "  ! sudoers: $others stays as it is, with rules that are not only for $USER_NAME" >&2
@@ -504,14 +505,25 @@ if [[ -n "$others" ]]; then
   verify_msgs+=("other rules in $others stay in force, see above")
 fi
 
-if [[ "$DO_VERIFY" == 0 ]]; then
-  verify_msgs+=("verification skipped (--no-verify)")
-elif [[ -e "/etc/sudoers.d/zz-subdo-paused-$USER_NAME" ]]; then
-  verify_msgs+=("$USER_NAME is paused and stays paused: sudo subdo-resume $USER_NAME")
-else
-  SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
-  [[ -z "$SUBDO_BIN" ]] && SUBDO_BIN="$REPO_ROOT/bin/subdo"
+# The rule of a pause goes by number too, and outlives the user: a new one can
+# get the number of a deleted agent.
+uid="$(id -u "$USER_NAME" 2>/dev/null || echo none)"
+for d in /etc/sudoers.d/zz-subdo-paused-*; do
+  name="${d##*/zz-subdo-paused-}"
+  [[ -f "$d" && "$name" != *.* && "$name" != "$USER_NAME" ]] || continue
+  if grep -qsE "^ALL, !root ALL=\(([^)]*, )?#$uid[ ,]" "$d"; then
+    verify_ok=0
+    verify_msgs+=("the pause of $name refuses $USER_NAME too: both have the number $uid. See: sudo subdo-pause --list; lift it: sudo subdo-resume $name")
+  fi
+done
 
+SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
+[[ -n "$SUBDO_BIN" ]] || SUBDO_BIN="$REPO_ROOT/bin/subdo"
+if paused_by="$(paused)"; then
+  verify_msgs+=("$USER_NAME is paused ($paused_by) and stays paused: sudo subdo-resume $USER_NAME")
+elif [[ "$DO_VERIFY" == 0 ]]; then
+  verify_msgs+=("verification skipped (--no-verify)")
+else
   # 7a. real user exists in passwd db
   if id "$USER_NAME" >/dev/null 2>&1; then
     verify_msgs+=("dscl: $USER_NAME is a real user (uid=$(id -u "$USER_NAME"))")

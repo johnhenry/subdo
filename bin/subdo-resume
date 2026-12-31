@@ -177,7 +177,7 @@ finish() {
       rc=1
       echo "$PROG: $d.disabled stays switched off: it is not only for $USER" >&2
     else
-      echo "$PROG: $d.disabled stays switched off: subdo-pause did not do that" >&2
+      echo "$PROG: $d.disabled stays switched off: it has no note of a pause, so somebody may have done that on purpose" >&2
     fi
     echo "  look at it, and if it is right: sudo mv $d.disabled $d && sudo rm -f $d.paused.txt && sudo visudo -c" >&2
   done

@@ -119,8 +119,10 @@ case "$(uname -s)" in
     # Capture first, then match: under `set -o pipefail` the pipeline would
     # inherit new-agent.sh's exit 1 (the very refusal being tested) and report
     # a false FAIL even when the message is correct.
-    nonroot_out="$(bash scripts/new-agent.sh agent_alice 2>&1 || true)"
-    if [[ "$nonroot_out" == *"must run as root"* ]]; then
+    if [[ "$EUID" -eq 0 ]]; then
+      echo "  ~ skipped as root: it would create the user"
+    elif nonroot_out="$(bash scripts/new-agent.sh agent_alice 2>&1 || true)"
+         [[ "$nonroot_out" == *"must run as root"* ]]; then
       ok "Linux non-root: refuses with 'must run as root'"
     else
       bad "Linux non-root refusal" "$nonroot_out"
@@ -149,8 +151,8 @@ if [[ "${SUBDO_IN_CHECK:-0}" == 1 ]]; then
   echo "  ~ check.sh tests skipped (running inside check.sh)"
 else
   # Full check should pass on this repo.
-  SUBDO_IN_CHECK=1 bash scripts/check.sh --quiet >/dev/null 2>&1; rc=$?
-  [[ "$rc" == 0 ]] && ok "full --quiet run exits 0" || bad "full check" "rc=$rc"
+  out="$(SUBDO_IN_CHECK=1 bash scripts/check.sh 2>&1)"; rc=$?
+  [[ "$rc" == 0 ]] && ok "full run exits 0" || bad "full check" "rc=$rc: $(grep -A15 FAIL <<<"$out")"
 
   # --quick run also passes.
   SUBDO_IN_CHECK=1 bash scripts/check.sh --quick --quiet >/dev/null 2>&1; rc=$?

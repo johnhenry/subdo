@@ -55,6 +55,16 @@ jobs:
       - run: docker exec -e SUBDO_ROOT_TESTS=1 box bash test/test_run.sh | tee log; ! grep '^  skip' log
         if: ${{ !cancelled() }}
 
+  helpers:   # without root: one of the tests is that new-agent.sh refuses
+    name: install and helpers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash test/test_helpers.sh
+
   macos:
     name: macOS bootstrap
     runs-on: macos-latest   # a virtual machine that is thrown away afterwards
@@ -63,4 +73,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo SUBDO_ROOT_TESTS=1 /bin/bash test/test_macos_bootstrap.sh | tee log; ! grep '^  skip' log
+      - run: /bin/bash test/test_helpers.sh
+      - if: ${{ !cancelled() }}
+        run: sudo SUBDO_ROOT_TESTS=1 GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" /bin/bash test/test_macos_bootstrap.sh | tee log; ! grep '^  skip' log

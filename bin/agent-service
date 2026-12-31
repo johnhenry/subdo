@@ -318,7 +318,7 @@ case "$VERB:$PLATFORM" in
       for a in "${EXTRA[@]:-}"; do [[ -n "$a" ]] && printf ' %q' "$a"; done
       printf '\n'
     else
-      exec journalctl -u "agent@$(bare "$AGENT").service" "${EXTRA[@]}"
+      exec journalctl -u "agent@$(bare "$AGENT").service" ${EXTRA[@]+"${EXTRA[@]}"}
     fi
     ;;
   logs:macos)
@@ -351,7 +351,7 @@ case "$VERB:$PLATFORM" in
     if (( DRY )); then
       printf 'would defer to: subdo-pause %s %s\n' "$AGENT" "${EXTRA[*]:-}"
     else
-      exec "$(dirname "$0")/subdo-pause" "$AGENT" "${EXTRA[@]}"
+      exec "$(dirname "$0")/subdo-pause" "$AGENT" ${EXTRA[@]+"${EXTRA[@]}"}
     fi
     ;;
   resume:*)

@@ -228,12 +228,12 @@ case "$backend" in
     #  3. AGENT_VERBOSE=1                 — keep stderr visible regardless
     #                                        (debugging, latency hunts).
     if [[ -t 1 ]]; then
-      exec ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+      exec ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
     elif [[ "${AGENT_VERBOSE:-0}" == "1" ]]; then
-      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
+      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
         | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
     else
-      ollama run "${flags[@]}" "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" 2>/dev/null \
+      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" 2>/dev/null \
         | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
     fi
     ;;
@@ -264,7 +264,7 @@ case "$backend" in
     # session pointer; storage lives in PI_CODING_AGENT_SESSION_DIR.
     if [[ -n "${AGENT_SESSION:-}" ]]; then
       has_resume=0
-      for f in "${forward[@]}"; do
+      for f in ${forward[@]+"${forward[@]}"}; do
         [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1
       done
       (( has_resume )) || forward+=(--resume "$AGENT_SESSION")
@@ -272,7 +272,7 @@ case "$backend" in
 
     # `${forward[@]+"${forward[@]}"}` expands to nothing when empty —
     # required under set -u (bash <4.4 errors on bare "${x[@]}" empty).
-    exec pi "${flags[@]}" ${forward[@]+"${forward[@]}"} "$@"
+    exec pi ${flags[@]+"${flags[@]}"} ${forward[@]+"${forward[@]}"} "$@"
     ;;
 
   apfel)
@@ -350,7 +350,7 @@ case "$backend" in
     [[ -n "${AGENT_DS4_CTX:-}" ]] && flags+=(--ctx "$AGENT_DS4_CTX")
     read_prompt "$@"
     [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
-    exec ds4 "${flags[@]}" "$prompt"
+    exec ds4 ${flags[@]+"${flags[@]}"} "$prompt"
     ;;
 
   claude)
@@ -380,7 +380,7 @@ case "$backend" in
     elif [[ "${AGENT_BARE:-0}" == 1 ]]; then
       flags+=(--permission-mode dontAsk)
     fi
-    exec claude "${flags[@]}" "$@"
+    exec claude ${flags[@]+"${flags[@]}"} "$@"
     ;;
 
   codex)
@@ -404,9 +404,9 @@ case "$backend" in
     read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
     if [[ -n "${AGENT_SESSION:-}" ]]; then
-      exec codex resume "$AGENT_SESSION" "${flags[@]}" -- "$prompt"
+      exec codex resume "$AGENT_SESSION" ${flags[@]+"${flags[@]}"} -- "$prompt"
     fi
-    exec codex exec "${flags[@]}" -- "$prompt"
+    exec codex exec ${flags[@]+"${flags[@]}"} -- "$prompt"
     ;;
 
   copilot)
@@ -427,7 +427,7 @@ case "$backend" in
     [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--autopilot)
     read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
-    exec copilot exec "${flags[@]}" -- "$prompt"
+    exec copilot exec ${flags[@]+"${flags[@]}"} -- "$prompt"
     ;;
 
   cursor-agent)
@@ -445,7 +445,7 @@ case "$backend" in
     [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--auto-approve)
     read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
-    exec cursor-agent "${flags[@]}" "$prompt"
+    exec cursor-agent ${flags[@]+"${flags[@]}"} "$prompt"
     ;;
 
   llama-cli|llamafile)

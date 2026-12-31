@@ -196,12 +196,21 @@ has "active again: resume keeps the newer file" "newer" "$(cat "$D/agent_alice")
 run bin/subdo-pause agent_alice
 is  "active again: pause does pause, by the rule" "0 agent_alice agent_alice " "$rc $(active)$(denied)"
 has "active again: the newer rule is kept" "newer" "$(cat "$D/agent_alice")"
+reset; rule agent_alice agent_alice; old="$(cat "$D/agent_alice")"
+run bin/subdo-pause agent_alice
+printf 'newer ALL=(agent_alice) NOPASSWD: ALL\n' > "$D/agent_alice"
+run bin/subdo-pause agent_alice
+is  "active again, paused again: still paused, and neither rule is lost" "0 agent_alice $old newer" "$rc $(denied)$(cat "$D/agent_alice.disabled") $(cut -d' ' -f1 "$D/agent_alice")"
 
 # Paused by an earlier version, which only renamed the file.
 reset; rule agent_alice.disabled agent_alice; echo then > "$D/agent_alice.paused.txt"; rule agent_alice agent_alice
 run bin/subdo-pause --list
 has "old pause, active again: --list says so" "NOT in effect" "$out"
-rm "$D/agent_alice"
+old="$(cat "$D/agent_alice.disabled")"; printf 'newer ALL=(agent_alice) NOPASSWD: ALL\n' > "$D/agent_alice"
+run bin/subdo-pause agent_alice --reason again
+is  "old pause, active again: paused by the rule, and neither rule is lost" "0 agent_alice $old newer" "$rc $(denied)$(cat "$D/agent_alice.disabled") $(cut -d' ' -f1 "$D/agent_alice")"
+has "old pause, active again: the note is the new one" "again" "$(cat "$D/agent_alice.paused.txt")"
+rm -f "$D/agent_alice" "$D"/zz*
 run bin/subdo-pause agent_alice
 is  "old pause: pausing again adds the rule" "0 agent_alice " "$rc $(denied)"
 run bin/subdo-resume agent_alice

@@ -65,7 +65,7 @@ while [[ $# -gt 0 ]]; do
     *)            ARGS+=("$1"); shift ;;
   esac
 done
-set -- "${ARGS[@]}"
+set -- ${ARGS[@]+"${ARGS[@]}"}   # bash 3.2 (macOS): an empty array is "unbound"
 
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 AGENT="$1"; shift

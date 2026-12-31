@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # The macOS bootstrap for real: dscl, sudoers and `subdo` as the operator.
 # (test_macos_provision.sh only reads its --dry-run.) It creates users, installs
-# to /usr/local/bin and writes to /etc/sudoers.d, and puts nothing back: run it
-# on a virtual machine that you throw away, never on a Mac you use.
-#
-# Skipped without SUBDO_ROOT_TESTS=1, without root, or where there is no macOS.
+# to /usr/local/bin and writes to /etc/sudoers.d, and puts nothing back. So it
+# runs only on a machine of GitHub, which is thrown away afterwards; elsewhere it
+# skips itself, whatever SUBDO_ROOT_TESTS says.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -13,6 +12,14 @@ if [[ "${SUBDO_ROOT_TESTS:-}" != 1 || "$EUID" -ne 0 || "$(uname -s)" != Darwin ]
   echo "  skip: only on a throwaway Mac (see the top of this file)"
   exit 0
 fi
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo "  skip: this is not a machine of GitHub (see the top of this file)"
+  exit 0
+fi
+for u in deploy other agent_alice; do
+  if id "$u" >/dev/null 2>&1; then echo "  FAIL there is a user $u already; nothing changed"; exit 1; fi
+done
+if type -P pu.sh >/dev/null || [[ -e /usr/local/bin/pu.sh ]]; then echo "  FAIL there is a pu.sh already; nothing changed"; exit 1; fi
 
 pass=0; fail=0
 ok()  { printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
@@ -65,6 +72,13 @@ new
 is  "bootstrap again: exits 0" 0 "$rc"
 has "bootstrap again: refreshes" "exists, refreshing" "$out"
 is  "bootstrap again: leaves what is there" "my own" "$(cat "$H/.plan")"
+
+# NOT ready, without the checks at the end: another pause has the number.
+printf 'ALL, !root ALL=(agent_gone, #%s : ALL) !ALL\n' "$(id -u "$A")" > /etc/sudoers.d/zz-subdo-paused-agent_gone
+chmod 440 /etc/sudoers.d/zz-subdo-paused-agent_gone
+out="$(/bin/bash scripts/new-agent-macos.sh "$A" --operator deploy --no-verify 2>&1 </dev/null)"; rc=$?
+is  "bootstrap --no-verify, the number is in another pause: NOT ready" "1 yes yes" "$rc $(grep -q 'pause of agent_gone refuses' <<<"$out" && echo yes || echo no) $(grep -q 'NOT ready' <<<"$out" && echo yes || echo no)"
+rm /etc/sudoers.d/zz-subdo-paused-agent_gone
 
 echo
 echo "passed: $pass  failed: $fail"
