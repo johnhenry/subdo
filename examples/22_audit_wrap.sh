@@ -27,14 +27,15 @@ start=$(date +%s)
 rc=$?
 end=$(date +%s)
 
+# These two go into the line as they are: no quote and no new line.
+agent="${agent//[^A-Za-z0-9._-]/_}"; caller="${caller//[^A-Za-z0-9._-]/_}"
 # JSONL line — caller, agent, duration, rc, full argv (truncated).
-argv_json=$(printf '%s\0' "$@" \
-  | awk 'BEGIN{ORS=""; print "["} {gsub(/\\/,"\\\\");gsub(/"/,"\\\"");gsub(/\n/," ");if(NR>1)print ",";printf "\"%s\"",$0} END{print "]"}' \
-  | tr -d '\000')
+argv_json=$(for a in "$@"; do printf '%s' "$a" | LC_ALL=C tr '\001-\037\177' ' '; echo; done \
+  | awk 'BEGIN{ORS=""; print "["} {gsub(/\\/,"\\\\");gsub(/"/,"\\\"");if(NR>1)print ",";printf "\"%s\"",$0} END{print "]"}')
 line=$(printf '{"t":"%s","caller":"%s","agent":"%s","rc":%d,"dur":%d,"argv":%s}\n' \
   "$(date -Iseconds)" "$caller" "$agent" "$rc" "$((end-start))" "$argv_json")
 
-printf '%s' "$line" >> "$AUDIT"
+printf '%s\n' "$line" >> "$AUDIT"
 logger -t subdo -p user.info -- "$line"
 
 exit "$rc"
