@@ -16,8 +16,8 @@ spool="/var/mail/$AGENT"
 
 if command -v formail >/dev/null; then
   formail -s sh -c '
-    body=$(formail -I "" | sed "1,/^$/d")
-    echo "$body" | agent-ask "$1" "answer this inbox message"
+    body=$(formail -I "")   # without the header
+    printf "%s\n" "$body" | subdo "$1" agent-ask "answer this inbox message"
   ' _ "$AGENT" < "$spool"
 else
   echo "install procmail/formail to drain $spool, or use a Maildir + mblaze" >&2

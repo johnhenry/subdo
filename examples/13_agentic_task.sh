@@ -23,4 +23,4 @@ TASK="${2:-Refactor src/ to extract the duplicated retry logic into a single hel
 
 # No --pipe equivalent — agentic backends don't filter stdin into a
 # pipeline shape. They run a session, print the final outcome, exit.
-exec agent-ask "$AGENT" "$TASK"
+exec subdo "$AGENT" agent-ask "$TASK"

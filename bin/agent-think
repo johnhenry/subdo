@@ -74,7 +74,7 @@ OVERRIDE
 EXAMPLES (run via subdo, which sources the agent's .profile):
   subdo agent_alice agent-think "summarize logs"
   echo "errors: 5 OOM, 3 timeout" | subdo agent_alice agent-think "rank severity"
-  subdo agent_bob --env TASK="extract" think "\$TASK"
+  subdo agent_bob --env TASK="extract" agent-think "\$TASK"
 EOF
 }
 
@@ -111,7 +111,7 @@ Add to ~agent_*/.profile one of:
   export AGENT_BACKEND=pi       AGENT_MODEL=ollama/qwen3:0.6b
 
 Or run with an explicit override:
-  subdo <agent> --env AGENT_BACKEND=ollama --env AGENT_MODEL=qwen3:0.6b think "..."
+  subdo <agent> --env AGENT_BACKEND=ollama --env AGENT_MODEL=qwen3:0.6b agent-think "..."
 EOF
   exit 2
 fi

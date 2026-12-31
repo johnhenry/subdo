@@ -739,7 +739,7 @@ Three agents, same question, judge picks. Ensemble reasoning with no library:
 
 ```bash
 for a in alice bob carla; do
-  ( agent-ask "agent_$a" "$Q" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" agent-ask "$Q" > "$TMP/$a.txt" ) &
 done; wait
 cat "$TMP"/*.txt | subdo agent_judge agent-ask "pick the best"
 ```
@@ -854,7 +854,7 @@ Cheapest possible API budget: a `sleep` between calls.
 
 ```bash
 while IFS= read -r task; do
-  subdo agent_alice agent-ask "$task"
+  subdo agent_alice agent-ask "$task" </dev/null   # or it reads the other tasks
   sleep 1
 done < tasks.txt
 ```
@@ -986,8 +986,8 @@ agents. The two patterns that *do* survive:
 echo "summarise yesterday's syslog" | mail -s "task" agent_alice
 # drainer (long-running, see 16_mail_inbox.sh)
 formail -s sh -c '
-  body=$(formail -I "" | sed "1,/^$/d")
-  echo "$body" | subdo agent_alice agent-ask "answer this inbox message"
+  body=$(formail -I "")
+  printf "%s\n" "$body" | subdo agent_alice agent-ask "answer this inbox message"
 ' < /var/mail/agent_alice
 ```
 
@@ -1039,7 +1039,7 @@ metaphor stays in `agent-chat` (synchronous) + `mail` (async).
 ```bash
 mkfifo -m 0600 /tmp/agent_alice_in
 # reader (long-running)
-while IFS= read -r line; do subdo agent_alice agent-ask "$line"; done < /tmp/agent_alice_in
+while IFS= read -r line; do subdo agent_alice agent-ask "$line" </dev/null; done < /tmp/agent_alice_in
 # writer (any process)
 echo "what's wrong with /var/log/foo?" > /tmp/agent_alice_in
 ```
@@ -1299,8 +1299,8 @@ jq . < ~agent_alice/.pu-events.jsonl | tail -n 50
 
 ```bash
 # session capture (replayable) — see 19_script_replay.sh
-script -q -t 2>./alice.timing ./alice.script \
-  subdo agent_alice agent-ask "long task"
+# (Linux; for a task from a variable, use 19_script_replay.sh, which quotes it)
+script -q --timing=./alice.timing -c 'subdo agent_alice agent-ask "long task"' ./alice.script
 scriptreplay ./alice.timing ./alice.script
 ```
 

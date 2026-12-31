@@ -24,18 +24,19 @@ case "$MODE" in
     # Per-call ephemeral unit with hard caps. Logs land in journald.
     exec systemd-run --quiet --pipe --collect \
       --uid="$AGENT" --setenv=HOME="$(getent passwd "$AGENT" | cut -d: -f6)" \
-      -p MemoryMax=512M -p CPUQuota=50% -p PrivateTmp=yes -p ProtectHome=yes \
+      -p MemoryMax=512M -p CPUQuota=50% -p PrivateTmp=yes -p ProtectHome=read-only \
       -p ProtectSystem=strict -p NoNewPrivileges=yes \
-      -- /usr/local/bin/agent-ask "$AGENT" "$@" ;;
+      -- /bin/bash -lc 'exec "$0" "$@"' agent-ask "$@" ;;
 
   nspawn)
     # Full container; the agent's home dir becomes the rootfs overlay.
     # Requires preparing /var/lib/machines/$AGENT once (debootstrap, etc).
-    # The agent's ~/bin/agent-ask (and the cognition backend it points at) must
-    # exist inside the container's rootfs.
+    # The agent's account, its home and the cognition backend must exist inside
+    # the container's rootfs. The container starts as root; subdo changes to the
+    # agent there.
     exec systemd-nspawn -q -M "$AGENT" \
       --bind-ro=/usr/local/bin/subdo \
-      -- /usr/local/bin/agent-ask "$AGENT" "$@" ;;
+      -- /usr/local/bin/subdo "$AGENT" agent-ask "$@" ;;
 
   docker|podman)
     # Image must contain the agent's ~/bin/agent-ask + its backend (pu.sh, pi,
