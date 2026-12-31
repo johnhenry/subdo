@@ -146,12 +146,16 @@ hides "agent-import, a link as the manifest" "$out $(as "$A" cat "$H/.subdo-snap
 
 is "agent-import, a link as the manifest: refused" "yes" "$( ((rc)) && echo yes || echo no)"
 rm /tmp/forged/.subdo-snapshot.manifest.json
-printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
 cp /bin/true /tmp/forged/tool; chmod 4755 /tmp/forged/tool
+printf '{"path": "tool", "sha256": "%s", "size": 1}\n' "$(sha256sum < /tmp/forged/tool | cut -d' ' -f1)" > /tmp/forged/.subdo-snapshot.manifest.json
 tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
 run agent-import "$A" /tmp/forged.tar.gz --force
 is "agent-import: no setuid file" "0 $A 755" "$rc $(stat -c '%U %a' "$H/tool" 2>&1)"
 as "$A" rm -f "$H/tool"
+printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
+run agent-import "$A" /tmp/forged.tar.gz --force
+is "agent-import: a manifest that names no file is refused" "1 no" "$rc $([[ -e "$H/tool" ]] && echo yes || echo no)"
 
 # The agent swaps the files of its snapshot for links while they are restored.
 # It made the snapshot, so "./" in it has its owner and is open to all.
