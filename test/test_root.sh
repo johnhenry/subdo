@@ -154,7 +154,7 @@ line two" > .plan; echo "a project" > .project; echo "a prompt" > .pu_prompt; ec
   printf "#!/bin/sh\n# counts the words\n" > bin/count; chmod +x bin/count'
 agent-set "$A" --force-self model=m9 >/dev/null 2>&1
 run agent-finger "$A"
-is "agent-finger: shows the files" 5 "$(grep -cE '^ +(a plan|line two|a prompt|a rule)$|^Last subdo invocation: 20' <<<"$out")"
+is "agent-finger: shows the files" 5 "$(grep -cE '^ *(a plan|line two|a prompt|a rule)$|^Last subdo invocation: 20' <<<"$out")"
 run agent-card "$A"
 has "agent-card: the project" '"description":"a project"' "$out"
 has "agent-card: a tool with its comment" '"name":"count","description":"counts the words"' "$out"

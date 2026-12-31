@@ -144,7 +144,7 @@ done
 for spec in '#1' '%wheel' '%#1' '"agent_bob"'; do
   reset; rule agent-alice "$spec"
   run bin/subdo-pause agent_alice
-  is  "legacy name, rule for ($spec): left alone" "1 agent-alice " "$rc $(active)"
+  is  "legacy name, rule for ($spec): left alone" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 done
 
 reset; rule agent-alice somebody

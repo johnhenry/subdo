@@ -166,7 +166,7 @@ case "$USER" in
   *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
 esac
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
-if [[ "$USER" != agent_* ]] \
+if [[ "$USER" != agent_* && "$USER" != ALL ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
    && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; } \
    && ! [[ -f "/etc/sudoers.d/zz-subdo-paused-$USER" ]] \
