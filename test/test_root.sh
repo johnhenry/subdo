@@ -50,7 +50,8 @@ for f in plan:.plan project:.project prompt:.pu_prompt agents:AGENTS.md; do
   case "${f%%:*}" in plan|project) v="text $i" ;; *) v=/tmp/text ;; esac
   run agent-set "$A" --force-self "${f%%:*}=$v"
   same "agent-set ${f%%:*}"
-  is "agent-set ${f%%:*}: the agent has the text" "0 text $i $A 644" "$rc $(as "$A" cat "$H/${f#*:}") $(stat -c '%U %a' "$H/${f#*:}")"
+  mode=644; if [[ "$f" == prompt:* ]]; then mode=600; fi
+  is "agent-set ${f%%:*}: the agent has the text" "0 text $i $A $mode" "$rc $(as "$A" cat "$H/${f#*:}") $(stat -c '%U %a' "$H/${f#*:}")"
 done
 canary; trap_ .pu_prompt
 printf 'from stdin' | agent-set "$A" --force-self prompt=- >/dev/null 2>&1
@@ -216,6 +217,139 @@ is "agent-export: the manifest has the files" 5 "$(grep -cE '"path": "(\.plan|\.
 run agent-import "$A" /tmp/snap2.tar.gz --verify-only
 is "agent-export: agent-import accepts it" 0 "$rc"
 is "agent-export: the owner and mode are kept" "$A 755" "$(mkdir /tmp/x && tar -xpzf /tmp/snap2.tar.gz -C /tmp/x && stat -c '%U %a' /tmp/x/bin/count; rm -rf /tmp/x)"
+
+# --- what others see of an agent -------------------------------------------
+# deploy has a rule for the agent, other has none; the home is closed to both.
+cd /tmp; tools="$OLDPWD/bin"
+echo "deploy ALL=($A) NOPASSWD: ALL" > "$D/$A"; chmod 440 "$D/$A"
+run as deploy "$tools/subdo" --list
+has "subdo --list, by an operator" "$A	$H" "$out"
+is "subdo --list, by an operator: no ordinary users" "" "$(grep -E '^(deploy|other)' <<<"$out")"
+run as deploy "$tools/agent-finger" "$A"
+is "agent-finger, by an operator: shows the files" 5 "$(grep -cE '^ *(a plan|line two|a prompt|a rule)$|^Last subdo invocation: 20' <<<"$out")"
+run as deploy "$tools/agent-id" "$A"
+has "agent-id, by an operator: the settings" 'AGENT_MODEL="m9"' "$out"
+has "agent-id, by an operator: the tools" "  count" "$out"
+run as deploy "$tools/agent-card" "$A"
+has "agent-card, by an operator" '"name":"count","description":"counts the words"' "$out"
+run as deploy env PATH="$PATH" "$tools/agent-list" --only "$A"
+has "agent-list, by an operator" " a plan" "$out"
+run as deploy env PATH="$PATH" "$tools/agent-doctor" --no-color "$A"
+has "agent-doctor, by an operator" 'AGENT_NAME="alice"' "$out"
+run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
+is "agent-export, by an operator" "0 deploy 600 6" "$rc $(stat -c '%U %a' /tmp/by-deploy.tar.gz) $(tar -tzf /tmp/by-deploy.tar.gz | grep -cE '^(\.plan|\.project|\.profile|\.pu_prompt|AGENTS\.md|bin/count)$')"
+is "agent-export, by root: only root can read it" 600 "$(stat -c %a /tmp/snap2.tar.gz)"
+run as other "$tools/agent-export" "$A" /tmp/by-other.tar.gz
+is "agent-export, by someone else: refused, and says why" "1 yes no" "$rc $(grep -q "cannot read $H" <<<"$out" && echo yes || echo no) $([[ -e /tmp/by-other.tar.gz ]] && echo yes || echo no)"
+all=""; for c in finger id card; do run as other "$tools/agent-$c" "$A"; all+="$out"; done
+is "agent-finger, agent-id, agent-card, by someone else: nothing" "" "$(grep -E 'a prompt|a plan|a rule|m9|count' <<<"$all")"
+# Refused is not the same as missing.
+no="cannot read the home"
+run as other "$tools/agent-finger" "$A"
+is "agent-finger, refused: says so, not that there is no plan" "yes 0" "$(grep -q "$no" <<<"$out" && echo yes || echo no) $(grep -ci 'no plan' <<<"$out")"
+run as other "$tools/agent-id" "$A"
+is "agent-id, refused: says so, not that there is nothing" "yes 0" "$(grep -q "$no" <<<"$out" && echo yes || echo no) $(grep -cE 'none — no AGENT|empty — agent' <<<"$out")"
+has "agent-id --json, refused: the tools are not known" '"tools":null,' "$(as other "$tools/agent-id" --json "$A" 2>/dev/null)"
+run as other "$tools/agent-card" "$A"; has "agent-card, refused: says so" "$no" "$out"
+run as other env PATH="$PATH" "$tools/agent-list" --only "$A"
+is "agent-list, refused: says so, not that it never ran" "yes 0" "$(grep -q "$no" <<<"$out" && echo yes || echo no) $(grep -cE 'never|no .plan' <<<"$out")"
+run as other env PATH="$PATH" "$tools/agent-doctor" --no-color "$A"
+is "agent-doctor, refused: says so, not that .profile is missing" "yes 0" "$(grep -q "$no" <<<"$out" && echo yes || echo no) $(grep -c 'profile missing' <<<"$out")"
+
+# An open home with closed files, as on a Mac before the bootstrap runs again.
+chmod 755 "$H"; as "$A" chmod 600 "$H/.profile" "$H/.pu_prompt"; rm -f /tmp/by-deploy.tar.gz
+run as deploy "$tools/agent-finger" "$A"; has "open home, closed files: agent-finger, by an operator" "a prompt" "$out"
+run as deploy "$tools/agent-id" "$A"; has "open home, closed files: agent-id, by an operator" 'AGENT_MODEL="m9"' "$out"
+run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
+is "open home, closed files: agent-export, by an operator" "0 6" "$rc $(tar -tzf /tmp/by-deploy.tar.gz | grep -cE '^(\.plan|\.project|\.profile|\.pu_prompt|AGENTS\.md|bin/count)$')"
+run as other "$tools/agent-export" "$A" /tmp/by-other.tar.gz
+is "open home, closed files: agent-export, by someone else: refused" "1 yes no" "$rc $(grep -q "cannot read $H" <<<"$out" && echo yes || echo no) $([[ -e /tmp/by-other.tar.gz ]] && echo yes || echo no)"
+run as other "$tools/agent-id" "$A"; has "open home, closed files: agent-id, by someone else: says so" "$no" "$out"
+chmod 700 "$H"
+
+# An output file from before, open to others.
+as deploy sh -c 'echo old > /tmp/by-deploy.tar.gz; chmod 644 /tmp/by-deploy.tar.gz'; exec 7< /tmp/by-deploy.tar.gz
+run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
+is "agent-export, the file exists: closed now, and who had it open sees nothing new" "0 600 old yes" "$rc $(stat -c %a /tmp/by-deploy.tar.gz) $(head -c 3 <&7) $(tar -tzf /tmp/by-deploy.tar.gz | grep -qx .plan && echo yes || echo no)"
+exec 7<&-
+run agent-export "$A" /dev/null
+is "agent-export to /dev/null: does not put a file in its place" "0 yes" "$rc $([[ -c /dev/null ]] && echo yes || echo no)"
+is "agent-export leaves no temporary file" "" "$(ls -A /tmp | grep '^\.agent-export' || true)"
+
+# The heartbeat: the agent can put anything in the place of its file.
+beat() {   # through a file: a command that hangs would hold a pipe open
+  timeout 25 sudo -H -u "$1" -- env PATH="${2:-}$PATH" bash "$tools/../examples/25_heartbeat.sh" > /tmp/beat 2>&1 </dev/null
+  grep -a "	$A	" /tmp/beat | cut -c1-60 | cut -f1,3
+}
+is "heartbeat, by an operator" OK "$(beat deploy | cut -f1)"
+as "$A" sh -c 'cp ~/.agent_last_run ~/last; rm ~/.agent_last_run; mkfifo ~/.agent_last_run'
+is "heartbeat, a named pipe: goes on" "STALE	never ran" "$(beat deploy)"
+as "$A" ln -sfn /dev/zero "$H/.agent_last_run"
+is "heartbeat, a link to /dev/zero: goes on" "STALE	never ran" "$(beat deploy)"
+as "$A" sh -c 'rm ~/.agent_last_run; head -c 3000000 /dev/zero | tr "\0" x > ~/.agent_last_run'
+is "heartbeat, a big file: only its start" "WARN	unparseable timestamp" "$(beat deploy)"
+as "$A" sh -c 'mv ~/last ~/.agent_last_run'
+is "heartbeat, refused: does not say that it never ran" "UNKNOWN" "$(beat other | cut -f1)"
+mkdir /tmp/slow; printf '#!/bin/sh\nexec sleep 60\n' > /tmp/slow/sudo; chmod -R 755 /tmp/slow
+is "heartbeat, no answer: goes on" "UNKNOWN" "$(beat deploy /tmp/slow: | cut -f1)"
+rm -r /tmp/slow /tmp/beat
+
+# A person in the group agents is no agent.
+admin=sudo; getent group sudo >/dev/null || admin=wheel
+useradd -m -G "agents,$admin" boss; chmod 700 /home/boss
+is "subdo --list: not an administrator in the group agents" "$A" "$(as deploy "$tools/subdo" --list | cut -f1 | grep -xE "$A|boss")"
+userdel -r boss 2>/dev/null
+cd "$OLDPWD"; rm -f "$D/$A" /tmp/by-deploy.tar.gz
+chmod 644 "$H/.profile"; run agent-export "$A" /tmp/snap3.tar.gz; run agent-import "$A" /tmp/snap3.tar.gz --force
+is "agent-import: what can hold a key is for the agent only" "0 600 600 755" "$rc $(stat -c %a "$H/.profile" "$H/.pu_prompt" "$H/bin/count" | xargs)"
+
+# --- the macOS bootstrap, with stand-ins for uname and dscl ----------------
+# On a Mac everybody is in the group staff, and so is the agent.
+for g in staff wheel; do getent group $g >/dev/null || groupadd $g; done
+useradd -N -g staff colleague
+mkdir -m 755 /Users /tmp/mac
+printf '#!/bin/sh\necho Darwin\n' > /tmp/mac/uname
+cat > /tmp/mac/dscl <<'S'
+#!/bin/bash
+shift; name="${2##*/}"
+case "$1 $2 $3" in
+  "-read /Groups/"*" GroupMembership") echo "GroupMembership: $(getent group "$name" | cut -d: -f4 | tr , ' ')" ;;
+  "-read /Groups/"*)  getent group "$name" >/dev/null ;;
+  "-read /Users/"*)   echo "UserShell: /bin/bash" ;;
+  "-list /Groups"*)   getent group | awk -F: '{ print $1, $3 }' ;;
+  "-list /Users"*)    getent passwd | awk -F: '{ print $1, $3 }' ;;
+  "-create /Groups/"*" PrimaryGroupID") groupadd -g "$4" "$name" ;;
+  "-create /Users/"*" UniqueID") useradd -M -N -g staff -d "/Users/$name" -s /bin/bash -u "$4" "$name" 2>/dev/null ;;
+  "-append /Groups/"*) usermod -aG "$name" "$4" ;;
+esac
+S
+chmod 755 /tmp/mac/*
+mac() { PATH="/tmp/mac:$PATH" bash scripts/new-agent-macos.sh agent_mac --operator deploy --no-verify; }
+M=/Users/agent_mac
+reads() { as "$1" cat "$M/$2" >/dev/null 2>&1 && echo yes || echo no; }
+run mac
+is "macOS bootstrap: a closed home, and closed files for keys" "0 700 600 600 644 755" "$rc $(stat -c %a $M $M/.profile $M/.pu_prompt $M/AGENTS.md $M/bin | xargs)"
+is "macOS bootstrap: a colleague in staff cannot read it" "no no" "$(reads colleague .profile) $(reads colleague .plan)"
+# As earlier versions left it.
+as agent_mac sh -c 'cd; chmod 750 .; echo KEY=1 > .pu.env; echo notes > notes; mkdir d; echo x > d/.profile
+  chmod 644 .profile .pu_prompt .pu.env notes d/.profile; rm .plan; ln -s notes .env'
+echo "root's" > "$S"; chmod 644 "$S"; as agent_mac ln -sfn "$S" $M/.pi_prompt
+is "macOS, before: a colleague can" "yes yes" "$(reads colleague .profile) $(reads colleague .pu.env)"
+run mac
+is "macOS bootstrap again: closes the home and the files for keys" "0 700 600 600 600" "$rc $(stat -c %a $M $M/.profile $M/.pu_prompt $M/.pu.env | xargs)"
+is "macOS bootstrap again: and says so" 3 "$(grep -c 'closed to others' <<<"$out")"
+is "macOS bootstrap again: follows no link, touches nothing else" "644 644 644" "$(stat -c %a "$S" $M/notes $M/d/.profile | xargs)"
+is "macOS bootstrap again: a colleague cannot read it" "no no" "$(reads colleague .profile) $(reads colleague .pu.env)"
+run mac; is "macOS bootstrap, a third time: nothing left to close" "0 0" "$rc $(grep -c 'closed to others' <<<"$out")"
+useradd -N -g staff -G agents -u 501 -d /Users/person person; install -d -m 700 -o person /Users/person
+is "macOS, subdo --list: the agent, not a person in the group agents" agent_mac "$(as colleague "$PWD/bin/subdo" --list | cut -f1 | grep -xE 'agent_mac|person')"
+userdel person
+run env PATH="/tmp/mac:$PWD/bin:$PATH" agent-doctor --no-color agent_mac
+has "agent-doctor: a closed home is right" "[ OK ]   mode=700" "$out"
+chmod 750 $M; run env PATH="/tmp/mac:$PWD/bin:$PATH" agent-doctor --no-color agent_mac
+has "agent-doctor: a home open to staff is not" "[WARN]   mode=750 (expected 700): others can read this home (group staff)" "$out"
+has "agent-doctor: says how to close it" "sudo -H -u agent_mac chmod 700 $M" "$out"
+rm -rf /Users /tmp/mac "$D/agent_mac"; userdel agent_mac
 
 # --- temporary files -------------------------------------------------------
 # Someone else guessed the name. A directory works like a file here, and also

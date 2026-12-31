@@ -17,7 +17,7 @@
 #
 # What it does:
 #   1. dscl: create user (UID auto-picked 700-999, GID 20=staff, hidden)
-#   2. mkdir + chown $HOME, mode 750
+#   2. mkdir + chown $HOME, mode 700
 #   3. copy template files (.profile, .pu_prompt, AGENTS.md, bin/agent-ask)
 #   4. install ~/bin/agent-ask matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
@@ -339,8 +339,9 @@ if [[ "$created" == 1 ]]; then
 else
   run chown "$USER_NAME:staff" "$HOME_DIR"
 fi
-run chmod 750 "$HOME_DIR"
-echo "  + home: $HOME_DIR mode=750 owner=$USER_NAME:staff"
+# Not 750: the group is staff, and every ordinary user of a Mac is in it.
+run chmod 700 "$HOME_DIR"
+echo "  + home: $HOME_DIR mode=700 owner=$USER_NAME:staff"
 
 # --- 3) template ----------------------------------------------------------
 # The agent owns this home and can put a link to any file in it. Root would
@@ -351,17 +352,23 @@ put() {
   as_agent sh -c 't="$(mktemp "$1.XXXXXX")" && { cat > "$t" && chmod "$2" "$t" && rm -f "$1" && mv "$t" "$1"; } || { rm -f "$t"; exit 1; }' sh "$1" "$2"
 }
 
+# What can hold a key is for the agent only, also if the home is opened later.
+PRIVATE=(.profile .pu_prompt .pi_prompt .claude_prompt .pu.env .env .pu-history.json .pu-events.jsonl)
+mode_for() {
+  local p; for p in "${PRIVATE[@]}"; do if [[ "$1" == "$p" ]]; then echo 0600; return; fi; done
+  if [[ -x "$2" ]]; then echo 0755; else echo 0644; fi
+}
+
 while IFS= read -r -d '' f; do
   src="$TEMPLATE/${f#./}"
   dest="$HOME_DIR/${f#./}"
   if [[ -d "$src" ]]; then
     run as_agent mkdir -p -m 755 "$dest" </dev/null
   elif [[ "$DRY_RUN" == 1 ]]; then
-    [[ -e "$dest" ]] || run put "$dest" 0644
+    [[ -e "$dest" ]] || run put "$dest" "$(mode_for "${f#./}" "$src")"
   else
     as_agent sh -c '[ -e "$1" ] || [ -L "$1" ]' sh "$dest" </dev/null && continue
-    mode=0644; if [[ -x "$src" ]]; then mode=0755; fi
-    put "$dest" "$mode" < "$src"
+    put "$dest" "$(mode_for "${f#./}" "$src")" < "$src"
   fi
 done < <(cd "$TEMPLATE" && find . -mindepth 1 -print0)
 echo "  + template applied from $TEMPLATE"
@@ -381,7 +388,7 @@ fi
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
 if [[ "$DRY_RUN" == 0 ]] && ! as_agent test -e "$PROFILE" </dev/null; then
-  put "$PROFILE" 0644 <<<"export AGENT_NAME=\"$BARE\""
+  put "$PROFILE" 0600 <<<"export AGENT_NAME=\"$BARE\""
 fi
 set_env() {
   local key="$1" val="$2"
@@ -409,6 +416,18 @@ case "$BACKEND" in
   pi)     set_env AGENT_PROVIDER ollama ;;
 esac
 echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
+
+# Earlier versions left these open to others. Only these names, only regular
+# files, and as the agent, so that a link leads to nothing but its own files.
+if [[ "$DRY_RUN" == 0 ]]; then
+  as_agent sh -c '
+    cd "$1" || exit 0; shift
+    for f in "$@"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      [ -n "$(find "$f" -perm -040 -o -perm -004)" ] || continue
+      chmod go-rwx "$f" && echo "  + $f: closed to others"
+    done' sh "$HOME_DIR" "${PRIVATE[@]}" </dev/null || true
+fi
 
 # --- 6) sudoers -----------------------------------------------------------
 SUDOERS_OK=1
