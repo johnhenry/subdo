@@ -15,6 +15,13 @@ PREFIX="${PREFIX:-/usr/local}"
 PURGE=0
 [[ "${1:-}" == "--purge" ]] && PURGE=1
 
+# The audit wrapper (examples/22_audit_wrap.sh) keeps the program as subdo-real.
+# Remove that only if it is ours: other programs can have the name.
+real="$PREFIX/bin/subdo-real"
+if [[ -f "$real" ]] && ! grep -q '^# subdo — run a command as another user' "$real"; then
+  echo "kept: $real (not a program of subdo)"; real=""
+fi
+
 removed=0
 for shim in \
     subdo agnt \
@@ -22,7 +29,7 @@ for shim in \
     agent-finger agent-id agent-list agent-log \
     agent-export agent-import agent-service agent-card \
     agent-doctor agent-new agent-set \
-    subdo-pause subdo-resume; do
+    subdo-pause subdo-resume ${real:+subdo-real}; do
   f="$PREFIX/bin/$shim"
   if [[ -e "$f" || -L "$f" ]]; then
     rm -f "$f" && echo "removed: $f" && removed=$((removed+1))

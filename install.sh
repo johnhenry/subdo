@@ -3,7 +3,9 @@
 #
 # What this does:
 #   1. copies 7 scripts (~25 KB total) into $PREFIX/bin
-#   2. nothing else — no daemons, no config writes, no network
+#   2. keeps the audit wrapper, if $PREFIX/bin/subdo is one
+#      (examples/22_audit_wrap.sh): the new subdo then goes to subdo-real
+#   3. nothing else — no daemons, no config writes, no network
 #
 # Defaults:
 #   PREFIX=/usr/local       (override with PREFIX=$HOME/.local for no-root install)
@@ -36,11 +38,29 @@ EOF
   exit 1
 fi
 
+# The audit wrapper can stand where subdo is. Replacing it would end the audit log
+# without a word. So it stays as it is, and the program that it starts is updated.
+subdo_to=subdo
+if [[ -f "$PREFIX/bin/subdo" ]] && grep -q 'SUBDO_REAL' "$PREFIX/bin/subdo"; then
+  real="$(sed -n 's/^SUBDO_REAL="${SUBDO_REAL:-\([^}]*\)}"$/\1/p' "$PREFIX/bin/subdo" | head -n1)"
+  if [[ "$real" != "$PREFIX/bin/subdo-real" ]]; then
+    cat <<EOF >&2
+install.sh: $PREFIX/bin/subdo is the audit wrapper, but it does not start
+  $PREFIX/bin/subdo-real. It starts: ${real:-(no line SUBDO_REAL=... found)}
+  Nothing was changed. Either let the wrapper start $PREFIX/bin/subdo-real,
+  or remove the wrapper, install again, and put it back (docs/GUIDE.md, section 9).
+EOF
+    exit 1
+  fi
+  subdo_to=subdo-real
+fi
+
 # Copy.
 total=0
 for s in "${SHIMS[@]}"; do
-  install -m 0755 "$SRC/$s" "$PREFIX/bin/$s"
-  echo "  installed  $PREFIX/bin/$s"
+  to="$s"; [[ "$s" == subdo ]] && to="$subdo_to"
+  install -m 0755 "$SRC/$s" "$PREFIX/bin/$to"
+  echo "  installed  $PREFIX/bin/$to"
   total=$((total+1))
 done
 
@@ -59,7 +79,8 @@ ok=0
 fail=0
 fail_names=()
 for s in "${SHIMS[@]}" $(printf '%s\n' "${ALIASES[@]}" | cut -d: -f1); do
-  if "$PREFIX/bin/$s" --help >/dev/null 2>&1; then
+  to="$s"; [[ "$s" == subdo ]] && to="$subdo_to"   # not through the wrapper, which logs each call
+  if "$PREFIX/bin/$to" --help >/dev/null 2>&1; then
     ok=$((ok+1))
   else
     fail=$((fail+1))
@@ -89,6 +110,13 @@ if [[ "$fail" -gt 0 ]]; then
 fi
 
 echo "✓ install complete"
+if [[ "$subdo_to" == subdo-real ]]; then
+  echo "  audit wrapper kept; subdo updated as $PREFIX/bin/subdo-real"
+  if [[ "$(<"$SRC/../examples/22_audit_wrap.sh")" != "$(<"$PREFIX/bin/subdo")" ]]; then
+    echo "  the wrapper differs from the one of this version. To replace it:"
+    echo "    install -m 0755 '$(dirname "$SRC")/examples/22_audit_wrap.sh' '$PREFIX/bin/subdo'"
+  fi
+fi
 echo
 
 case "$(uname -s)" in

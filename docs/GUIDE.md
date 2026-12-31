@@ -1321,6 +1321,26 @@ Now every call lands as a JSONL line in `/var/log/agents/audit.jsonl`
 (`{caller, agent, rc, dur, argv}`) and as a `subdo`-tagged syslog message,
 and the user-facing CLI is unchanged.
 
+`install.sh` of a later version keeps the wrapper: it puts the new `subdo` at
+`/usr/local/bin/subdo-real`, says so, and tells you when the wrapper in
+`examples/` is newer than yours. Versions before that replaced the wrapper with the plain
+`subdo`, and logging ended without a message. After an update with such a version,
+run the two commands above again, make one call, and look for it with `agent-log`.
+
+The wrapper writes with the rights of the person who calls `subdo`. So everybody
+whose calls are to be logged needs write access to the log, for example through a
+group of the operators, and nobody else does: whoever can write to it can also add
+false lines or remove lines. Do not give it to the agents. A call by somebody
+without that access is only in syslog.
+
+```bash
+sudo mkdir -p /var/log/agents; sudo touch /var/log/agents/audit.jsonl
+sudo chown root:operators /var/log/agents/audit.jsonl    # your group of operators
+sudo chmod 0660 /var/log/agents/audit.jsonl
+```
+
+They also need to be able to enter `/var/log/agents` (`x` for them).
+
 ### Heartbeat / stale-agent detection  ([`25_heartbeat.sh`](../examples/25_heartbeat.sh))
 
 Each agent's `.profile` writes `~/.agent_last_run`. That gives you a free

@@ -179,6 +179,33 @@ if [[ "${SUBDO_IN_CHECK:-0}" != 1 ]]; then
   [[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
 fi
 
+# --------------------------------------------- install.sh and the audit wrapper
+echo
+echo "[install.sh: the audit wrapper stays]"
+is() { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
+W="$TMP/wrap"; mkdir -p "$W/bin"
+sed "s|/usr/local/bin/subdo-real|$W/bin/subdo-real|" examples/22_audit_wrap.sh > "$W/bin/subdo"; chmod +x "$W/bin/subdo"
+cp "$W/bin/subdo" "$TMP/wrapper"; echo old > "$W/bin/subdo-real"
+export SUBDO_AUDIT="$TMP/audit.jsonl"
+out="$(PREFIX="$W" bash install.sh 2>&1)"; rc=$?
+is "exits 0, with all verified" "0 yes" "$rc $([[ "$out" == *"verified : 20/20"* ]] && echo yes)"
+same() { [[ "$(<"$1")" == "$(<"$2")" ]] && echo yes; }
+is "the wrapper is as before" yes "$(same "$TMP/wrapper" "$W/bin/subdo")"
+is "the new subdo is subdo-real" yes "$(same bin/subdo "$W/bin/subdo-real")"
+is "says so, and that this wrapper is another one" "yes yes" "$([[ "$out" == *"audit wrapper kept; subdo updated as $W/bin/subdo-real"* ]] && echo yes) $([[ "$out" == *"the wrapper differs"* ]] && echo yes)"
+is "the installation adds no line to the log" no "$([[ -e "$SUBDO_AUDIT" ]] && echo yes || echo no)"
+"$W/bin/subdo" --version >/dev/null 2>&1; is "a call is still logged" 1 "$(grep -c '"--version"' "$SUBDO_AUDIT")"
+PREFIX="$W" bash uninstall.sh >/dev/null 2>&1; is "uninstall.sh removes both" "" "$(ls "$W/bin")"
+# a wrapper that starts something else: stop before anything changes
+cp examples/22_audit_wrap.sh "$W/bin/subdo"
+out="$(PREFIX="$W" bash install.sh 2>&1)"; rc=$?
+is "a wrapper with another path: refused, nothing changed" "1 subdo yes" "$rc $(ls "$W/bin" | xargs) $([[ "$out" == *"/usr/local/bin/subdo-real"* ]] && echo yes)"
+echo '# someone else' > "$W/bin/subdo-real"; PREFIX="$W" bash uninstall.sh >/dev/null 2>&1
+is "uninstall.sh leaves a foreign subdo-real" subdo-real "$(ls "$W/bin")"
+is "a normal installation has no subdo-real" no "$([[ -e "$TMP/inst1/bin/subdo-real" ]] && echo yes || echo no)"
+
+unset SUBDO_AUDIT
+
 # ------------------------------------------------------------------ summary
 echo
 echo "passed: $pass  failed: $fail"
