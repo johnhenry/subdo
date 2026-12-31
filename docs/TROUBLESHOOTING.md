@@ -223,7 +223,8 @@ If you're confused, use the long form (`--pipe` vs `--print`).
 one. Rules with `ALL` as the command, such as those the bootstrap scripts
 write, still match. A rule that allowed only the old command line
 (`/bin/bash -c bash -lc ...`) does not. Look at the new one with
-`subdo agent_alice --dry-run -- <command>`.
+`subdo agent_alice --dry-run -- <command>`, run as the operator: root gets the
+`su` command line instead.
 
 ### `--shell sh` or `--shell fish` breaks an argument with a line break
 
