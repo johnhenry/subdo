@@ -142,6 +142,60 @@ fi
 
 # --- preflight -------------------------------------------------------------
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
+# This is also in bin/subdo-pause and bin/subdo-resume; keep them alike.
+# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
+# number, and as nobody else; 3 if they all name other users; 2 if it has no
+# rules; else 1. In doubt it is 1: an alias, a group, an include or a Defaults
+# line can be for several.
+only_for() {
+  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
+    function check(s,  i, n, a, spec) {
+      if (s ~ /^[ \t]*$/) return
+      rules++
+      if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) { doubt = 1; return }
+      i = index(s, "="); s = substr(s, i + 1)
+      if (!i || s !~ /^[ \t]*\(/) other = 1     # without a name it is for root
+      while (match(s, /\([^)]*\)/)) {
+        spec = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
+        n = split(spec, a, ","); if (!n) other = 1
+        for (i = 1; i <= n; i++) {
+          if (a[i] == user || a[i] == uid) mine = 1
+          else if (a[i] ~ /^#?[A-Za-z0-9_.-]+$/ && a[i] !~ /^[A-Z][A-Z0-9_]*$/) other = 1
+          else doubt = 1
+        }
+      }
+      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
+      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
+    }
+    /^[ \t]*[#@]include/ { doubt = 1 }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    { check(line $0); line = "" }
+    END { check(line); exit (doubt || (mine && other) ? 1 : (other ? 3 : (rules ? 0 : 2))) }' "$1"
+}
+# Writing a drop-in would lift a pause. paused: one is in force for this user;
+# prints the file.
+paused() {
+  local d rc
+  d="/etc/sudoers.d/zz-subdo-paused-$USER"
+  if [[ -e "$d" ]]; then echo "$d"; return 0; fi
+  for d in "/etc/sudoers.d/$USER" "/etc/sudoers.d/agent-${USER#agent_}"; do
+    [[ -f "$d.disabled" && -f "$d.paused.txt" && ! -f "$d" ]] || continue
+    rc=0; only_for "$d.disabled" "$USER" 2>/dev/null || rc=$?
+    # The old name agent-alice is agent_alice's, unless its rules say otherwise.
+    if [[ "$rc" == 0 || ( "$rc" != 3 && ( "$USER" == agent_* || "$d" == */"$USER" ) ) ]]; then
+      echo "$d.disabled"; return 0
+    fi
+  done
+  return 1
+}
+if [[ "$WRITE_SUDOERS" == 1 ]] && paused_by="$(paused)"; then
+  echo "$PROG: $USER is paused ($paused_by); nothing changed. Resume first: sudo subdo-resume $USER" >&2
+  exit 1
+fi
+
 if [[ ! -d "$TEMPLATE" ]]; then
   # Mirror the macOS bootstrap: fall back to agents/alice as the default
   # template when the user-specific one is missing. Agents are regular
@@ -267,34 +321,8 @@ esac
 echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 4) sudoers -----------------------------------------------------------
-# This is also in bin/subdo-pause; keep them alike.
-# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
-# number, and as nobody else; 2 if it has no rules; else 1. In doubt it is 1:
-# an alias, an include or a Defaults line can be for others as well.
-only_for() {
-  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
-    function check(s,  i, spec) {
-      if (s ~ /^[ \t]*$/) return
-      rules++
-      i = index(s, "="); if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) i = 0
-      s = substr(s, i + 1)
-      if (!i || s !~ /^[ \t]*\(/) { other = 1; return }
-      while (match(s, /\([^)]*\)/)) {
-        spec = substr(s, RSTART + 1, RLENGTH - 2)
-        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
-        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
-        if (spec != user && spec != uid) other = 1
-      }
-      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
-      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
-    }
-    /^[ \t]*[#@]include/ { other = 1 }
-    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
-    /\\$/ { sub(/\\$/, " "); line = line $0; next }
-    { check(line $0); line = "" }
-    END { check(line); exit (other ? 1 : (rules ? 0 : 2)) }' "$1"
-}
 SUDOERS_OK=1
+others=""   # a file that stays, with rules that can let someone in
 sudoers_path=""
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
   # Earlier versions wrote agent-<bare>, which can be for agent_alice or for
@@ -302,11 +330,12 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   drop="/etc/sudoers.d/$USER"
   legacy="/etc/sudoers.d/agent-${USER#agent_}"
   if [[ -f "$legacy" ]]; then
-    if only_for "$legacy" "$USER"; then
-      drop="$legacy"
-    else
-      echo "  ~ $legacy is not only for $USER, leaving it alone"
-    fi
+    rules=0; only_for "$legacy" "$USER" || rules=$?
+    case "$rules" in
+      0) drop="$legacy" ;;
+      1) others="$legacy" ;;
+      *) echo "  ~ $legacy is not for $USER, leaving it alone" ;;
+    esac
   fi
   # A file with rules for others is not replaced: it can be the old one of
   # another user (agent-alice for agent_alice), or an administrator's own.
@@ -318,13 +347,22 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   if [[ "$rules" == 1 ]] && grep -qxF "$rule" "$drop"; then
     rm -f "$tmp"
     sudoers_path="$drop"
-    echo "  ~ sudoers: $drop has the rule already, and others; left as it is"
-  elif [[ "$rules" == 1 ]]; then
+    others="$drop"
+    echo "  ~ sudoers: $drop has the rule already ($OPERATOR -> $USER)"
+  elif [[ "$rules" == 1 || "$rules" == 3 ]]; then
     rm -f "$tmp"; SUDOERS_OK=0
     echo "  ✗ sudoers: $drop is not only for $USER; nothing written" >&2
     echo "    add this line to it: sudo visudo -f $drop" >&2
     echo "      $rule" >&2
+    if [[ "$rules" == 1 ]]; then others="$drop"; fi
   elif visudo -cf "$tmp" >/dev/null; then
+    if [[ -f "$drop" ]]; then
+      gone="$(grep -vxF "$rule" "$drop" 2>/dev/null | grep -vE '^[[:space:]]*(#[^0-9].*|#)?$' || true)"
+      if [[ -n "$gone" ]]; then
+        echo "  ! sudoers: $drop is written anew; these rules go:"
+        sed 's/^/      /' <<<"$gone"
+      fi
+    fi
     install -m 0440 -o root -g root "$tmp" "$drop"
     rm -f "$tmp"
     sudoers_path="$drop"
@@ -333,6 +371,10 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
     rm -f "$tmp"
     echo "  ✗ sudoers: visudo rejected the generated drop-in" >&2
     SUDOERS_OK=0
+  fi
+  if [[ -n "$others" ]]; then
+    echo "  ! sudoers: $others stays as it is, with rules that are not only for $USER" >&2
+    echo "    and can let others in. See who: sudo -l -U <user>; change it: sudo visudo -f $others" >&2
   fi
 else
   echo "  ~ sudoers: skipped (--no-sudoers)"
@@ -344,6 +386,10 @@ verify_msgs=()
 if [[ "$SUDOERS_OK" == 0 ]]; then
   verify_ok=0
   verify_msgs+=("no sudoers drop-in was written, see above")
+fi
+if [[ -n "$others" ]]; then
+  verify_ok=0
+  verify_msgs+=("other rules in $others stay in force, see above")
 fi
 
 if [[ "$DO_VERIFY" == 0 ]]; then

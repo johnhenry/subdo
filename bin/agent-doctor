@@ -272,7 +272,8 @@ check_agent() {
       warn "sudoers: $sudoers mode=$smode (expected 440)"
       fix "sudo chmod 440 $sudoers"
     fi
-  elif [[ -f "$sudoers.disabled" || -f "/etc/sudoers.d/agent-$bare.disabled" ]]; then
+  elif [[ -f "$sudoers.disabled" && -f "$sudoers.paused.txt" ]] \
+    || [[ -f "/etc/sudoers.d/agent-$bare.disabled" && -f "/etc/sudoers.d/agent-$bare.paused.txt" ]]; then
     warn "paused: the sudoers drop-in is disabled"
     fix "sudo subdo-resume $agent"
   else

@@ -40,9 +40,10 @@ printf '#!/bin/sh\nexit 0\n' > /etc/stubs/logger
 cat > /etc/stubs/sudo <<'EOF'
 #!/bin/sh
 [ "$2" = -l ] && [ ! -e /etc/no-list ] || exit 1
+[ ! -e /etc/preset ] || echo "Matching Defaults entries for $4: env_reset, $(cat /etc/preset), use_pty"
 echo "User $4 may run the following commands on here:"
 for f in /etc/sudoers.d/zz-subdo-paused-*; do
-  case "${f##*/}" in *.*|*'*') ;; *) echo "    (${f##*/zz-subdo-paused-} : ALL) !ALL" ;; esac
+  case "${f##*/}" in *.*|*'*') ;; *) sed -n 's/^ALL, !root ALL=\(.*\) !ALL$/    \1 !ALL/p' "$f" ;; esac
 done
 [ ! -e /etc/still ] || sed -n "s/^$4 /    /p" /etc/still
 EOF
@@ -57,7 +58,7 @@ bad() { printf '  FAIL %s  %s\n' "$1" "$2"; fail=$((fail+1)); }
 is()  { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
 has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else bad "$1" "no [$2] in [$3]"; fi; }
 
-reset() { rm -rf "$D"; mkdir "$D"; rm -f /etc/visudo-fails /etc/still /etc/no-list; }
+reset() { rm -rf "$D"; mkdir "$D"; rm -f /etc/visudo-fails /etc/still /etc/no-list /etc/preset; }
 rule()  { printf 'deploy ALL=(%s) NOPASSWD: ALL\n' "$2" > "$D/$1"; }  # what new-agent.sh writes
 # The files sudo reads, without the rule of the pause: it skips names with a dot.
 active() { (cd "$D" && ls | grep -v '\.' | grep -v '^zz-subdo-paused-' | tr '\n' ' '); }
@@ -72,7 +73,7 @@ run bin/subdo-pause agent_alice --reason "a test"
 is  "pause: exits 0" 0 "$rc"
 is  "pause: the drop-in is gone for sudo, others stay" "agent_bob " "$(active)"
 has "pause: the note has the reason" "reason: a test" "$(cat "$D/agent_alice.paused.txt" 2>&1)"
-is  "pause: a rule refuses everyone but root" "ALL, !root ALL=(agent_alice : ALL) !ALL" "$(grep -v '^#' "$D/zz-subdo-paused-agent_alice" 2>&1)"
+is  "pause: a rule refuses everyone but root" "ALL, !root ALL=(agent_alice, #1000 : ALL) !ALL" "$(grep -v '^#' "$D/zz-subdo-paused-agent_alice" 2>&1)"
 is  "pause: with the mode that sudo wants" 440 "$(stat -c %a "$D/zz-subdo-paused-agent_alice" 2>&1)"
 run bin/subdo-pause --list
 is  "pause --list: one agent" 1 "$(grep -c '^paused: agent_alice' <<<"$out")"
@@ -128,7 +129,20 @@ run bin/subdo-pause agent_alice
 is  "legacy name with an alias: paused by the rule alone" "0 agent-alice agent_alice " "$rc $(active)$(denied)"
 rm -f "$D"/zz*; mv "$D/agent-alice" "$D/agent-alice.disabled"; echo then > "$D/agent-alice.paused.txt"
 run bin/subdo-resume agent_alice
-is  "legacy name with an alias, paused by an earlier version: resumed" "0 agent-alice " "$rc $(active)"
+is  "legacy name with an alias, paused by an earlier version: stays off, exits 1" "1 " "$rc $(active)"
+has "legacy name with an alias, paused by an earlier version: says what to do" "sudo mv /etc/sudoers.d/agent-alice.disabled" "$out"
+is  "legacy name with an alias, paused by an earlier version: keeps the note" then "$(cat "$D/agent-alice.paused.txt")"
+reset; rule agent-alice.disabled agent_alice; echo then > "$D/agent-alice.paused.txt"
+run bin/subdo-resume agent_alice
+is  "legacy name, paused by an earlier version: resumed" "0 agent-alice " "$rc $(active)"
+reset; rule agent_alice.disabled agent_alice
+run bin/subdo-resume agent_alice
+is  "switched off by hand: stays off" "1 " "$rc $(active)"
+run bin/subdo-pause --list
+has "switched off by hand: is not listed as paused" "no agents paused" "$out"
+rule agent_alice agent_alice
+run bin/subdo-pause agent_alice
+is  "switched off by hand, next to an active one: the rule alone, both stay" "0 agent_alice agent_alice yes" "$rc $(active)$(denied)$([[ -f $D/agent_alice.disabled ]] && echo yes || echo no)"
 
 # agent_alice and a user called agent-alice, whose drop-in has the legacy name.
 reset; rule agent_alice agent_alice; rule agent-alice agent-alice
@@ -180,8 +194,8 @@ is  "active again: still paused by the rule" "agent_alice paused: agent_alice" "
 run bin/subdo-resume agent_alice
 has "active again: resume keeps the newer file" "newer" "$(cat "$D/agent_alice")"
 run bin/subdo-pause agent_alice
-is  "active again: pause does pause" "0 " "$rc $(active)"
-has "active again: the newer rule is kept" "newer" "$(cat "$D/agent_alice.disabled")"
+is  "active again: pause does pause, by the rule" "0 agent_alice agent_alice " "$rc $(active)$(denied)"
+has "active again: the newer rule is kept" "newer" "$(cat "$D/agent_alice")"
 
 # Paused by an earlier version, which only renamed the file.
 reset; rule agent_alice.disabled agent_alice; echo then > "$D/agent_alice.paused.txt"; rule agent_alice agent_alice
@@ -215,6 +229,18 @@ later 1 '(+netgroup) /usr/bin/id'
 later 1 '(ALL, !root) /usr/bin/id'
 later 1 'something that nobody understands'
 later 0 '(root) NOPASSWD: ALL'
+for v in agent_alice '\#1000' ALL '"agent_alice"'; do
+  reset; rule agent_alice agent_alice; echo 'boss (root) NOPASSWD: /usr/bin/id' > /etc/still; echo "runas_default=$v" > /etc/preset
+  run bin/subdo-pause agent_alice; is "a later rule, runas_default=$v: exits 1" 1 "$rc"
+done
+reset; rule agent_alice agent_alice; echo 'boss (root) NOPASSWD: /usr/bin/id' > /etc/still; echo "runas_default=root" > /etc/preset
+run bin/subdo-pause agent_alice; is "a later rule, runas_default=root: exits 0" 0 "$rc"
+echo 'twin:x:1000:9::/:/bin/sh' >> /etc/passwd; printf 'twins:x:9:\n' >> /etc/group
+later 1 '(twin) /usr/bin/id'
+later 1 '(%twins) /usr/bin/id'
+later 1 '(ALL, !twin) /usr/bin/id'
+later 0 '(ALL, !#1000) /usr/bin/id'
+sed -i '/^twin:/d' /etc/passwd
 later 0 '(agent_bob, %wheel, #1001 : ALL) ALL'
 later 0 '(ALL, !agent_alice) ALL'
 later 0 '(agent_alice) NOPASSWD: !/bin/sh, !/bin/bash'

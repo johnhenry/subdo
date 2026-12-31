@@ -13,11 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 echo "tests with real users and sudo"
-if [[ "${SUBDO_ROOT_TESTS:-}" != 1 || "$EUID" -ne 0 || "$(uname -s)" != Linux ]]; then
-  echo "  skip: only in a throwaway container (see the top of this file)"
-  exit 0
-fi
-unset SUDO_USER; export USER=root   # a container has no $USER
+source test/throwaway.sh
 export PATH="$PWD/bin:$PATH"
 
 pass=0; fail=0
@@ -29,6 +25,7 @@ run() { out="$("$@" 2>&1 </dev/null)"; rc=$?; }
 as()  { local u="$1"; shift; runuser -u "$u" -- "$@"; }
 new() { bash scripts/new-agent.sh "$@" --shell /bin/bash --no-verify; }
 D=/etc/sudoers.d
+can() { as "$1" sudo -n "${@:3}" -u "$2" /usr/bin/id -un >/dev/null 2>&1 && echo yes || echo no; }
 
 for u in deploy other; do useradd -m "$u"; done
 A=agent_alice; H=/home/$A
@@ -229,6 +226,9 @@ is "bootstrap alice: agent_alice's old drop-in stays" "deploy ALL=($A) NOPASSWD:
 is "bootstrap alice: gets one of its own" "other ALL=(alice) NOPASSWD: ALL" "$(cat "$D/alice" 2>&1)"
 run new "$A" --operator other
 is "bootstrap agent_alice: refreshes its old drop-in" "other ALL=($A) NOPASSWD: ALL no" "$(cat "$D/agent-alice") $([[ -e $D/$A ]] && echo yes || echo no)"
+is "bootstrap agent_alice: says which rule goes" "0 1" "$rc $(grep -A1 'these rules go' <<<"$out" | grep -cxF "      deploy ALL=($A) NOPASSWD: ALL")"
+run new "$A" --operator other
+is "bootstrap agent_alice: and nothing if none goes" 0 "$(grep -c 'these rules go' <<<"$out")"
 rm -f "$D/$A"; run new agent-alice --operator other
 is "bootstrap agent-alice: agent_alice's old drop-in stays, and it says so" "other ALL=($A) NOPASSWD: ALL yes" "$(cat "$D/agent-alice") $(grep -q 'is not only for agent-alice' <<<"$out" && echo yes || echo no)"
 is "bootstrap agent-alice: exits not 0" yes "$( ((rc)) && echo yes || echo no)"
@@ -238,6 +238,11 @@ is "bootstrap alice: a comment is not a rule" "# not (alice)" "$(head -n1 "$D/ag
 echo 'deploy ALL=(%agents) NOPASSWD: ALL' > "$D/agent-alice"
 run new "$A" --operator other
 is "bootstrap: a rule for a group is not replaced" 'deploy ALL=(%agents) NOPASSWD: ALL' "$(cat "$D/agent-alice")"
+for rules in 'deploy ALL=(%agents) NOPASSWD: ALL' "Defaults:deploy !requiretty|deploy ALL=($A) NOPASSWD: ALL" "Runas_Alias OLD = $A|deploy ALL=(OLD) NOPASSWD: ALL"; do
+  rm -f "$D/$A"; tr '|' '\n' <<<"$rules" > "$D/agent-alice"
+  run new "$A" --operator other
+  is "bootstrap: an old file with '$rules' is marked, and it exits 1" "1 yes yes yes" "$rc $(grep -q "^  ! sudoers: $D/agent-alice stays" <<<"$out" && echo yes || echo no) $(grep -q 'sudo -l -U' <<<"$out" && echo yes || echo no) $(can deploy $A)"
+done
 rm -f "$D/agent-alice" "$D/alice" "$D/$A"
 
 echo 'admin ALL=(ALL:ALL) NOPASSWD: ALL' > "$D/admin"; chmod 440 "$D/admin"
@@ -251,8 +256,35 @@ printf '%s\n' "deploy ALL=($A) NOPASSWD: ALL" 'deploy ALL=(agent_bob) NOPASSWD: 
 run new "$A" --operator other
 is "bootstrap: a file that is for another agent too is not replaced" "yes 2" "$( ((rc)) && echo yes || echo no) $(grep -c ^deploy "$D/$A")"
 run new "$A" --operator deploy
-is "bootstrap: unless it has the rule" "0 2" "$rc $(grep -c ^deploy "$D/$A")"
+is "bootstrap: with the rule there already: the others are marked, and it exits 1" "1 2 yes" "$rc $(grep -c ^deploy "$D/$A") $(grep -q "^  ! sudoers: $D/$A stays" <<<"$out" && echo yes || echo no)"
 rm -f "$D/$A"
+
+# A pause by an earlier version, which only renamed the file, and one of ours.
+for f in "$A" agent-alice; do
+  rule="deploy ALL=($A) NOPASSWD: ALL"
+  echo "$rule" > "$D/$f.disabled"; chmod 440 "$D/$f.disabled"; echo then > "$D/$f.paused.txt"
+  run new "$A" --operator deploy
+  is "bootstrap, paused by an earlier version ($f): stops, and stays paused" "1 yes no" "$rc $(grep -q "Resume first: sudo subdo-resume $A" <<<"$out" && echo yes || echo no) $(can deploy $A)"
+  run subdo-resume "$A"
+  is "resume, paused by an earlier version ($f)" "0 yes" "$rc $(can deploy $A)"
+  rm -f "$D/$f"*
+done
+echo 'deploy ALL=(agent_alice) NOPASSWD: ALL' > "$D/agent-alice.disabled"; echo then > "$D/agent-alice.paused.txt"
+run new alice --operator deploy
+is "bootstrap: a pause of agent_alice does not stop alice" 0 "$rc"
+rm -f "$D"/agent-alice* "$D/alice"
+
+# --- a rule that somebody switched off by hand -----------------------------
+useradd -m bob
+echo 'bob ALL=(ALL) NOPASSWD: ALL' > "$D/bob.disabled"; chmod 440 "$D/bob.disabled"
+isroot() { as bob sudo -n id >/dev/null 2>&1 && echo yes || echo no; }
+run subdo-resume bob
+is "resume: does not switch on what somebody switched off" "1 no" "$rc $(isroot)"
+run subdo-pause bob; run subdo-resume bob
+is "resume: nor after a pause" "0 no yes" "$rc $(isroot) $([[ -f $D/bob.disabled ]] && echo yes || echo no)"
+echo then > "$D/bob.paused.txt"; run subdo-resume bob
+is "resume: nor with a note, if it is not only for the agent" "1 no" "$rc $(isroot)"
+rm -f "$D"/bob*
 
 # --- a home, or a .profile, that is something else -------------------------
 useradd -m carol; mv /home/carol /home/carol-real; mkdir -m 755 /etc/subdo-dir
@@ -277,7 +309,6 @@ done
 as "$A" sh -c 'cd && mv .plan.keep .plan'
 
 # --- subdo-pause -----------------------------------------------------------
-can() { as "$1" sudo -n "${@:3}" -u "$2" /usr/bin/id -un >/dev/null 2>&1 && echo yes || echo no; }
 useradd -m boss; echo 'boss ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers   # after the includes
 sed -e 's/^User_Alias .*/User_Alias AGENT_OPERATORS = other, deploy/' \
     -e 's/^Runas_Alias .*/Runas_Alias AGENTS = agent_alice, agent_bob/' examples/sudoers.d-agents > "$D/agents"
@@ -331,6 +362,29 @@ is "pause, later: a rule for others only" 0 "$rc"
 run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
 run subdo-pause "$(id -u "$A")"
 is "pause: a number is refused" "2 yes" "$rc $(can other $A)"
+# A rule without a name runs as runas_default, which can be the agent.
+nameless() { as other sudo -n /usr/bin/id -un 2>/dev/null; }
+printf '%s\n' "Defaults:other runas_default=$A" 'other ALL = NOPASSWD: /usr/bin/id' >> /etc/sudoers
+is "before: runas_default lets other in" "$A" "$(nameless)"
+run subdo-pause "$A"
+is "pause, later: a rule for runas_default" "1 $A yes" "$rc $(nameless) $(grep -q 'lets these users in: other$' <<<"$out" && echo yes || echo no)"
+run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
+printf '%s\n' "Defaults:other runas_default=agent_bob" 'other ALL = NOPASSWD: /usr/bin/id' >> /etc/sudoers
+run subdo-pause "$A"
+is "pause, later: runas_default is someone else" 0 "$rc"
+run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers
+# Another name with the agent's number is the same account.
+useradd -o -u "$(id -u "$A")" -M -s /bin/bash twin
+echo 'other ALL=(twin) NOPASSWD: ALL' > "$D/a-twin"; chmod 440 "$D/a-twin"
+is "before: the other name lets other in" yes "$(can other twin)"
+run subdo-pause "$A"
+is "pause: another name with the same number is refused too" "0 no" "$rc $(can other twin)"
+run subdo-resume "$A"
+echo 'other ALL=(twin) NOPASSWD: /usr/bin/id' >> /etc/sudoers
+run subdo-pause "$A"
+is "pause, later: a rule for the other name" "1 yes yes" "$rc $(can other twin) $(grep -q 'lets these users in: other$' <<<"$out" && echo yes || echo no)"
+run subdo-resume "$A"; cp -p /tmp/sudoers /etc/sudoers; rm -f "$D/a-twin"
+sed -i '/^twin:/d' /etc/passwd /etc/shadow
 rm -f "$D/agent_bob"
 run subdo-pause agent_bob
 is "pause: an agent that only the shared file names" "0 no" "$rc $(can other agent_bob)"
