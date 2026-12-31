@@ -25,7 +25,7 @@ for a in "${AGENTS[@]}"; do
 done
 
 # Rounds 1..R-1: each agent sees a transcript of the prior round and revises.
-for r in $(seq 1 $((ROUNDS-1))); do
+for ((r = 1; r < ROUNDS; r++)); do   # seq of macOS counts down from 1 to 0
   prev=$((r-1))
   transcript="$WORK/transcript.r$prev.txt"
   {
