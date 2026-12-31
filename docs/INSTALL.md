@@ -286,7 +286,7 @@ subdo agent_alice agent-ask "say hi in five words"
 **What each macOS-specific script does:**
 
 - `scripts/new-agent-macos.sh` — counterpart to the Linux `new-agent.sh`.
-  Creates a real macOS user via `dscl`, mode-750 home under `/Users/<name>/`,
+  Creates a real macOS user via `dscl`, mode-700 home under `/Users/<name>/`,
   picks a `~/bin/agent-think` dispatcher per `--backend`, and writes
   `/etc/sudoers.d/<name>`. Idempotent.
 - `scripts/setup-pi-ollama.sh` — discovers your installed ollama models

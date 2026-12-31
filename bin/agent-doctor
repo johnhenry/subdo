@@ -145,9 +145,12 @@ fi
 # ---- per-agent checks -----------------------------------------------------
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
+# An operator cannot enter the home and becomes the agent too, if sudo allows it.
 as_user() {
   local u="$1"; shift
-  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
+  elif [[ -x "$home" ]]; then "$@" </dev/null
+  else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
@@ -156,7 +159,7 @@ home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 check_agent() {
   local agent="$1"
-  local bare="${agent#agent_}"
+  local bare="${agent#agent_}" home=""
   section "Agent: $agent"
 
   # 1. Unix user.
@@ -178,13 +181,20 @@ check_agent() {
   # 2. Home dir + perms.
   if [[ -d "$home_dir" ]]; then
     ok "home dir: $home_dir"
-    local mode owner
+    home="$home_dir"
+    local mode group
     mode=$(stat -c '%a' "$home_dir" 2>/dev/null || stat -f '%OLp' "$home_dir" 2>/dev/null)
     case "$mode" in
-      700|750) ok "  mode=$mode" ;;
+      700) ok "  mode=$mode" ;;
       *)
-        warn "  mode=$mode (expected 700 or 750)"
-        if (( FIX )); then sudo -H -u "$agent" chmod 750 "$home_dir" && ok "    → chmod 750"; fi
+        # On macOS the group is staff: every ordinary user of the machine.
+        group=$(stat -c '%G' "$home_dir" 2>/dev/null || stat -f '%Sg' "$home_dir" 2>/dev/null)
+        if [[ "$mode" == 750 && "$group" != staff ]]; then ok "  mode=$mode"
+        else
+          warn "  mode=$mode (expected 700): others can read this home (group $group)"
+          if (( FIX )); then sudo -H -u "$agent" chmod 700 "$home_dir" && ok "    → chmod 700"
+          else fix "sudo -H -u $agent chmod 700 $home_dir"; fi
+        fi
         ;;
     esac
   else

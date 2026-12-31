@@ -156,7 +156,7 @@ profile="$home/.profile"
 
 # Ensure .profile exists so set_env has something to edit.
 if ! as_agent test -e "$profile" </dev/null; then
-  put "$profile" 0644 <<<"export AGENT_NAME=\"$agent\""
+  put "$profile" 0600 <<<"export AGENT_NAME=\"$agent\""
 fi
 
 # Mirrors the set_env helper in scripts/new-agent*.sh so behavior matches.
@@ -170,15 +170,18 @@ set_env() {
     fi' sh "$profile" "$1" "$2" </dev/null
 }
 
+# What can hold a key is for the agent only.
+mode_of() { case "${1##*/}" in .profile|.pu_prompt) echo 0600 ;; *) echo 0644 ;; esac; }
+
 write_file() { printf '%s' "$2" | put "$1" 0644; }
 
 copy_file() {
   local src="$1" dest="$2"
   if [[ "$src" == "-" ]]; then
-    put "$dest" 0644
+    put "$dest" "$(mode_of "$dest")"
   else
     [[ -f "$src" ]] || { echo "$PROG: source file not found: $src" >&2; return 1; }
-    put "$dest" 0644 < "$src"
+    put "$dest" "$(mode_of "$dest")" < "$src"
   fi
 }
 

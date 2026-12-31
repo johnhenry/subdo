@@ -49,7 +49,8 @@ for f in plan:.plan project:.project prompt:.pu_prompt agents:AGENTS.md; do
   case "${f%%:*}" in plan|project) v="text $i" ;; *) v=/tmp/text ;; esac
   run agent-set "$A" --force-self "${f%%:*}=$v"
   same "agent-set ${f%%:*}"
-  is "agent-set ${f%%:*}: the agent has the text" "0 text $i $A 644" "$rc $(as "$A" cat "$H/${f#*:}") $(stat -c '%U %a' "$H/${f#*:}")"
+  mode=644; if [[ "$f" == prompt:* ]]; then mode=600; fi
+  is "agent-set ${f%%:*}: the agent has the text" "0 text $i $A $mode" "$rc $(as "$A" cat "$H/${f#*:}") $(stat -c '%U %a' "$H/${f#*:}")"
 done
 canary; trap_ .pu_prompt
 printf 'from stdin' | agent-set "$A" --force-self prompt=- >/dev/null 2>&1
@@ -208,6 +209,80 @@ is "agent-export: the manifest has the files" 5 "$(grep -cE '"path": "(\.plan|\.
 run agent-import "$A" /tmp/snap2.tar.gz --verify-only
 is "agent-export: agent-import accepts it" 0 "$rc"
 is "agent-export: the owner and mode are kept" "$A 755" "$(mkdir /tmp/x && tar -xpzf /tmp/snap2.tar.gz -C /tmp/x && stat -c '%U %a' /tmp/x/bin/count; rm -rf /tmp/x)"
+
+# --- what others see of an agent -------------------------------------------
+# deploy has a rule for the agent, other has none; the home is closed to both.
+cd /tmp; tools="$OLDPWD/bin"
+echo "deploy ALL=($A) NOPASSWD: ALL" > "$D/$A"; chmod 440 "$D/$A"
+run as deploy "$tools/subdo" --list
+has "subdo --list, by an operator" "$A	$H" "$out"
+is "subdo --list, by an operator: no ordinary users" "" "$(grep -E '^(deploy|other)' <<<"$out")"
+run as deploy "$tools/agent-finger" "$A"
+is "agent-finger, by an operator: shows the files" 5 "$(grep -cE '^ *(a plan|line two|a prompt|a rule)$|^Last subdo invocation: 20' <<<"$out")"
+run as deploy "$tools/agent-id" "$A"
+has "agent-id, by an operator: the settings" 'AGENT_MODEL="m9"' "$out"
+has "agent-id, by an operator: the tools" "  count" "$out"
+run as deploy "$tools/agent-card" "$A"
+has "agent-card, by an operator" '"name":"count","description":"counts the words"' "$out"
+run as deploy env PATH="$PATH" "$tools/agent-list" --only "$A"
+has "agent-list, by an operator" " a plan" "$out"
+run as deploy env PATH="$PATH" "$tools/agent-doctor" --no-color "$A"
+has "agent-doctor, by an operator" 'AGENT_NAME="alice"' "$out"
+run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
+is "agent-export, by an operator" "0 deploy 600 6" "$rc $(stat -c '%U %a' /tmp/by-deploy.tar.gz) $(tar -tzf /tmp/by-deploy.tar.gz | grep -cE '^(\.plan|\.project|\.profile|\.pu_prompt|AGENTS\.md|bin/count)$')"
+is "agent-export, by root: only root can read it" 600 "$(stat -c %a /tmp/snap2.tar.gz)"
+run as other "$tools/agent-export" "$A" /tmp/by-other.tar.gz
+is "agent-export, by someone else: refused, and says why" "1 yes no" "$rc $(grep -q "cannot read $H" <<<"$out" && echo yes || echo no) $([[ -e /tmp/by-other.tar.gz ]] && echo yes || echo no)"
+all=""; for c in finger id card; do run as other "$tools/agent-$c" "$A"; all+="$out"; done
+is "agent-finger, agent-id, agent-card, by someone else: nothing" "" "$(grep -E 'a prompt|a plan|a rule|m9|count' <<<"$all")"
+cd "$OLDPWD"; rm -f "$D/$A" /tmp/by-deploy.tar.gz
+chmod 644 "$H/.profile"; run agent-export "$A" /tmp/snap3.tar.gz; run agent-import "$A" /tmp/snap3.tar.gz --force
+is "agent-import: what can hold a key is for the agent only" "0 600 600 755" "$rc $(stat -c %a "$H/.profile" "$H/.pu_prompt" "$H/bin/count" | xargs)"
+
+# --- the macOS bootstrap, with stand-ins for uname and dscl ----------------
+# On a Mac everybody is in the group staff, and so is the agent.
+for g in staff wheel; do getent group $g >/dev/null || groupadd $g; done
+useradd -N -g staff colleague
+mkdir -m 755 /Users /tmp/mac
+printf '#!/bin/sh\necho Darwin\n' > /tmp/mac/uname
+cat > /tmp/mac/dscl <<'S'
+#!/bin/bash
+shift; name="${2##*/}"
+case "$1 $2 $3" in
+  "-read /Groups/"*" GroupMembership") echo "GroupMembership: $(getent group "$name" | cut -d: -f4 | tr , ' ')" ;;
+  "-read /Groups/"*)  getent group "$name" >/dev/null ;;
+  "-read /Users/"*)   echo "UserShell: /bin/bash" ;;
+  "-list /Groups"*)   getent group | awk -F: '{ print $1, $3 }' ;;
+  "-list /Users"*)    getent passwd | awk -F: '{ print $1, $3 }' ;;
+  "-create /Groups/"*" PrimaryGroupID") groupadd -g "$4" "$name" ;;
+  "-create /Users/"*" UniqueID") useradd -M -N -g staff -d "/Users/$name" -s /bin/bash -u "$4" "$name" 2>/dev/null ;;
+  "-append /Groups/"*) usermod -aG "$name" "$4" ;;
+esac
+S
+chmod 755 /tmp/mac/*
+mac() { PATH="/tmp/mac:$PATH" bash scripts/new-agent-macos.sh agent_mac --operator deploy --no-verify; }
+M=/Users/agent_mac
+reads() { as "$1" cat "$M/$2" >/dev/null 2>&1 && echo yes || echo no; }
+run mac
+is "macOS bootstrap: a closed home, and closed files for keys" "0 700 600 600 644 755" "$rc $(stat -c %a $M $M/.profile $M/.pu_prompt $M/AGENTS.md $M/bin | xargs)"
+is "macOS bootstrap: a colleague in staff cannot read it" "no no" "$(reads colleague .profile) $(reads colleague .plan)"
+# As earlier versions left it.
+as agent_mac sh -c 'cd; chmod 750 .; echo KEY=1 > .pu.env; echo notes > notes; mkdir d; echo x > d/.profile
+  chmod 644 .profile .pu_prompt .pu.env notes d/.profile; rm .plan; ln -s notes .env'
+echo "root's" > "$S"; chmod 644 "$S"; as agent_mac ln -sfn "$S" $M/.pi_prompt
+is "macOS, before: a colleague can" "yes yes" "$(reads colleague .profile) $(reads colleague .pu.env)"
+run mac
+is "macOS bootstrap again: closes the home and the files for keys" "0 700 600 600 600" "$rc $(stat -c %a $M $M/.profile $M/.pu_prompt $M/.pu.env | xargs)"
+is "macOS bootstrap again: and says so" 3 "$(grep -c 'closed to others' <<<"$out")"
+is "macOS bootstrap again: follows no link, touches nothing else" "644 644 644" "$(stat -c %a "$S" $M/notes $M/d/.profile | xargs)"
+is "macOS bootstrap again: a colleague cannot read it" "no no" "$(reads colleague .profile) $(reads colleague .pu.env)"
+run mac; is "macOS bootstrap, a third time: nothing left to close" "0 0" "$rc $(grep -c 'closed to others' <<<"$out")"
+run env PATH="/tmp/mac:$PWD/bin:$PATH" agent-doctor --no-color agent_mac
+has "agent-doctor: a closed home is right" "[ OK ]   mode=700" "$out"
+chmod 750 $M; run env PATH="/tmp/mac:$PWD/bin:$PATH" agent-doctor --no-color agent_mac
+has "agent-doctor: a home open to staff is not" "[WARN]   mode=750 (expected 700): others can read this home (group staff)" "$out"
+has "agent-doctor: says how to close it" "sudo -H -u agent_mac chmod 700 $M" "$out"
+rm -rf /Users /tmp/mac "$D/agent_mac"; userdel agent_mac
 
 # --- temporary files -------------------------------------------------------
 # Someone else guessed the name. A directory works like a file here, and also

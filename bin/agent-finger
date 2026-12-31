@@ -31,9 +31,12 @@ resolve_home() {
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent.
+# An operator cannot enter the home and becomes the agent too, if sudo allows it.
 as_user() {
   local u="$1"; shift
-  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null
+  elif [[ -x "$home" ]]; then "$@" </dev/null
+  else (cd / && exec sudo -n -H -u "$u" -- "$@") </dev/null 2>/dev/null; fi
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
@@ -68,6 +71,7 @@ show_one() {
   # check whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
     finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"
+    if [[ -z "$finger_out" && "$EUID" -ne 0 ]]; then finger_out="$(finger "$user" 2>/dev/null </dev/null | plain || true)"; fi
     if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
       printf '%s\n' "$finger_out"
     else

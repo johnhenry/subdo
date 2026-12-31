@@ -99,7 +99,9 @@ list_agents() {
       # accidentally drop one). The three markers below are written by
       # the new-agent bootstrap, so at least one being present means
       # this directory was deliberately set up as an agent home.
-      if [[ -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]]; then
+      # The home of an agent is closed to others; then its group tells.
+      if [[ -f "$d/.pu_prompt" || -f "$d/AGENTS.md" || -f "$d/.plan" ]] \
+         || { [[ ! -x "$d" ]] && id -Gn "$u" 2>/dev/null | tr ' ' '\n' | grep -qx agents; }; then
         printf "%s\t%s\n" "$u" "$d"
       fi
     done
