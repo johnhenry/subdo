@@ -46,7 +46,7 @@ case "$MODE" in
       --read-only --tmpfs /tmp \
       -v "/home/$AGENT:/home/$AGENT:ro" \
       "agent-runtime:latest" \
-      bash -lc "/home/$AGENT/bin/agent-ask $*" ;;
+      bash -lc 'exec "$0" "$@"' "/home/$AGENT/bin/agent-ask" "$@" ;;
 
   *) echo "unknown SUBDO_ISO=$MODE" >&2; exit 2 ;;
 esac

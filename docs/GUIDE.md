@@ -1078,6 +1078,14 @@ ssh ops@gpu-host -- subdo agent_alice agent-ask "extract anomalies"
 That's the entire federation protocol. No daemon, no service mesh, no
 cross-host trust to design — SSH already solved it.
 
+**Quote what you did not write yourself.** `ssh` joins its arguments with
+spaces, and the login shell on the other host runs the result as a command
+line. The quotes in the line above are gone by then. That is fine for these
+plain words, but `$(...)`, `;` or a backtick in the text would run on the other
+host as the SSH user. For text from a variable, a file, a mail or an agent, use
+`examples/26_federated.sh`, which quotes the task for the other shell (not for
+csh and tcsh). Data on standard input is not affected.
+
 **Trust model.** The *remote* host's sudoers governs what runs there;
 nothing on the calling host changes. API keys live on the remote
 (`~agent_alice/.pu.env` on that host) and never traverse your network —
@@ -1106,7 +1114,7 @@ cat /var/log/syslog \
 ```
 
 `examples/26_federated.sh` wraps this with `BatchMode=yes` (no password
-prompts, fail fast) and a `REMOTE=` env var so the call sites stay clean.
+prompts, fail fast), quotes for the remote shell, and a `REMOTE=` env var so the call sites stay clean.
 
 ---
 
