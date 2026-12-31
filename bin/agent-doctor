@@ -155,9 +155,17 @@ as_user() {
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
-# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
-may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
-REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
+# may_read USER FILE: 0 if we can read the file or there is none, 1 if sudo refuses,
+# 3 if the agent cannot read it either. WHY says which.
+may_read() {
+  local rc=0
+  as_user "$1" sh -c '[ -r "$1" ] && exit 0; [ -e "$1" ] || [ -L "$1" ] || exit 0; exit 3' sh "$2" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) WHY="cannot read ~/${2##*/}: the agent itself cannot (a closed file, or a link to one or to nowhere)"; return 3 ;;
+    *) WHY="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"; return 1 ;;
+  esac
+}
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
@@ -209,8 +217,8 @@ check_agent() {
   # 3. .profile — the most common breakage point.
   local profile="$home_dir/.profile" text
   if ! may_read "$agent" "$profile"; then
-    fail "$REFUSED"
-    fix "sudo $PROG $agent"
+    fail "$WHY"
+    case "$WHY" in *sudo\ refuses*) fix "sudo $PROG $agent" ;; *) fix "look at it: sudo ls -l $profile" ;; esac
   elif ! text="$(home_file "$agent" "$profile")"; then
     fail ".profile missing"
     fix "re-run new-agent script — it'll seed .profile from the template"
@@ -249,7 +257,7 @@ check_agent() {
       if [[ "$ab" == "apfel" ]] && [[ "$(uname -s)" == "Darwin" ]]; then
         if ! grep -qE '^export AGENT_APFEL_SERVER=' <<<"$text"; then
           # If this agent isn't the current operator, AI is gated per-user.
-          if [[ "$agent" != "$USER" ]]; then
+          if [[ "$agent" != "${USER:-$(id -un)}" ]]; then
             warn "  apfel + non-operator agent on macOS but AGENT_APFEL_SERVER unset"
             fix "start \`apfel --serve --port 11435 &\` in your shell, then:"
             fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo -u $agent tee -a $profile"

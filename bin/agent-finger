@@ -41,9 +41,17 @@ as_user() {
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
-# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
-may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
-REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
+# may_read USER FILE: 0 if we can read the file or there is none, 1 if sudo refuses,
+# 3 if the agent cannot read it either. WHY says which.
+may_read() {
+  local rc=0
+  as_user "$1" sh -c '[ -r "$1" ] && exit 0; [ -e "$1" ] || [ -L "$1" ] || exit 0; exit 3' sh "$2" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) WHY="cannot read ~/${2##*/}: the agent itself cannot (a closed file, or a link to one or to nowhere)"; return 3 ;;
+    *) WHY="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"; return 1 ;;
+  esac
+}
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
@@ -53,7 +61,7 @@ render_finger_fallback() {
   local user="$1" home="$2" text
   printf 'Login: %-25s Name: %s\n' "$user" "$user"
   printf 'Directory: %-21s Shell: %s\n' "$home" "${SHELL:-/bin/sh}"
-  if (( $3 )); then :   # the caller says that we cannot read it
+  if (( $3 == 1 )); then :   # the caller says that we cannot read it
   elif text="$(home_file "$user" "$home/.plan")"; then
     printf 'Plan:\n'
     printf '%s\n' "$text" | sed 's/^/    /'
@@ -69,7 +77,7 @@ show_one() {
   }
 
   local denied=0
-  may_read "$user" "$home/.pu_prompt" || denied=1
+  may_read "$user" "$home/.pu_prompt" || denied=$?   # 3: only this file
 
   # Canonical finger view first (the real tool if present, fallback otherwise).
   #
@@ -79,9 +87,9 @@ show_one() {
   # check whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
     finger_out=""
-    if (( ! denied )); then finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"; fi
+    if (( denied != 1 )); then finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"; fi
     if [[ -z "$finger_out" && "$EUID" -ne 0 ]]; then finger_out="$(finger "$user" 2>/dev/null </dev/null | plain || true)"; fi
-    if (( denied )); then finger_out="$(sed '/^No [Pp]lan\.*$/d' <<<"$finger_out")"; fi   # we do not know that
+    if (( denied == 1 )); then finger_out="$(sed '/^No [Pp]lan\.*$/d' <<<"$finger_out")"; fi   # we do not know that
     if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
       printf '%s\n' "$finger_out"
     else
@@ -91,7 +99,8 @@ show_one() {
     render_finger_fallback "$user" "$home" "$denied"
   fi
 
-  if (( denied )); then printf '\n%s\n\n' "$REFUSED"; return 0; fi
+  if (( denied )); then printf '\n%s\n' "$WHY"; fi
+  if (( denied == 1 )); then printf '\n'; return 0; fi
 
   # Now the agent-specific extensions finger doesn't know about.
   if text="$(home_file "$user" "$home/.pu_prompt")"; then

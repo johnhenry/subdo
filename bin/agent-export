@@ -95,8 +95,11 @@ ts="$(date +%Y%m%d-%H%M%S)"
 [[ -z "$OUT" ]] && OUT="${AGENT}.${ts}.snapshot.tar.gz"
 
 # --- collect files --------------------------------------------------------
+WORK=""; new=""
+trap 'rm -rf ${WORK:+"$WORK"} ${new:+"$new"}' EXIT
+# With these, bash first waits for the tar that still writes, and cleans up then.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 
 # The agent owns this home and can put a link to any file in it. Root would
 # follow it, so root does everything in there as the agent. An operator, who
@@ -180,7 +183,7 @@ json_escape() {
 
 agent_model="$(extract_env AGENT_MODEL || true)"
 agent_provider="$(extract_env AGENT_PROVIDER || true)"
-operator="${SUDO_USER:-$USER}"
+operator="${SUDO_USER:-${USER:-$(id -un)}}"
 host="$(hostname 2>/dev/null || echo unknown)"
 subdo_version="$(subdo --version 2>/dev/null || echo unknown)"
 
@@ -224,7 +227,6 @@ cd - >/dev/null
 # operator — which fails when the operator isn't the agent. Instead we
 # tar from $WORK using --transform to give the manifest its top-level
 # name without ever touching the agent's home directory.
-trap 'rm -rf "$WORK"' EXIT
 
 # Tar the manifest from $WORK with a clean basename, then add the
 # captured files relative to $home. -s/--transform handles the rename
@@ -247,16 +249,17 @@ to="$OUT"
 case "$OUT" in /dev/*|/proc/*) ;; *)
   if [[ ! -e "$OUT" || -f "$OUT" ]]; then
     new="$(mktemp "$(dirname -- "$OUT")/.agent-export.XXXXXX")"; to="$new"
-    trap 'rm -rf "$WORK"; rm -f "$new"' EXIT
   fi ;;
 esac
 (umask 077; exec tar -czf "$to" $tar_xform_flag \
   -C "$WORK" "manifest.json" \
   -C "$src" "${files[@]}")
-if [[ "$to" != "$OUT" ]]; then mv -f -- "$new" "$OUT"; fi
+if [[ "$to" != "$OUT" ]]; then mv -f -- "$new" "$OUT"; new=""; fi
 
 # --- summary --------------------------------------------------------------
-size="$(wc -c < "$OUT" | tr -d ' ')"
+# A pipe or a device has no size, and on standard output is the snapshot itself.
+size="?"
+if [[ "$to" != "$OUT" ]]; then size="$(wc -c < "$OUT" | tr -d ' ')"; else exec >&2; fi
 n_files="$(grep -c '"path":' "$manifest" || echo 0)"
 echo
 echo "✓ snapshot ready"

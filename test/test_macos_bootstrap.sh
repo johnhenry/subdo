@@ -30,6 +30,16 @@ by()  { local who="$1"; shift; (cd / && sudo -H -u "$who" -- "$@"); }
 
 export PATH="/usr/local/bin:$PATH"
 bash install.sh >/dev/null; is "install.sh" 0 "$?"
+
+# A fresh Mac without any agent. Exit 1 is right where a tool needs one.
+is  "no agents yet" "" "$(subdo --list)"
+for t in "0 subdo --list" "0 agent-list" "0 agent-list --quiet" "0 agent-finger --all" "1 agent-card --all" "1 agent-broadcast hello" \
+         "1 agent-doctor" "1 agent-id nobody_here" "1 agent-log" "0 agnt --help" "0 agnt --list"; do
+  set -- $t; want=$1; shift; f="/usr/local/bin/$1"; shift
+  out="$(/bin/bash "$f" "$@" 2>&1 </dev/null)"; rc=$?
+  is "without agents: ${f##*/} $*" "$want 0" "$rc $(grep -c 'unbound variable\|syntax error\|command not found' <<<"$out")"
+done
+out="$(/bin/bash examples/25_heartbeat.sh 2>&1 </dev/null)"; is "without agents: the heartbeat" "0 " "$? $out"
 printf '#!/bin/sh\necho "pu.sh stand-in"\n' > /usr/local/bin/pu.sh; chmod 755 /usr/local/bin/pu.sh
 n=650
 for u in deploy other; do   # below the numbers that the bootstrap picks

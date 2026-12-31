@@ -288,11 +288,58 @@ as "$A" ln -sfn /dev/zero "$H/.agent_last_run"
 is "heartbeat, a link to /dev/zero: goes on" "STALE	never ran" "$(beat deploy)"
 as "$A" sh -c 'rm ~/.agent_last_run; head -c 3000000 /dev/zero | tr "\0" x > ~/.agent_last_run'
 is "heartbeat, a big file: only its start" "WARN	unparseable timestamp" "$(beat deploy)"
+as "$A" sh -c 'rm ~/.agent_last_run; printf "%s (\033]0;title\007)\n" "$(date -Iseconds)" > ~/.agent_last_run'
+is "heartbeat, control characters: not shown" "OK 0" "$(beat deploy | cut -f1) $(LC_ALL=C grep -c $'[\033\007]' /tmp/beat)"
+as "$A" sh -c 'printf "2020-01-01 (\033]0;title\007)\n" > ~/.agent_last_run'
+is "heartbeat, control characters in an old time: not shown" "STALE 0" "$(beat deploy | cut -f1) $(LC_ALL=C grep -c $'[\033\007]' /tmp/beat)"
 as "$A" sh -c 'mv ~/last ~/.agent_last_run'
 is "heartbeat, refused: does not say that it never ran" "UNKNOWN" "$(beat other | cut -f1)"
 mkdir /tmp/slow; printf '#!/bin/sh\nexec sleep 60\n' > /tmp/slow/sudo; chmod -R 755 /tmp/slow
 is "heartbeat, no answer: goes on" "UNKNOWN" "$(beat deploy /tmp/slow: | cut -f1)"
 rm -r /tmp/slow /tmp/beat
+
+# Control characters in what the agent wrote do not reach the terminal.
+ctl() { LC_ALL=C grep -c $'[\033\007]' <<<"$1"; }
+as "$A" sh -c 'cp ~/.project ~/project; printf "words\033]0;title\007\n" > ~/.project
+  t="$HOME/bin/$(printf "a\"b\033]0;c\007")"; printf "#!/bin/sh\n# does \033[2J things\n" > "$t"; chmod 755 "$t"'
+run as deploy "$tools/agent-id" "$A"; is "agent-id: no control characters from the name of a tool" "1 0" "$(grep -c '^  a"b' <<<"$out") $(ctl "$out")"
+is "agent-id --json: well-formed with such a name" yes "$(as deploy "$tools/agent-id" --json "$A" 2>/dev/null | python3 -c 'import json,sys; print("yes" if any(t.startswith("a\"b") for t in json.load(sys.stdin)["tools"]) else "no")' 2>&1 | tail -1)"
+is "agent-card: well-formed, no control characters" "words]0;title" "$(as deploy "$tools/agent-card" "$A" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["description"])' 2>&1 | tail -1)"
+run agent-export "$A" /tmp/ctl.tar.gz; run agent-import "$A" /tmp/ctl.tar.gz --force
+is "agent-import: no control characters from the names of files" "yes 0" "$(grep -q '+ bin/a' <<<"$out" && echo yes || echo no) $(ctl "$out")"
+as "$A" sh -c 'mv ~/project ~/.project; rm ~/bin/a*b*'; rm /tmp/ctl.tar.gz
+
+# A link to a file that the agent may not read: sudo did not refuse.
+echo secret > /root/closed; mkdir -m 755 /tmp/open; echo secret > /tmp/open/closed; chmod 600 /tmp/open/closed
+for target in /root/closed /tmp/open/closed; do
+  as "$A" sh -c 'mv ~/.profile ~/profile; mv ~/.pu_prompt ~/prompt; ln -s "$1" ~/.profile; ln -s "$1" ~/.pu_prompt' sh "$target"
+  run as deploy "$tools/agent-id" "$A"
+  is "agent-id, .profile is a link to $target: says why, and shows the tools" "yes 0 1" "$(grep -q 'the agent itself cannot' <<<"$out" && echo yes || echo no) $(grep -c 'sudo refuses' <<<"$out") $(grep -c '^  count$' <<<"$out")"
+  run as deploy "$tools/agent-finger" "$A"
+  is "agent-finger, .pu_prompt is such a link: says why, and shows the rest" "yes 0 1" "$(grep -q 'the agent itself cannot' <<<"$out" && echo yes || echo no) $(grep -c 'sudo refuses\|secret' <<<"$out") $(grep -c '^  a rule$' <<<"$out")"
+  run agent-doctor --no-color "$A"; has "agent-doctor, by root, such a link: says why" "the agent itself cannot" "$out"
+  as "$A" sh -c 'mv -f ~/profile ~/.profile; mv -f ~/prompt ~/.pu_prompt'
+done
+rm -r /root/closed /tmp/open
+
+run env -u USER -u SUDO_USER "$tools/agent-export" "$A" /tmp/nouser.tar.gz
+is "agent-export works without USER (cron)" "0 root" "$rc $(tar -xzOf /tmp/nouser.tar.gz .subdo-snapshot.manifest.json | sed -n 's/.*"operator": "\(.*\)".*/\1/p')"
+rm -f /tmp/nouser.tar.gz
+is "agent-export to /dev/stdout: the snapshot, nothing else" "0 yes" "$(timeout 20 "$tools/agent-export" "$A" /dev/stdout 2>/dev/null | tar -tzf - > /tmp/o 2>/dev/null; echo "${PIPESTATUS[*]}" | tr -d ' ' | sed 's/^0*$/0/') $(grep -qx .plan /tmp/o && echo yes || echo no)"
+
+# Stopped while tar writes, which here takes its time.
+mkdir /tmp/slow; printf '#!/bin/sh\ncase " $* " in *" -czf "*) touch /tmp/slow/now; sleep 2;; esac\nexec %s "$@"\n' "$(type -P tar)" > /tmp/slow/tar; chmod 755 /tmp/slow/tar
+before="$(ls -A /tmp)"
+for sig in TERM INT HUP; do
+  rm -f /tmp/slow/now
+  python3 -c 'import os,signal,sys
+for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM): signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' env PATH="/tmp/slow:$PATH" bash "$tools/agent-export" "$A" /tmp/stopped.tar.gz >/dev/null 2>&1 &
+  pid=$!; for _ in $(seq 100); do [[ -e /tmp/slow/now ]] && break; sleep 0.1; done
+  kill -"$sig" "$pid"; wait "$pid" 2>/dev/null; rc=$?; sleep 3
+  is "agent-export stopped by $sig: leaves nothing" "yes" "$( ((rc > 128)) && [[ "$(ls -A /tmp)" == "$before" ]] && echo yes || echo "no: $rc $(diff <(echo "$before") <(ls -A /tmp) | tail -n +2 | xargs)")"
+done
+rm -r /tmp/slow; rm -f /tmp/.agent-export.* /tmp/o
 
 # A person in the group agents is no agent.
 admin=sudo; getent group sudo >/dev/null || admin=wheel

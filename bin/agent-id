@@ -74,14 +74,22 @@ as_user() {
 }
 # plain: without control characters, which could change what the terminal shows.
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
-# may_read USER FILE: fails if the home or the file is closed to us and sudo refuses.
-may_read() { as_user "$1" sh -c '[ ! -e "$1" ] || [ -r "$1" ]' sh "$2"; }
-REFUSED="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"
+# may_read USER FILE: 0 if we can read the file or there is none, 1 if sudo refuses,
+# 3 if the agent cannot read it either. WHY says which.
+may_read() {
+  local rc=0
+  as_user "$1" sh -c '[ -r "$1" ] && exit 0; [ -e "$1" ] || [ -L "$1" ] || exit 0; exit 3' sh "$2" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) WHY="cannot read ~/${2##*/}: the agent itself cannot (a closed file, or a link to one or to nowhere)"; return 3 ;;
+    *) WHY="cannot read the home: sudo refuses (no rule, one that asks for a password, or paused)"; return 1 ;;
+  esac
+}
 # home_file USER FILE: the text of a regular file; fails if there is none.
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 denied=0
-may_read "$AGENT" "$home/.profile" || { denied=1; echo "$PROG: $AGENT: $REFUSED" >&2; }
+may_read "$AGENT" "$home/.profile" || { denied=$?; echo "$PROG: $AGENT: $WHY" >&2; }   # 3: only this file
 
 # Pull AGENT_* assignments from .profile without sourcing it (no side effects).
 agent_env=()
@@ -93,8 +101,8 @@ fi
 
 # Tools in ~/bin.
 tools=()
-if (( ! denied )) && as_user "$AGENT" test -d "$home/bin"; then
-  while IFS= read -r t; do tools+=("$(basename "$t")"); done < <(as_user "$AGENT" sh -c 'find "$1" -maxdepth 1 -type f -perm -u+x' sh "$home/bin" 2>/dev/null | sort)
+if (( denied != 1 )) && as_user "$AGENT" test -d "$home/bin"; then
+  while IFS= read -r t; do tools+=("$(basename "$t")"); done < <(as_user "$AGENT" sh -c 'find "$1" -maxdepth 1 -type f -perm -u+x' sh "$home/bin" 2>/dev/null | plain | sort)
 fi
 
 # Who can subdo into this agent? Scan sudoers drop-ins.
@@ -107,7 +115,7 @@ fi
 
 case "$MODE" in
   short)
-    n="${#tools[@]}"; if (( denied )); then n='?'; fi
+    n="${#tools[@]}"; if (( denied == 1 )); then n='?'; fi
     printf '%s uid=%s home=%s tools=%s callers=%s\n' \
       "$AGENT" "$uid" "$home" "$n" "${callers[*]:-none}"
     ;;
@@ -119,11 +127,11 @@ case "$MODE" in
     printf '"gid":%s,' "$gid"
     printf '"home":"%s",' "$home"
     printf '"groups":"%s",' "$groups"
-    if (( denied )); then printf '"tools":null,'; else
+    if (( denied == 1 )); then printf '"tools":null,'; else
     printf '"tools":['
     for i in "${!tools[@]}"; do
       [[ $i -gt 0 ]] && printf ','
-      printf '"%s"' "${tools[$i]}"
+      printf '"%s"' "$(sed 's/[\\"]/\\&/g' <<<"${tools[$i]//$'\t'/ }")"
     done
     printf '],'
     fi
@@ -147,7 +155,7 @@ case "$MODE" in
     fi
 
     printf '\nIdentity (from %s/.profile):\n' "$home"
-    if (( denied )); then printf '  (%s)\n' "$REFUSED"
+    if (( denied )); then printf '  (%s)\n' "$WHY"
     elif [[ ${#agent_env[@]} -eq 0 ]]; then
       printf '  (none — no AGENT_* exports found)\n'
     else
@@ -155,7 +163,7 @@ case "$MODE" in
     fi
 
     printf '\nTools available (~/bin):\n'
-    if (( denied )); then printf '  (%s)\n' "$REFUSED"
+    if (( denied == 1 )); then printf '  (%s)\n' "$WHY"
     elif [[ ${#tools[@]} -eq 0 ]]; then
       printf '  (empty — agent will fall back to system $PATH)\n'
     else

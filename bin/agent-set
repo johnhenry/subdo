@@ -97,7 +97,7 @@ for a in "$@"; do
 done
 set -- ${new_args[@]+"${new_args[@]}"}
 
-invoker="${SUDO_USER:-$USER}"
+invoker="${SUDO_USER:-${USER:-$(id -un)}}"
 if [[ "$agent" == "$invoker" && "$FORCE_SELF" != 1 ]]; then
   # Self-target: agent-set's operations are additive + reversible (no
   # chmod, no sudoers, no group changes — just .profile env appends and

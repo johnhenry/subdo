@@ -143,7 +143,7 @@ fi
 # own account would chmod 700 your home, drop agent template files in,
 # patch your .profile, and write a sudoers drop-in for you. All reversible
 # but rarely intended. --force-self overrides.
-invoker="${SUDO_USER:-$USER}"
+invoker="${SUDO_USER:-${USER:-$(id -un)}}"
 if [[ "$USER_NAME" == "$invoker" && "$FORCE_SELF" != 1 ]]; then
   cat >&2 <<EOF
 $PROG: refusing to bootstrap '$USER_NAME' — that's the invoking user.
@@ -169,7 +169,7 @@ fi
 
 # 4. operator — who'll be allowed to subdo into this agent.
 if [[ -z "$OPERATOR" ]]; then
-  default_op="${SUDO_USER:-$USER}"
+  default_op="${SUDO_USER:-${USER:-$(id -un)}}"
   ask OPERATOR "Operator (who can subdo into this agent)" "$default_op"
 fi
 
