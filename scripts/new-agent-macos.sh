@@ -22,7 +22,7 @@
 #   4. install ~/bin/agent-ask matching --backend (pu.sh|ollama|pi)
 #   5. patch .profile so AGENT_MODEL/BACKEND/LOCAL_MODEL match
 #   6. write /etc/sudoers.d/<user>; visudo -c
-#   7. verify subdo --list, agent-finger, and a real `sudo -iu <user> id`
+#   7. verify subdo --list, agent-finger, and a real `subdo <user>`
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -42,8 +42,8 @@ OPTIONS
   --operator USER   who gets sudoers permission to subdo into this agent
                     (default: \$SUDO_USER, i.e. whoever invoked sudo)
   --shell SHELL     login shell for the agent     (default: /bin/bash)
-                    Note: macOS sudo -i honors UserShell, so /bin/bash or
-                    /bin/zsh is required for `subdo agent_*` to work.
+                    subdo starts bash itself, but root uses su, which on
+                    macOS runs this shell: keep a real one.
   --backend NAME    cognition backend (default: pu.sh)
                     pu.sh   — cloud LLM via pu.sh (needs API key)
                     ollama  — local model via ollama (needs ollama daemon)

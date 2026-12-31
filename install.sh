@@ -110,7 +110,7 @@ Next steps (macOS):
                            echo 'OPENAI_API_KEY=sk-…' | sudo tee /Users/agent_alice/.pu.env
                            sudo chmod 600 /Users/agent_alice/.pu.env
   5. First call          : subdo agent_alice agent-ask "hello"
-                           (uses sudo -iu, same as Linux)
+                           (uses sudo, same as Linux)
 EOF
     ;;
   *)

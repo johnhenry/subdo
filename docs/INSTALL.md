@@ -225,9 +225,10 @@ What is different from the script:
 
   ```bash
   uid=$(stat -c %u /home/agent_alice)
-  sudo loginctl terminate-user "$uid"   # an error here means: no session
   sudo pkill -KILL -u "$uid"
   ```
+
+  `loginctl terminate-user` always fails here, since it looks up the name.
 
 API keys go in the agent's home, as below, never in the configuration: that
 ends up in the Nix store, which every user can read. The backends' own commands
