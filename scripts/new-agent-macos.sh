@@ -403,11 +403,11 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   fi
   # A file with rules for others is not replaced: it can be the old one of
   # another user (agent-alice for agent_alice), or an administrator's own.
-  rule="$OPERATOR ALL=($USER_NAME) NOPASSWD: ALL"
   rules=2
   if [[ -f "$drop" ]]; then rules=0; only_for "$drop" "$USER_NAME" || rules=$?; fi
   tmp="$(mktemp)"
-  printf '%s\n' "$rule" > "$tmp"
+  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
+  rule="$(cat "$tmp")"
   if [[ "$rules" == 1 ]] && grep -qxF "$rule" "$drop"; then
     rm -f "$tmp"
     sudoers_path="$drop"
