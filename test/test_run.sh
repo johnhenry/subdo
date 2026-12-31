@@ -25,9 +25,11 @@ has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else bad "$1" "no [$2] in [$3]"; 
 
 useradd -m -s /bin/bash deploy
 A=agent_alice
+echo '# as on Fedora' > /etc/skel/.bash_profile   # bash would read it, not ~/.profile
 out="$(bash scripts/new-agent.sh "$A" --operator deploy </dev/null 2>&1)"
 is  "new-agent.sh: the agent is ready" 0 "$?"
 [[ "$out" == *"NOT ready"* ]] && printf '%s\n' "$out"
+rm /etc/skel/.bash_profile
 is  "the account has nologin" /usr/sbin/nologin "$(getent passwd "$A" | cut -d: -f7)"
 useradd -m -s /bin/bash agent_shell                       # as with --shell /bin/bash
 echo "deploy ALL=(agent_shell) NOPASSWD: ALL" > /etc/sudoers.d/agent_shell
