@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # with pipefail
+
+jobs:
+  linux:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            install: apt-get -qq update && apt-get -qq install -y sudo finger python3 git
+          - image: fedora:latest
+            install: dnf -qy install sudo finger util-linux shadow-utils findutils hostname which python3 git
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The tests create users and write to /etc/sudoers.d, so they run in a
+      # container that nothing else uses. test_pause.sh makes a namespace with
+      # an /etc of its own, which Docker refuses without these options.
+      - name: Start the container
+        env:
+          IMAGE: ${{ matrix.image }}
+          INSTALL: ${{ matrix.install }}
+        run: |
+          docker run -d --name box --init -v "$PWD:/src:ro" -w /subdo \
+            --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            "$IMAGE" sleep infinity
+          docker exec -w / box sh -c "$INSTALL" >/dev/null
+          docker exec -w / box cp -r /src/. /subdo
+      - run: docker exec box bash scripts/check.sh
+      # A test that skips itself exits 0; here that would hide something.
+      - run: docker exec -e SUBDO_ROOT_TESTS=1 box bash test/test_root.sh | tee log; ! grep '^  skip' log
+        if: ${{ !cancelled() }}
+      - run: docker exec box bash test/test_pause.sh | tee log; ! grep '^  skip' log
+        if: ${{ !cancelled() }}
+      - run: docker exec -e SUBDO_ROOT_TESTS=1 box bash test/test_run.sh | tee log; ! grep '^  skip' log
+        if: ${{ !cancelled() }}
+
+  macos:
+    name: macOS bootstrap
+    runs-on: macos-latest   # a virtual machine that is thrown away afterwards
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo SUBDO_ROOT_TESTS=1 /bin/bash test/test_macos_bootstrap.sh | tee log; ! grep '^  skip' log
