@@ -24,7 +24,7 @@ pass=0
 # --- fake backend CLIs ----------------------------------------------------
 FAKEBIN="$(mktemp -d)"
 trap 'rm -rf "$FAKEBIN"' EXIT
-for cli in claude codex copilot cursor-agent ollama apfel ds4 llama-cli llamafile; do
+for cli in claude codex copilot cursor-agent ollama apfel ds4 llama-cli llamafile pi pu.sh; do
   cat > "$FAKEBIN/$cli" <<'EOF'
 #!/usr/bin/env bash
 # Fake agentic CLI: echo the invocation so tests can assert on it.
@@ -232,6 +232,54 @@ for b in codex copilot cursor-agent; do
   exits "$b: empty input -> exit 126" 126 \
     env AGENT_BACKEND=$b PATH="$FAKEBIN:$PATH" "$THINK" </dev/null
 done
+
+# =========================================================================
+# The task is text: it must never become an option of the backend
+# =========================================================================
+echo
+echo "-- a task that starts with a dash --"
+export AGENT_MODEL=m LOCAL_MODEL=m
+nl=$'\n'
+is() { if [[ "$3" == "$2" ]]; then ok "$1"; else bad "$1" "wanted $(printf %q "$2"), got $(printf %q "$3")"; fi; }
+F="[-p] [--no-extensions] [--no-skills] [--no-prompt-templates] [--no-themes] [--no-context-files] [--model] [m]"
+# The system-wide program, and the templates that an agent can have as its own.
+through() { # program, backend, task...
+  local p="$1" b="$2"; shift 2
+  AGENT_BACKEND="$b" BACKEND="$b" PATH="$FAKEBIN:$PATH" "$p" "$@" </dev/null 2>&1
+}
+for t in "--settings={}" "-c" "--session=x" "@file" "-" "--"; do
+  case "$t" in -*|@*) p="$nl$t" ;; esac
+  for form in system template; do
+    # The templates add the line --- also when stdin is empty.
+    e=""; [[ $form == system ]] || e="$nl$nl---$nl"
+    prog() { if [[ $form == system ]]; then echo "$THINK"; else echo "examples/agent-think/agent-think-$1"; fi; }
+    is "claude ($form): $t"  "claude [-p] [--model] [m] [--] [$t]" "$(through "$(prog claude)" claude -- "$t")"
+    is "pi ($form): $t"      "pi $F [$p]"                 "$(through "$(prog pi)" pi -- "$t")"
+    is "pu.sh ($form): $t"   "pu.sh [--pipe] [$p]"        "$(through "$(prog pu)" pu.sh -- "$t")"
+    is "apfel ($form): $t"   "apfel [--] [$t$e]"            "$(through "$(prog apfel)" apfel -- "$t")"
+    is "ds4 ($form): $t"     "ds4 [-p] [$t$e]"              "$(through "$(prog ds4)" ds4 -- "$t")"
+    has "llama-cli ($form): $t" "[-p] [$t$e] [-n]"          "$(through "$(prog local)" llama-cli -- "$t")"
+  done
+  has "codex: $t"            "[--] [$t]"                  "$(through "$THINK" codex -- "$t")"
+  has "copilot: $t"          "[--] [$t]"                  "$(through "$THINK" copilot -- "$t")"
+  is  "cursor-agent: $t"     "cursor-agent [-p] [--model] [m] [$p]" "$(through "$THINK" cursor-agent -- "$t")"
+done
+# Without `--`, only the options of agent-think itself count.
+for b in claude pi pu.sh codex cursor-agent; do
+  out="$(AGENT_BACKEND=$b think "--permission-mode=bypassPermissions")"
+  hasnt "$b: an unknown option is text, also without --" " [--permission-mode=bypassPermissions]" "${out/\[--\] \[--perm/[--] TEXT[--perm}"
+done
+is "ollama: a system prompt that starts with a dash" "ollama [run] [--hidethinking] [m] [$nl- be nice$nl${nl}x]" \
+  "$(AGENT_SYSTEM="- be nice" through "$THINK" ollama x | sed 's/ollama \[run\] \[m\]/ollama [run] [--hidethinking] [m]/')"
+is "claude: --resume takes the id, the rest is text" "claude [-p] [--model] [m] [--resume] [id1] [--] [do it]" "$(through "$THINK" claude --resume id1 do it)"
+is "claude: no text, no --"     "claude [-p] [--model] [m]" "$(through "$THINK" claude)"
+is "claude: a session"          "claude [-p] [--model] [m] [--resume] [s1] [--] [x]" "$(through "$THINK" claude --session s1 -- x)"
+is "ds4: -p stands before the text, not before an option" "ds4 [--kv-disk-dir] [$FAKEBIN/kv/s1] [-p] [x]" "$(AGENT_DS4_KV_DIR="$FAKEBIN/kv" through "$THINK" ds4 --session s1 x)"
+for b in claude pi codex pu.sh; do
+  exits "$b: a session id that starts with a dash is refused" 2 env AGENT_BACKEND=$b AGENT_SESSION=--x PATH="$FAKEBIN:$PATH" "$THINK" x
+done
+exits "pu.sh: a session id with a slash is refused" 2 env AGENT_BACKEND=pu.sh AGENT_SESSION=../x PATH="$FAKEBIN:$PATH" "$THINK" x
+unset AGENT_MODEL LOCAL_MODEL
 
 # =========================================================================
 # Missing backend binary -> exit 127 with an install hint

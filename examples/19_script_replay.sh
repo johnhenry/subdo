@@ -13,7 +13,7 @@ TYPESCRIPT="$OUT.script"
 TIMING="$OUT.timing"
 
 run=(subdo "$AGENT" agent-ask)
-[[ -z "$TASK" ]] || run+=("$TASK")
+[[ -z "$TASK" ]] || run+=(-- "$TASK")
 rc=0
 
 if [[ "$(uname)" == Darwin ]]; then

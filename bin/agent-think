@@ -35,7 +35,13 @@ $PROG — cognition ABI dispatcher (system-wide)
 USAGE
   $PROG [task]              # task as argv, or read prompt from stdin
   cat data | $PROG [task]   # data on stdin, optional task in argv
+  $PROG [options] -- <task> # the task is text, even if it starts with a dash:
+                            # use this form for text from outside
   $PROG -h|--help
+
+OPTIONS
+  --session <id>            same as AGENT_SESSION=<id>
+  --continue, --resume      only pi and claude (claude: --resume <id>)
 
 ENV (set in the agent's .profile, sourced by subdo)
   AGENT_BACKEND  pu.sh | ollama | pi | apfel | ds4
@@ -80,21 +86,32 @@ EOF
 
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
-# --session <id>: sugar for setting AGENT_SESSION before dispatching to
-# the backend (collapsed from the old agent-think-session wrapper).
-# Backends without native sessions still refuse downstream — same env
-# contract, just exposed as a flag too. Honors caller's explicit
-# AGENT_SESSION env (don't clobber).
-if [[ "${1:-}" == "--session" ]]; then
-  [[ $# -ge 2 ]] || { echo "$PROG: --session requires an id" >&2; exit 2; }
-  : "${AGENT_SESSION:=$2}"
-  export AGENT_SESSION
-  shift 2
-elif [[ "${1:-}" == --session=* ]]; then
-  : "${AGENT_SESSION:=${1#--session=}}"
-  export AGENT_SESSION
-  shift
-fi
+# Options of this program. They end at `--` or at the first word that is none
+# of them; everything after that is text and never an option of the backend.
+#   --session <id>       sets AGENT_SESSION for this call. An AGENT_SESSION that
+#                        the caller has set wins. Backends without sessions
+#                        refuse further down.
+#   -c, --continue, -r, --resume
+#                        only for pi and claude; claude takes an id after --resume
+forward=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --session)
+      [[ $# -ge 2 ]] || { echo "$PROG: --session requires an id" >&2; exit 2; }
+      : "${AGENT_SESSION:=$2}"; export AGENT_SESSION; shift 2 ;;
+    --session=*)
+      : "${AGENT_SESSION:=${1#--session=}}"; export AGENT_SESSION; shift ;;
+    -c|--continue|-r|--resume)
+      case "${AGENT_BACKEND:-}" in pi|claude) ;; *) break ;; esac
+      case "$1" in -r|--resume) takes_id=1 ;; *) takes_id=0 ;; esac
+      forward+=("$1"); shift
+      if [[ "$AGENT_BACKEND" == claude && "$takes_id" == 1 && "${1:--}" != -* ]]; then
+        forward+=("$1"); shift
+      fi ;;
+    --) shift; break ;;
+    *)  break ;;
+  esac
+done
 
 backend="${AGENT_BACKEND:-}"
 if [[ -z "$backend" ]]; then
@@ -121,6 +138,12 @@ fi
 # session mechanism. Each backend translates AGENT_SESSION below.
 # --------------------------------------------------------------------------
 if [[ -n "${AGENT_SESSION:-}" ]]; then
+  # The id becomes an argument of the backend, and for pu.sh a file name.
+  case "$backend:$AGENT_SESSION" in
+    *:-*|pu.sh:*/*)
+      echo "$PROG: invalid session id '$AGENT_SESSION' (no - at the start; with pu.sh also no /)" >&2
+      exit 2 ;;
+  esac
   case "$backend" in
     # Native session support, translated in each backend's dispatch below:
     #   pi / pu.sh        — native session ids
@@ -162,6 +185,14 @@ read_prompt() {
   fi
 }
 
+# The task can come from outside (a mail, a queue), and one word is enough for an
+# option with its value, such as --name=value. Programs that document `--` get it
+# before the text. For the others, an empty first line makes sure that the text
+# starts with neither `-` nor `@` (pi reads @name as a file to attach).
+plain_start() {
+  case "$prompt" in [-@]*) prompt=$'\n'"$prompt" ;; esac
+}
+
 # --------------------------------------------------------------------------
 # Dispatch
 # --------------------------------------------------------------------------
@@ -183,6 +214,8 @@ case "$backend" in
       mkdir -p "$HOME/.agent-sessions"
       export AGENT_HISTORY="$HOME/.agent-sessions/${AGENT_SESSION}.jsonl"
     fi
+    # pu.sh has no `--`.
+    if [[ $# -gt 0 ]]; then prompt="$*"; plain_start; set -- "$prompt"; fi
     exec pu.sh --pipe "$@"
     ;;
 
@@ -198,6 +231,8 @@ case "$backend" in
     # Stitch task (argv) and context (stdin) into a single prompt for
     # `ollama run`, which doesn't have a separate stdin/argv split.
     read_prompt "$@"
+    prompt="$sys"$'\n\n'"$prompt"
+    plain_start
 
     # ollama's CLI took a system-prompt flag in some versions; for
     # portability we prefix the system prompt onto the user prompt.
@@ -228,12 +263,12 @@ case "$backend" in
     #  3. AGENT_VERBOSE=1                 — keep stderr visible regardless
     #                                        (debugging, latency hunts).
     if [[ -t 1 ]]; then
-      exec ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt"
+      exec ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$prompt"
     elif [[ "${AGENT_VERBOSE:-0}" == "1" ]]; then
-      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" \
+      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$prompt" \
         | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
     else
-      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$sys"$'\n\n'"$prompt" 2>/dev/null \
+      ollama run ${flags[@]+"${flags[@]}"} "$AGENT_MODEL" "$prompt" 2>/dev/null \
         | sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g'
     fi
     ;;
@@ -249,26 +284,15 @@ case "$backend" in
     [[ -n "${AGENT_SYSTEM:-}" ]] && flags+=(--append-system-prompt "$AGENT_SYSTEM")
     [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
 
-    # Pass through --continue / --resume / -c / -r if the caller wants
-    # session continuity. (--no-session lives in flags above for default.)
-    forward=()
-    while [[ $# -gt 0 ]]; do
-      case "$1" in
-        --continue|-c|--resume|-r) forward+=("$1"); shift ;;
-        --) shift; break ;;
-        *)  break ;;
-      esac
-    done
     # AGENT_SESSION → --resume <id>. Honors caller's explicit --resume
     # in argv (don't clobber). pi treats --resume as the resumable
     # session pointer; storage lives in PI_CODING_AGENT_SESSION_DIR.
     if [[ -n "${AGENT_SESSION:-}" ]]; then
-      has_resume=0
-      for f in ${forward[@]+"${forward[@]}"}; do
-        [[ "$f" == "--resume" || "$f" == "-r" || "$f" == "--continue" || "$f" == "-c" ]] && has_resume=1
-      done
-      (( has_resume )) || forward+=(--resume "$AGENT_SESSION")
+      (( ${#forward[@]} )) || forward=(--resume "$AGENT_SESSION")
     fi
+
+    # pi has no `--`.
+    if [[ $# -gt 0 ]]; then prompt="$*"; plain_start; set -- "$prompt"; fi
 
     # `${forward[@]+"${forward[@]}"}` expands to nothing when empty —
     # required under set -u (bash <4.4 errors on bare "${x[@]}" empty).
@@ -324,7 +348,7 @@ case "$backend" in
       }
       read_prompt "$@"
       [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
-      exec apfel "$prompt"
+      exec apfel -- "$prompt"
     fi
     ;;
 
@@ -337,7 +361,7 @@ case "$backend" in
       echo "$PROG: ds4 not on PATH (https://github.com/antirez/ds4)" >&2
       exit 127
     }
-    flags=(-p)
+    flags=()
     if [[ -n "${AGENT_SESSION:-}" ]]; then
       [[ "$AGENT_SESSION" =~ ^[A-Za-z0-9._-]+$ ]] || {
         echo "$PROG: invalid AGENT_SESSION '$AGENT_SESSION'" >&2; exit 2;
@@ -350,7 +374,8 @@ case "$backend" in
     [[ -n "${AGENT_DS4_CTX:-}" ]] && flags+=(--ctx "$AGENT_DS4_CTX")
     read_prompt "$@"
     [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
-    exec ds4 ${flags[@]+"${flags[@]}"} "$prompt"
+    # ds4 takes the word after -p as the prompt, whatever it starts with.
+    exec ds4 ${flags[@]+"${flags[@]}"} -p "$prompt"
     ;;
 
   claude)
@@ -366,13 +391,10 @@ case "$backend" in
     [[ -n "${AGENT_MODEL:-}"  ]] && flags+=(--model "$AGENT_MODEL")
     [[ -n "${AGENT_ALLOWED_TOOLS:-}"    ]] && flags+=(--allowedTools    "$AGENT_ALLOWED_TOOLS")
     [[ -n "${AGENT_DISALLOWED_TOOLS:-}" ]] && flags+=(--disallowedTools "$AGENT_DISALLOWED_TOOLS")
-    # Sessions: AGENT_SESSION → --resume <id>. Don't clobber explicit --resume in argv.
+    # Sessions: AGENT_SESSION → --resume <id>, unless the caller gave --resume or
+    # --continue.
     if [[ -n "${AGENT_SESSION:-}" ]]; then
-      has_resume=0
-      for arg in "$@"; do
-        case "$arg" in --resume|-r|--continue|-c) has_resume=1 ;; esac
-      done
-      (( has_resume )) || flags+=(--resume "$AGENT_SESSION")
+      (( ${#forward[@]} )) || forward=(--resume "$AGENT_SESSION")
     fi
     # Permission gating: bypassPermissions ONLY when explicitly opted in.
     if [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]]; then
@@ -380,7 +402,10 @@ case "$backend" in
     elif [[ "${AGENT_BARE:-0}" == 1 ]]; then
       flags+=(--permission-mode dontAsk)
     fi
-    exec claude ${flags[@]+"${flags[@]}"} "$@"
+    # Everything after `--` is the prompt. Without it, --settings=... as the task
+    # would be an option, and --allowedTools takes all words that follow.
+    [[ $# -eq 0 ]] || set -- -- "$*"
+    exec claude ${flags[@]+"${flags[@]}"} ${forward[@]+"${forward[@]}"} "$@"
     ;;
 
   codex)
@@ -445,6 +470,7 @@ case "$backend" in
     [[ "${AGENT_DANGEROUS_AUTO_APPROVE:-0}" == 1 ]] && flags+=(--auto-approve)
     read_prompt "$@"
     [[ -n "$prompt" ]] || { echo "$PROG: empty input" >&2; exit 126; }
+    plain_start
     exec cursor-agent ${flags[@]+"${flags[@]}"} "$prompt"
     ;;
 

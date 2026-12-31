@@ -38,6 +38,13 @@ sys="${AGENT_SYSTEM:-You are a helpful assistant. Be concise.}"
 max="${AGENT_MAX_TOKENS:-512}"
 temp="${AGENT_TEMPERATURE:-0.2}"
 
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
+# The task can come from outside, and one word is enough for an option with its
+# value. An empty first line keeps text that starts with - or @ from being one.
+plain_start() { case "$prompt" in [-@]*) prompt=$'\n'"$prompt" ;; esac; }
+
 # Stitch task from argv + stdin (if both, treat argv as instruction over stdin).
 task="$*"
 if [[ -t 0 ]]; then
@@ -68,7 +75,9 @@ case "$backend" in
     : "${LOCAL_MODEL:?$PROG: LOCAL_MODEL required (e.g. llama3)}"
     # ollama takes the system prompt via -- options vary by version; fall
     # back to embedding it in the user prompt for portability.
-    exec ollama run "$LOCAL_MODEL" "$sys"$'\n\n'"$prompt"
+    prompt="$sys"$'\n\n'"$prompt"
+    plain_start
+    exec ollama run "$LOCAL_MODEL" "$prompt"
     ;;
   llamafile)
     command -v llamafile >/dev/null || { echo "$PROG: llamafile not on PATH" >&2; exit 127; }

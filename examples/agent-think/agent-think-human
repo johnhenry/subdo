@@ -38,6 +38,9 @@ EOF
     exit 0 ;;
 esac
 
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
 task="${*:-(no explicit task; data follows on stdin)}"
 
 # Capture stdin (the data to think about) before we steal /dev/tty.
