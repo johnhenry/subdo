@@ -275,16 +275,16 @@ is "bootstrap: a pause of agent_alice does not stop alice" 0 "$rc"
 rm -f "$D"/agent-alice* "$D/alice"
 
 # --- a rule that somebody switched off by hand -----------------------------
-useradd -m bob
-echo 'bob ALL=(ALL) NOPASSWD: ALL' > "$D/bob.disabled"; chmod 440 "$D/bob.disabled"
-isroot() { as bob sudo -n id >/dev/null 2>&1 && echo yes || echo no; }
-run subdo-resume bob
+useradd -m dora   # and no agent_dora, whom the short name would mean
+echo 'dora ALL=(ALL) NOPASSWD: ALL' > "$D/dora.disabled"; chmod 440 "$D/dora.disabled"
+isroot() { as dora sudo -n id >/dev/null 2>&1 && echo yes || echo no; }
+run subdo-resume dora
 is "resume: does not switch on what somebody switched off" "1 no" "$rc $(isroot)"
-run subdo-pause bob; run subdo-resume bob
-is "resume: nor after a pause" "0 no yes" "$rc $(isroot) $([[ -f $D/bob.disabled ]] && echo yes || echo no)"
-echo then > "$D/bob.paused.txt"; run subdo-resume bob
+run subdo-pause dora; run subdo-resume dora
+is "resume: nor after a pause" "0 no yes" "$rc $(isroot) $([[ -f $D/dora.disabled ]] && echo yes || echo no)"
+echo then > "$D/dora.paused.txt"; run subdo-resume dora
 is "resume: nor with a note, if it is not only for the agent" "1 no" "$rc $(isroot)"
-rm -f "$D"/bob*
+rm -f "$D"/dora*
 
 # --- a home, or a .profile, that is something else -------------------------
 useradd -m carol; mv /home/carol /home/carol-real; mkdir -m 755 /etc/subdo-dir
