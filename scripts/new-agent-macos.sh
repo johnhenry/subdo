@@ -270,6 +270,11 @@ else
 fi
 
 # --- 2) home dir ----------------------------------------------------------
+# Root sets owner and mode of the home; a link would hand over something else.
+if [[ -L "$HOME_DIR" && "$(stat -f %u "$HOME_DIR")" != 0 ]]; then
+  echo "$PROG: $HOME_DIR is a link that does not belong to root; refusing" >&2
+  exit 1
+fi
 if [[ ! -d "$HOME_DIR" ]]; then
   run mkdir -p "$HOME_DIR"
 fi
@@ -333,6 +338,7 @@ set_env() {
     return 0
   fi
   as_agent sh -c '
+    [ -f "$1" ] || { echo "$1 is not a regular file" >&2; exit 1; }
     if grep -qsE "^export $2=" "$1"; then
       sed -i.bak -E "s|^export $2=.*|export $2=\"$3\"|" "$1" && rm -f "$1.bak"
     else
@@ -351,6 +357,40 @@ esac
 echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 6) sudoers -----------------------------------------------------------
+# targets and only_aliases are those of subdo-pause; keep them alike.
+# targets FILE: the names its rules run commands as, one per line, with the
+# users of the aliases it defines. Not from comments.
+targets() {
+  awk '
+    function names(s,  i, n, a) {
+      gsub(/"/, "", s)
+      n = split(s, a, /[ \t,]+/)
+      for (i = 1; i <= n; i++) if (a[i] != "") print a[i]
+    }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    {
+      line = line $0
+      if (line ~ /^[ \t]*Runas_Alias[ \t]/) {
+        n = split(line, defs, ":")
+        for (i = 1; i <= n; i++) { sub(/^[^=]*=/, "", defs[i]); names(defs[i]) }
+      } else while (match(line, /\([^)]*\)/)) {
+        spec = substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); names(spec)
+      }
+      line = ""
+    }' "$1" 2>/dev/null
+}
+# grants FILE USER: a rule in it runs commands as USER, by name or number. Not
+# by group: such a rule is for others too and must not be replaced.
+grants() { targets "$1" | grep -xF -e "$2" -e "#$(id -u "$2" 2>/dev/null || echo none)" >/dev/null; }
+# only_aliases FILE: its rules name nobody, only ALL or an alias from elsewhere.
+only_aliases() {
+  local t; t="$(targets "$1")"
+  [[ -n "$t" ]] && ! grep -qvE '^[A-Z][A-Z0-9_]*$' <<<"$t"
+}
+SUDOERS_OK=1
 sudoers_path=""
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
   # Sudoers drop-in: filename is the username itself, matching the
@@ -361,15 +401,24 @@ if [[ "$WRITE_SUDOERS" == 1 ]]; then
   drop="/etc/sudoers.d/$USER_NAME"
   legacy="/etc/sudoers.d/agent-${USER_NAME#agent_}"
   if [[ -f "$legacy" ]]; then
-    if grep -qsE "\\(([^)]*[, ])?$USER_NAME([,: ][^)]*)?\\)" "$legacy"; then
+    if grants "$legacy" "$USER_NAME"; then
       drop="$legacy"
     else
       echo "  ~ $legacy is not for $USER_NAME, leaving it alone"
     fi
   fi
+  # The other way round: the file with this user's name can be the old one of
+  # another user (agent-alice for agent_alice).
+  if [[ -f "$drop" && -n "$(targets "$drop")" ]] && ! only_aliases "$drop" && ! grants "$drop" "$USER_NAME"; then
+    echo "  ✗ sudoers: $drop has rules for someone else; nothing written" >&2
+    echo "    rename it after the user it is for, then run this again" >&2
+    drop=""
+  fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
-  if visudo -cf "$tmp" >/dev/null 2>&1; then
+  if [[ -z "$drop" ]]; then
+    rm -f "$tmp"; SUDOERS_OK=0
+  elif visudo -cf "$tmp" >/dev/null 2>&1; then
     run install -m 0440 -o root -g wheel "$tmp" "$drop"
     rm -f "$tmp"
     sudoers_path="$drop"
@@ -386,6 +435,10 @@ fi
 echo
 verify_ok=1
 verify_msgs=()
+if [[ "$SUDOERS_OK" == 0 ]]; then
+  verify_ok=0
+  verify_msgs+=("no sudoers drop-in was written, see above")
+fi
 
 if [[ "$DO_VERIFY" == 0 ]]; then
   verify_msgs+=("verification skipped (--no-verify)")

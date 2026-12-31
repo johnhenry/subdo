@@ -93,8 +93,10 @@ as_user() {
   local u="$1"; shift
   if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
 }
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
 # home_file USER FILE: the text of a regular file; fails if there is none.
-home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 parse_iso() {
   date -d "$1" +%s 2>/dev/null \

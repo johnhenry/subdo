@@ -65,6 +65,9 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 tar -C "$STAGE" -xzf "$SNAP"
+if [[ -L "$STAGE/.subdo-snapshot.manifest.json" ]]; then
+  echo "$PROG: the manifest in $SNAP is a link, not a file; refusing" >&2; exit 1
+fi
 # Only regular files are restored. Without the links, nothing below can be led
 # to a file outside the snapshot.
 find "$STAGE" -type l -exec rm -f {} +
@@ -90,7 +93,7 @@ verified=0
 while IFS=$'\t' read -r path expected; do
   [[ -z "$path" ]] && continue
   abs="$STAGE/$path"
-  if [[ ! -e "$abs" ]]; then
+  if [[ ! -f "$abs" ]]; then
     echo "  ✗ MISSING  $path" >&2
     mismatched=$((mismatched+1))
     continue
@@ -158,6 +161,7 @@ while IFS= read -r -d '' src; do
 
   as_agent mkdir -p "$(dirname "$dst")" </dev/null
   mode="$(stat -c %a "$src" 2>/dev/null || stat -f %Lp "$src")"
+  mode="$(printf '%o' $(( 8#$mode & 8#777 )))"   # no setuid or setgid
   put "$dst" "$mode" < "$src"
   echo "  + $rel"
   restored=$((restored+1))

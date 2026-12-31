@@ -173,6 +173,11 @@ if [[ "$USER" != agent_* ]] \
    && ! { id "$USER" >/dev/null 2>&1 && ! id "agent_$USER" >/dev/null 2>&1; }; then
   USER="agent_$USER"
 fi
+# A rule against root, or against ALL, would stop sudo for everyone.
+if [[ "$USER" == ALL || "$(id -u "$USER" 2>/dev/null)" == 0 ]]; then
+  echo "$PROG: refusing to pause '$USER': that would stop sudo for everyone" >&2
+  exit 2
+fi
 BARE="${USER#agent_}"
 DROPS=()
 if state "/etc/sudoers.d/$USER"; then DROPS+=("/etc/sudoers.d/$USER"); fi
@@ -201,13 +206,35 @@ fi
 ACTIVE=()
 for d in "${DROPS[@]}"; do if [[ -f "$d" ]]; then ACTIVE+=("$d"); fi; done
 
+# find_left: whom sudo still lets in, other than root and the agent itself.
+users() {
+  if command -v getent >/dev/null 2>&1; then getent passwd | awk -F: '$3 != 0 {print $1}'
+  else dscl . -list /Users UniqueID | awk '$2 != 0 {print $1}'; fi
+}
+LEFT=()
+find_left() {
+  local u
+  while IFS= read -r u; do
+    [[ "$u" == "$USER" ]] && continue
+    if sudo -n -l -U "$u" -u "$USER" /bin/sh </dev/null >/dev/null 2>&1; then LEFT+=("$u"); fi
+  done < <(users)
+}
+# finish: exit, with 1 and their names if there are any.
+finish() {
+  if (( ${#LEFT[@]} == 0 )); then exit 0; fi
+  echo "$PROG: sudo still lets these users in: ${LEFT[*]}" >&2
+  echo "  A rule that comes after $DENY allows it; look in /etc/sudoers (sudo visudo)." >&2
+  exit 1
+}
+
 # --- already paused? ----------------------------------------------------
 if (( ${#ACTIVE[@]} == 0 )) && [[ -f "$DENY" ]]; then
   echo "$PROG: $USER is already paused"
   for d in ${DROPS[@]+"${DROPS[@]}"} "$DENY"; do
     [[ -r "$d.paused.txt" ]] && echo "  reason: $(cat "$d.paused.txt")"
   done
-  exit 0
+  find_left
+  finish
 fi
 
 # --- pause: rename + write note -----------------------------------------
@@ -258,23 +285,11 @@ command -v logger >/dev/null && \
   logger -t subdo-pause -p user.warn "$USER paused by ${SUDO_USER:-root}: ${REASON:-(no reason)}"
 
 # --- did it work? -------------------------------------------------------
-users() {
-  if command -v getent >/dev/null 2>&1; then getent passwd | awk -F: '$3 != 0 {print $1}'
-  else dscl . -list /Users UniqueID | awk '$2 != 0 {print $1}'; fi
-}
-LEFT=()
-while IFS= read -r u; do
-  [[ "$u" == "$USER" ]] && continue
-  if sudo -n -l -U "$u" -u "$USER" /bin/sh </dev/null >/dev/null 2>&1; then LEFT+=("$u"); fi
-done < <(users)
+find_left
 
 if (( ${#LEFT[@]} == 0 )); then echo "✓ paused: $USER"; else echo "✗ NOT fully paused: $USER"; fi
 echo "  rule   : $DENY"
 for d in ${ACTIVE[@]+"${ACTIVE[@]}"}; do echo "  drop-in: $d.disabled"; done
 for d in "${NOTES[@]}"; do echo "  note   : $d.paused.txt"; done
 echo "  resume : sudo subdo-resume $USER"
-if (( ${#LEFT[@]} > 0 )); then
-  echo "$PROG: sudo still lets these users in: ${LEFT[*]}" >&2
-  echo "  A rule that comes after $DENY allows it; look in /etc/sudoers (sudo visudo)." >&2
-  exit 1
-fi
+finish

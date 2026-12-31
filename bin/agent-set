@@ -162,6 +162,7 @@ fi
 # Mirrors the set_env helper in scripts/new-agent*.sh so behavior matches.
 set_env() {
   as_agent sh -c '
+    [ -f "$1" ] || { echo "$1 is not a regular file" >&2; exit 1; }
     if grep -qsE "^export $2=" "$1"; then
       sed -i.bak -E "s|^export $2=.*|export $2=\"$3\"|" "$1" && rm -f "$1.bak"
     else

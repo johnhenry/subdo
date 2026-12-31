@@ -136,6 +136,15 @@ tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json
 run agent-import "$A" /tmp/forged.tar.gz --force
 hides "agent-import, a link as the manifest" "$out $(as "$A" cat "$H/.subdo-snapshot.last-restored.json" 2>&1)"
 
+is "agent-import, a link as the manifest: refused" "yes" "$( ((rc)) && echo yes || echo no)"
+rm /tmp/forged/.subdo-snapshot.manifest.json
+printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
+cp /bin/true /tmp/forged/tool; chmod 4755 /tmp/forged/tool
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
+run agent-import "$A" /tmp/forged.tar.gz --force
+is "agent-import: no setuid file" "0 $A 755" "$rc $(stat -c '%U %a' "$H/tool" 2>&1)"
+as "$A" rm -f "$H/tool"
+
 # The same commands with the agent's own files.
 for f in "${names[@]}"; do as "$A" rm -f "$H/$f"; done
 as "$A" cp -a /tmp/keep/. "$H/"; rm -rf /tmp/keep /tmp/forged
@@ -182,7 +191,38 @@ is "bootstrap alice: agent_alice's old drop-in stays" "deploy ALL=($A) NOPASSWD:
 is "bootstrap alice: gets one of its own" "other ALL=(alice) NOPASSWD: ALL" "$(cat "$D/alice" 2>&1)"
 run new "$A" --operator other
 is "bootstrap agent_alice: refreshes its old drop-in" "other ALL=($A) NOPASSWD: ALL no" "$(cat "$D/agent-alice") $([[ -e $D/$A ]] && echo yes || echo no)"
-rm -f "$D/agent-alice" "$D/alice"
+rm -f "$D/$A"; run new agent-alice --operator other
+is "bootstrap agent-alice: agent_alice's old drop-in stays, and it says so" "other ALL=($A) NOPASSWD: ALL yes" "$(cat "$D/agent-alice") $(grep -q 'rules for someone else' <<<"$out" && echo yes || echo no)"
+is "bootstrap agent-alice: exits not 0" yes "$( ((rc)) && echo yes || echo no)"
+printf '# not (alice)\ndeploy ALL=(%s) NOPASSWD: ALL\n' "$A" > "$D/agent-alice"
+run new alice --operator other
+is "bootstrap alice: a comment is not a rule" "# not (alice)" "$(head -n1 "$D/agent-alice")"
+echo 'deploy ALL=(%agents) NOPASSWD: ALL' > "$D/agent-alice"
+run new "$A" --operator other
+is "bootstrap: a rule for a group is not replaced" 'deploy ALL=(%agents) NOPASSWD: ALL' "$(cat "$D/agent-alice")"
+rm -f "$D/agent-alice" "$D/alice" "$D/$A"
+
+# --- a home, or a .profile, that is something else -------------------------
+useradd -m carol; mv /home/carol /home/carol-real; mkdir -m 755 /etc/subdo-dir
+ln -s /etc/subdo-dir /home/carol; chown -h carol /home/carol
+run new carol --operator deploy
+is "bootstrap: a home that is the agent's link is refused" "yes root 755" "$( ((rc)) && echo yes || echo no) $(stat -c '%U %a' /etc/subdo-dir)"
+rm /home/carol; rm -rf /etc/subdo-dir; ln -s /home/carol-real /home/carol
+run new carol --operator deploy
+is "bootstrap: a home that is root's link works" 0 "$rc"
+rm -f "$D/carol"
+as "$A" mv "$H/.profile" "$H/.profile.keep"; as "$A" mkfifo "$H/.profile"
+run timeout 20 agent-set "$A" --force-self model=x
+is "agent-set: a pipe as .profile does not hang it" "yes yes" "$( ((rc && rc != 124)) && echo yes || echo no) $(grep -q 'not a regular file' <<<"$out" && echo yes || echo no)"
+run timeout 20 bash scripts/new-agent.sh "$A" --operator deploy --shell /bin/bash --no-verify
+is "bootstrap: a pipe as .profile does not hang it" yes "$( ((rc && rc != 124)) && echo yes || echo no)"
+run timeout 20 agent-finger "$A"; is "agent-finger: nor this" 0 "$rc"
+as "$A" rm -f "$H/.profile"; as "$A" mv "$H/.profile.keep" "$H/.profile"
+as "$A" sh -c 'cd && cp .plan .plan.keep && printf "a \033]0;title\007plan \302\2331m\n" > .plan'
+for c in "agent-finger $A" "agent-list --only $A"; do
+  run $c; is "${c%% *}: no control characters" 0 "$(LC_ALL=C grep -c "$(printf '[\033\007]\\|\302\233')" <<<"$out")"
+done
+as "$A" sh -c 'cd && mv .plan.keep .plan'
 
 # --- subdo-pause -----------------------------------------------------------
 can() { as "$1" sudo -n "${@:3}" -u "$2" /usr/bin/id -un >/dev/null 2>&1 && echo yes || echo no; }
@@ -208,6 +248,9 @@ is "pause: running the bootstrap again does not lift it" "no no" "$(can deploy $
 run subdo-resume "$A"
 is "resume" "0 yes yes" "$rc $(can deploy $A) $(can other $A)"
 is "resume: leaves no rule behind" "" "$(ls "$D" | grep -v '\.' | grep paused)"
+run subdo-pause "$A"; run subdo-pause "$A"
+is "pause twice: still names who gets in, and exits 1" "1 yes" "$rc $(grep -q 'boss' <<<"$out" && echo yes || echo no)"
+run subdo-resume "$A"
 sed -i '/^boss /d' /etc/sudoers
 run subdo-pause "$A"
 is "pause: exits 0 when nobody is left" "0 no" "$rc $(can other $A)"
@@ -217,6 +260,13 @@ run subdo-pause agent_bob
 is "pause: an agent that only the shared file names" "0 no" "$rc $(can other agent_bob)"
 run subdo-resume agent_bob
 is "resume: that agent" "0 yes" "$rc $(can other agent_bob)"
+for u in root ALL; do
+  run subdo-pause "$u"
+  is "pause $u: refused" "2 no" "$rc $([[ -e $D/zz-subdo-paused-$u ]] && echo yes || echo no)"
+done
+useradd -o -u 0 -M toor; run subdo-pause toor
+is "pause: any user with uid 0 is refused" 2 "$rc"
+sed -i '/^toor:/d' /etc/passwd /etc/shadow
 visudo -c >/dev/null 2>&1; is "sudoers is well-formed at the end" 0 "$?"
 
 echo

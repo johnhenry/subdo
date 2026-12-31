@@ -149,8 +149,10 @@ as_user() {
   local u="$1"; shift
   if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
 }
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
 # home_file USER FILE: the text of a regular file; fails if there is none.
-home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2"; }
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 check_agent() {
   local agent="$1"
@@ -182,7 +184,7 @@ check_agent() {
       700|750) ok "  mode=$mode" ;;
       *)
         warn "  mode=$mode (expected 700 or 750)"
-        if (( FIX )); then sudo chmod 750 "$home_dir" && ok "    → chmod 750"; fi
+        if (( FIX )); then sudo -H -u "$agent" chmod 750 "$home_dir" && ok "    → chmod 750"; fi
         ;;
     esac
   else
