@@ -29,22 +29,33 @@ resolve_home() {
   return 1
 }
 
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_user() {
+  local u="$1"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+# home_file USER FILE: the text of a regular file; fails if there is none.
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
+
 # Fallback finger renderer for hosts without finger(1). Matches the
 # canonical layout (Login: / Name: / Directory: / Shell: / .plan).
 render_finger_fallback() {
-  local user="$1" home="$2"
+  local user="$1" home="$2" text
   printf 'Login: %-25s Name: %s\n' "$user" "$user"
   printf 'Directory: %-21s Shell: %s\n' "$home" "${SHELL:-/bin/sh}"
-  if [[ -f "$home/.plan" ]]; then
+  if text="$(home_file "$user" "$home/.plan")"; then
     printf 'Plan:\n'
-    sed 's/^/    /' "$home/.plan"
+    printf '%s\n' "$text" | sed 's/^/    /'
   else
     printf 'No Plan.\n'
   fi
 }
 
 show_one() {
-  local user="$1" home
+  local user="$1" home text
   home="$(resolve_home "$user")" || {
     echo "agent-finger: no home dir for '$user'" >&2; return 1
   }
@@ -56,7 +67,7 @@ show_one() {
   # trigger the fallback because finger exited 0. So: capture stdout,
   # check whether finger had anything useful to say, and fall back if not.
   if command -v finger >/dev/null 2>&1; then
-    finger_out="$(finger "$user" 2>/dev/null || true)"
+    finger_out="$(as_user "$user" finger "$user" 2>/dev/null | plain || true)"
     if [[ -n "$finger_out" && "$finger_out" != *"no such user"* ]]; then
       printf '%s\n' "$finger_out"
     else
@@ -67,16 +78,16 @@ show_one() {
   fi
 
   # Now the agent-specific extensions finger doesn't know about.
-  if [[ -f "$home/.pu_prompt" ]]; then
+  if text="$(home_file "$user" "$home/.pu_prompt")"; then
     printf '\nSystem prompt (~/.pu_prompt):\n'
-    sed 's/^/  /' "$home/.pu_prompt"
+    printf '%s\n' "$text" | sed 's/^/  /'
   fi
-  if [[ -f "$home/AGENTS.md" ]]; then
+  if text="$(home_file "$user" "$home/AGENTS.md")"; then
     printf '\nAGENTS.md (first 20 lines):\n'
-    head -n 20 "$home/AGENTS.md" | sed 's/^/  /'
+    printf '%s\n' "$text" | sed -n '1,20s/^/  /p'
   fi
-  if [[ -f "$home/.agent_last_run" ]]; then
-    printf '\nLast subdo invocation: %s\n' "$(cat "$home/.agent_last_run")"
+  if text="$(home_file "$user" "$home/.agent_last_run")"; then
+    printf '\nLast subdo invocation: %s\n' "$text"
   fi
   printf '\n'
 }

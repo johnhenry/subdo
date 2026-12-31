@@ -143,6 +143,17 @@ if (( backends_found == 0 )); then
 fi
 
 # ---- per-agent checks -----------------------------------------------------
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_user() {
+  local u="$1"; shift
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$u" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+# home_file USER FILE: the text of a regular file; fails if there is none.
+home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
+
 check_agent() {
   local agent="$1"
   local bare="${agent#agent_}"
@@ -173,7 +184,7 @@ check_agent() {
       700|750) ok "  mode=$mode" ;;
       *)
         warn "  mode=$mode (expected 700 or 750)"
-        if (( FIX )); then sudo chmod 750 "$home_dir" && ok "    → chmod 750"; fi
+        if (( FIX )); then sudo -H -u "$agent" chmod 750 "$home_dir" && ok "    → chmod 750"; fi
         ;;
     esac
   else
@@ -182,27 +193,27 @@ check_agent() {
   fi
 
   # 3. .profile — the most common breakage point.
-  local profile="$home_dir/.profile"
-  if [[ ! -f "$profile" ]]; then
+  local profile="$home_dir/.profile" text
+  if ! text="$(home_file "$agent" "$profile")"; then
     fail ".profile missing"
     fix "re-run new-agent script — it'll seed .profile from the template"
   else
     ok ".profile present"
     # AGENT_NAME — must match bare name (the carla-via-alice bug).
     local an
-    an=$(grep -E '^export AGENT_NAME=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
+    an=$(grep -E '^export AGENT_NAME=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_NAME="?([^"]*)"?$|\1|')
     if [[ "$an" == "$bare" ]]; then
       ok "  AGENT_NAME=\"$bare\""
     elif [[ -n "$an" ]]; then
       fail "  AGENT_NAME=\"$an\" (expected \"$bare\") — copied template not patched"
-      fix "sudo sed -i'' 's/^export AGENT_NAME=.*/export AGENT_NAME=\"$bare\"/' $profile"
+      fix "sudo -u $agent sed -i'' 's/^export AGENT_NAME=.*/export AGENT_NAME=\"$bare\"/' $profile"
     else
       fail "  AGENT_NAME not set"
-      fix "echo 'export AGENT_NAME=\"$bare\"' | sudo tee -a $profile"
+      fix "echo 'export AGENT_NAME=\"$bare\"' | sudo -u $agent tee -a $profile"
     fi
     # AGENT_BACKEND.
     local ab
-    ab=$(grep -E '^export AGENT_BACKEND=' "$profile" 2>/dev/null | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
+    ab=$(grep -E '^export AGENT_BACKEND=' <<<"$text" | tail -1 | sed -E 's|^export AGENT_BACKEND="?([^"]*)"?$|\1|')
     if [[ -n "$ab" ]]; then
       ok "  AGENT_BACKEND=\"$ab\""
       # Backend tooling check.
@@ -219,12 +230,12 @@ check_agent() {
       esac
       # apfel-specific: AGENT_APFEL_SERVER required for non-operator agents on macOS.
       if [[ "$ab" == "apfel" ]] && [[ "$(uname -s)" == "Darwin" ]]; then
-        if ! grep -qE '^export AGENT_APFEL_SERVER=' "$profile" 2>/dev/null; then
+        if ! grep -qE '^export AGENT_APFEL_SERVER=' <<<"$text"; then
           # If this agent isn't the current operator, AI is gated per-user.
           if [[ "$agent" != "$USER" ]]; then
             warn "  apfel + non-operator agent on macOS but AGENT_APFEL_SERVER unset"
             fix "start \`apfel --serve --port 11435 &\` in your shell, then:"
-            fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo tee -a $profile"
+            fix "  echo 'export AGENT_APFEL_SERVER=http://127.0.0.1:11435/v1' | sudo -u $agent tee -a $profile"
           fi
         else
           ok "  AGENT_APFEL_SERVER set (loopback bridge)"
@@ -232,14 +243,14 @@ check_agent() {
       fi
     else
       fail "  AGENT_BACKEND not set"
-      fix "echo 'export AGENT_BACKEND=ollama' | sudo tee -a $profile  (or your backend of choice)"
+      fix "echo 'export AGENT_BACKEND=ollama' | sudo -u $agent tee -a $profile  (or your backend of choice)"
     fi
     # AGENT_SHARED_DIR.
-    if grep -qE '^export AGENT_SHARED_DIR=' "$profile" 2>/dev/null; then
+    if grep -qE '^export AGENT_SHARED_DIR=' <<<"$text"; then
       ok "  AGENT_SHARED_DIR set"
     else
       warn "  AGENT_SHARED_DIR not set (inter-agent coordination won't work)"
-      fix "echo 'export AGENT_SHARED_DIR=$SHARED_DIR' | sudo tee -a $profile"
+      fix "echo 'export AGENT_SHARED_DIR=$SHARED_DIR' | sudo -u $agent tee -a $profile"
     fi
   fi
 
@@ -249,7 +260,10 @@ check_agent() {
   if [[ ! -f "$sudoers" && -f "/etc/sudoers.d/agent-$bare" ]]; then
     sudoers="/etc/sudoers.d/agent-$bare"
   fi
-  if [[ -f "$sudoers" ]]; then
+  if [[ -e "/etc/sudoers.d/zz-subdo-paused-$agent" ]]; then
+    warn "paused: a rule refuses every operator"
+    fix "sudo subdo-resume $agent"
+  elif [[ -f "$sudoers" ]]; then
     local smode
     smode=$(stat -c '%a' "$sudoers" 2>/dev/null || stat -f '%OLp' "$sudoers" 2>/dev/null)
     if [[ "$smode" == "440" ]]; then
@@ -258,7 +272,8 @@ check_agent() {
       warn "sudoers: $sudoers mode=$smode (expected 440)"
       fix "sudo chmod 440 $sudoers"
     fi
-  elif [[ -f "$sudoers.disabled" || -f "/etc/sudoers.d/agent-$bare.disabled" ]]; then
+  elif [[ -f "$sudoers.disabled" && -f "$sudoers.paused.txt" ]] \
+    || [[ -f "/etc/sudoers.d/agent-$bare.disabled" && -f "/etc/sudoers.d/agent-$bare.paused.txt" ]]; then
     warn "paused: the sudoers drop-in is disabled"
     fix "sudo subdo-resume $agent"
   else

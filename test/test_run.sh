@@ -13,12 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 echo "running commands as real users"
-if [[ "${SUBDO_ROOT_TESTS:-}" != 1 || "$EUID" -ne 0 || "$(uname -s)" != Linux ]]; then
-  echo "  skip: only in a throwaway container (see the top of this file)"
-  exit 0
-fi
-unset SUDO_USER
-export USER=root   # a container has none
+source test/throwaway.sh
 install -m 0755 bin/subdo bin/agent-id bin/agent-finger /usr/local/bin/
 chmod -R a+rX .
 

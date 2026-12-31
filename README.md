@@ -277,6 +277,7 @@ subdo/
 │   ├── test_run.sh      # subdo with real users and sudo; throwaway container only
 │   ├── test_helpers.sh  # install/uninstall/new-agent/check smoke tests
 │   ├── test_pause.sh    # subdo-pause/resume in a user namespace (Linux)
+│   ├── test_root.sh     # what an agent can make the root tools do; throwaway container only
 │   └── test_doclinks.sh # markdown-link lint
 ├── install.sh
 ├── uninstall.sh

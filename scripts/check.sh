@@ -105,6 +105,7 @@ check "test/test_run.sh"             bash test/test_run.sh   # skipped outside a
 check "test/test_backends.sh"        bash test/test_backends.sh
 check "test/test_macos_provision.sh" bash test/test_macos_provision.sh
 check "test/test_pause.sh"           bash test/test_pause.sh
+check "test/test_root.sh"            bash test/test_root.sh   # skipped outside a container
 
 # 5. Doc links resolve. ---------------------------------------------------
 if [[ "$QUICK" == 0 ]]; then

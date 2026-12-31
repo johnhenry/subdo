@@ -3,8 +3,8 @@
 #
 # Inverse of subdo-pause: rename
 #   /etc/sudoers.d/<user>.disabled → /etc/sudoers.d/<user>
-# (and the same for the legacy name agent-<bare>), and remove the
-# .paused.txt note. Verifies sudoers is well-formed afterwards.
+# (and the same for the legacy name agent-<bare>), remove the rule
+# zz-subdo-paused-<user>, and rename the .paused.txt note. Verifies sudoers is well-formed afterwards.
 
 set -euo pipefail
 PROG="${0##*/}"
@@ -38,7 +38,8 @@ esac
 [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 
 # --- which drop-ins belong to this agent ---------------------------------
-# Same lookup in subdo-pause and subdo-resume; keep them alike.
+# Same lookup in subdo-pause and subdo-resume; keep them alike. (only_for is in
+# scripts/new-agent*.sh too.)
 # state FILE: the file, or its .disabled name, exists.
 state() { [[ -f "$1" || -f "$1.disabled" ]]; }
 # targets FILE: the names its rules run commands as, one per line, with the
@@ -81,13 +82,53 @@ only_aliases() {
   local t; t="$(targets "$1")"
   [[ -n "$t" ]] && ! grep -qvE '^[A-Z][A-Z0-9_]*$' <<<"$t"
 }
+# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
+# number, and as nobody else; 3 if they all name other users; 2 if it has no
+# rules; else 1. In doubt it is 1: an alias, a group, an include or a Defaults
+# line can be for several.
+only_for() {
+  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
+    function check(s,  i, n, a, spec) {
+      if (s ~ /^[ \t]*$/) return
+      rules++
+      if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) { doubt = 1; return }
+      i = index(s, "="); s = substr(s, i + 1)
+      if (!i || s !~ /^[ \t]*\(/) other = 1     # without a name it is for root
+      while (match(s, /\([^)]*\)/)) {
+        spec = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
+        n = split(spec, a, ","); if (!n) other = 1
+        for (i = 1; i <= n; i++) {
+          if (a[i] == user || a[i] == uid) mine = 1
+          else if (a[i] ~ /^#?[A-Za-z0-9_.-]+$/ && a[i] !~ /^[A-Z][A-Z0-9_]*$/) other = 1
+          else doubt = 1
+        }
+      }
+      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
+      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
+    }
+    /^[ \t]*[#@]include/ { doubt = 1 }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    { check(line $0); line = "" }
+    END { check(line); exit (doubt || (mine && other) ? 1 : (other ? 3 : (rules ? 0 : 2))) }' "$1"
+}
+# ours FILE: FILE.disabled was made by subdo-pause, which leaves a note, and it
+# has rules for USER only. Someone else may have switched off anything else.
+ours() { [[ -f "$1.disabled" && -f "$1.paused.txt" ]] && only_for "$1.disabled" "$USER"; }
 case "$USER" in
   *[!A-Za-z0-9_-]*|-*) echo "$PROG: '$USER' is not a plain user name" >&2; exit 2 ;;
 esac
+if [[ "$USER" =~ ^[0-9]+$ ]]; then
+  echo "$PROG: '$USER' is a number; give the user's name" >&2; exit 2
+fi
 # "alice" also means agent_alice, unless alice has a drop-in of its own.
 if [[ "$USER" != agent_* ]] \
    && ! { state "/etc/sudoers.d/$USER" && grants "/etc/sudoers.d/$USER" "$USER"; } \
-   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; }; then
+   && ! { state "/etc/sudoers.d/agent-$USER" && grants "/etc/sudoers.d/agent-$USER" "$USER"; } \
+   && ! [[ -f "/etc/sudoers.d/zz-subdo-paused-$USER" ]] \
+   && ! { id "$USER" >/dev/null 2>&1 && ! id "agent_$USER" >/dev/null 2>&1; }; then
   USER="agent_$USER"
 fi
 BARE="${USER#agent_}"
@@ -104,39 +145,66 @@ if state "/etc/sudoers.d/agent-$BARE"; then
   fi
 fi
 
-if (( ${#DROPS[@]} == 0 )); then
+# sudo goes by the last rule that matches, and reads the drop-ins in the order
+# of their names: this one refuses everyone but root, whatever the others say.
+DENY="/etc/sudoers.d/zz-subdo-paused-$USER"
+
+if (( ${#DROPS[@]} == 0 )) && [[ ! -f "$DENY" ]]; then
   echo "$PROG: no sudoers drop-in for $USER (paused or not)" >&2
   exit 1
 fi
 
 # Never put an old file over an active one: that one was written later, by
 # running the bootstrap again while the agent was paused.
-PAUSED=()
-for d in "${DROPS[@]}"; do
+PAUSED=() LEFT=()
+for d in ${DROPS[@]+"${DROPS[@]}"}; do
   if [[ -f "$d" ]]; then
     if [[ -f "$d.disabled" ]]; then
       echo "$PROG: $d is active; leaving the older $d.disabled alone" >&2
     fi
-  else
+  elif ours "$d"; then
     PAUSED+=("$d")
+  else
+    LEFT+=("$d")
   fi
 done
-if (( ${#PAUSED[@]} == 0 )); then
+# finish: name what stays switched off. A file with a note is from the pause of
+# an earlier version, so the agent may not be back yet: exit 1.
+finish() {
+  local d rc="$1"
+  for d in ${LEFT[@]+"${LEFT[@]}"}; do
+    if [[ -f "$d.paused.txt" ]]; then
+      rc=1
+      echo "$PROG: $d.disabled stays switched off: it is not only for $USER" >&2
+    else
+      echo "$PROG: $d.disabled stays switched off: subdo-pause did not do that" >&2
+    fi
+    echo "  look at it, and if it is right: sudo mv $d.disabled $d && sudo rm -f $d.paused.txt && sudo visudo -c" >&2
+  done
+  exit "$rc"
+}
+if (( ${#PAUSED[@]} == 0 )) && [[ ! -f "$DENY" ]]; then
+  if (( ${#LEFT[@]} )); then finish 1; fi
   echo "$PROG: $USER is not paused (drop-in is active)"
   exit 0
 fi
 
-for d in "${PAUSED[@]}"; do mv "$d.disabled" "$d"; done
+had_deny=0; if [[ -f "$DENY" ]]; then had_deny=1; mv "$DENY" "$DENY.lifted"; fi
+for d in ${PAUSED[@]+"${PAUSED[@]}"}; do mv "$d.disabled" "$d"; done
 
 if ! visudo -c >/dev/null 2>&1; then
   # Roll back if visudo rejects the restored state.
-  for d in "${PAUSED[@]}"; do mv "$d" "$d.disabled"; done
+  for d in ${PAUSED[@]+"${PAUSED[@]}"}; do mv "$d" "$d.disabled"; done
+  if (( had_deny )); then mv "$DENY.lifted" "$DENY"; fi
   echo "$PROG: visudo -c rejected the restored state; rolled back" >&2
   exit 1
 fi
 
+rm -f "$DENY.lifted"
+
 # Stash the note for audit (don't silently drop it; rename to .lifted).
-for d in "${PAUSED[@]}"; do
+for d in ${DROPS[@]+"${DROPS[@]}"} "$DENY"; do
+  if [[ -f "$d.disabled" ]] && ! [[ -f "$d" ]]; then continue; fi   # left as it is
   if [[ -f "$d.paused.txt" ]]; then
     mv "$d.paused.txt" "$d.paused.lifted-$(date +%s 2>/dev/null || echo 0).txt"
   fi
@@ -146,4 +214,5 @@ command -v logger >/dev/null && \
   logger -t subdo-resume -p user.notice "$USER resumed by ${SUDO_USER:-root}"
 
 echo "✓ resumed: $USER"
-for d in "${PAUSED[@]}"; do echo "  drop-in: $d (active)"; done
+for d in ${PAUSED[@]+"${PAUSED[@]}"}; do echo "  drop-in: $d (active)"; done
+finish 0

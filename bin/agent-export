@@ -98,10 +98,16 @@ ts="$(date +%Y%m%d-%H%M%S)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so root does everything in there as the agent.
+as_agent() {
+  if [[ "$EUID" -eq 0 ]]; then (cd / && exec sudo -H -u "$AGENT" -- "$@") </dev/null; else "$@" </dev/null; fi
+}
+
 files=()
 add_if_exists() {
   local rel="$1"
-  if [[ -e "$home/$rel" ]]; then files+=("$rel"); fi
+  if as_agent test -e "$home/$rel"; then files+=("$rel"); fi
 }
 
 add_if_exists ".profile"
@@ -129,19 +135,29 @@ done
 
 [[ ${#files[@]} -gt 0 ]] || { echo "$PROG: nothing to capture in $home" >&2; exit 1; }
 
+# Root works on a copy that the agent has read, in a directory only root can
+# enter: the agent can neither show a file it may not read nor swap one later.
+src="$home"
+if [[ "$EUID" -eq 0 ]]; then
+  src="$WORK/home"; mkdir "$src"
+  if ! as_agent tar -cf - -C "$home" "${files[@]}" | tar -xf - -C "$src" "${files[@]}"; then
+    echo "$PROG: could not read everything as $AGENT (a file in $home that $AGENT cannot read?)" >&2
+    exit 1
+  fi
+fi
+
 # --- compute manifest -----------------------------------------------------
 manifest="$WORK/manifest.json"
 
 extract_env() {
   local key="$1"
-  if [[ -f "$home/.profile" ]]; then
-    grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" "$home/.profile" \
-      | tail -n1 \
-      | sed -E -e 's/^[[:space:]]*export[[:space:]]+//' \
-               -e "s/^$key=//" \
-               -e 's/^"//' -e 's/"$//' \
-               -e "s/^'//" -e "s/'$//"
-  fi
+  as_agent sh -c '[ -f "$1" ] && cat "$1"' sh "$home/.profile" \
+    | grep -E "^[[:space:]]*(export[[:space:]]+)?$key=" \
+    | tail -n1 \
+    | sed -E -e 's/^[[:space:]]*export[[:space:]]+//' \
+             -e "s/^$key=//" \
+             -e 's/^"//' -e 's/"$//' \
+             -e "s/^'//" -e "s/'$//"
 }
 
 # JSON-escape: backslash, double-quote, and a few control chars.
@@ -159,7 +175,7 @@ subdo_version="$(subdo --version 2>/dev/null || echo unknown)"
 # Compute hashes. Prefer shasum (macOS+Linux); fall back to sha256sum.
 if command -v shasum >/dev/null; then SHA="shasum -a 256"; else SHA="sha256sum"; fi
 
-cd "$home"
+cd "$src"
 {
   printf '{\n'
   printf '  "agent": "%s",\n' "$(json_escape "$AGENT")"
@@ -215,7 +231,7 @@ else
 fi
 tar -czf "$OUT" $tar_xform_flag \
   -C "$WORK" "manifest.json" \
-  -C "$home" "${files[@]}"
+  -C "$src" "${files[@]}"
 
 # --- summary --------------------------------------------------------------
 size="$(wc -c < "$OUT" | tr -d ' ')"

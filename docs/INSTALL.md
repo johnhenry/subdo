@@ -448,7 +448,7 @@ To remove every agent user (destructive — read first):
 ```bash
 for u in $(getent passwd | awk -F: '$1 ~ /^agent_/ {print $1}'); do
     sudo userdel -r "$u"
-    sudo rm -f "/etc/sudoers.d/$u" "/etc/sudoers.d/agent-${u#agent_}"
+    sudo rm -f "/etc/sudoers.d/$u" "/etc/sudoers.d/agent-${u#agent_}" "/etc/sudoers.d/zz-subdo-paused-$u"
 done
 ```
 

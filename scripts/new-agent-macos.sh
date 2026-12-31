@@ -163,6 +163,60 @@ if [[ "$DRY_RUN" == 1 ]]; then
 else
   [[ "$EUID" -eq 0 ]] || { echo "$PROG: must run as root (try sudo)" >&2; exit 1; }
 fi
+# This is also in bin/subdo-pause and bin/subdo-resume; keep them alike.
+# only_for FILE USER: 0 if every rule in it runs commands as USER, by name or
+# number, and as nobody else; 3 if they all name other users; 2 if it has no
+# rules; else 1. In doubt it is 1: an alias, a group, an include or a Defaults
+# line can be for several.
+only_for() {
+  awk -v user="$2" -v uid="#$(id -u "$2" 2>/dev/null || echo none)" '
+    function check(s,  i, n, a, spec) {
+      if (s ~ /^[ \t]*$/) return
+      rules++
+      if (s ~ /^[ \t]*(Defaults|[A-Z][a-z]+_Alias)/) { doubt = 1; return }
+      i = index(s, "="); s = substr(s, i + 1)
+      if (!i || s !~ /^[ \t]*\(/) other = 1     # without a name it is for root
+      while (match(s, /\([^)]*\)/)) {
+        spec = substr(s, RSTART + 1, RLENGTH - 2)
+        s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH)
+        sub(/:.*/, "", spec); gsub(/[" \t]/, "", spec)
+        n = split(spec, a, ","); if (!n) other = 1
+        for (i = 1; i <= n; i++) {
+          if (a[i] == user || a[i] == uid) mine = 1
+          else if (a[i] ~ /^#?[A-Za-z0-9_.-]+$/ && a[i] !~ /^[A-Z][A-Z0-9_]*$/) other = 1
+          else doubt = 1
+        }
+      }
+      gsub(/(PASSWD|EXEC|SETENV|LOG_INPUT|LOG_OUTPUT|MAIL|FOLLOW|INTERCEPT):/, "", s)
+      if (s ~ /:/) other = 1        # a second host, whose rule can be for root
+    }
+    /^[ \t]*[#@]include/ { doubt = 1 }
+    { sub(/(^|[ \t])#([^0-9].*)?$/, "") }
+    /\\$/ { sub(/\\$/, " "); line = line $0; next }
+    { check(line $0); line = "" }
+    END { check(line); exit (doubt || (mine && other) ? 1 : (other ? 3 : (rules ? 0 : 2))) }' "$1"
+}
+# Writing a drop-in would lift a pause. paused: one is in force for this user;
+# prints the file.
+paused() {
+  local d rc
+  d="/etc/sudoers.d/zz-subdo-paused-$USER_NAME"
+  if [[ -e "$d" ]]; then echo "$d"; return 0; fi
+  for d in "/etc/sudoers.d/$USER_NAME" "/etc/sudoers.d/agent-${USER_NAME#agent_}"; do
+    [[ -f "$d.disabled" && -f "$d.paused.txt" && ! -f "$d" ]] || continue
+    rc=0; only_for "$d.disabled" "$USER_NAME" 2>/dev/null || rc=$?
+    # The old name agent-alice is agent_alice's, unless its rules say otherwise.
+    if [[ "$rc" == 0 || ( "$rc" != 3 && ( "$USER_NAME" == agent_* || "$d" == */"$USER_NAME" ) ) ]]; then
+      echo "$d.disabled"; return 0
+    fi
+  done
+  return 1
+}
+if [[ "$WRITE_SUDOERS" == 1 ]] && paused_by="$(paused)"; then
+  echo "$PROG: $USER_NAME is paused ($paused_by); nothing changed. Resume first: sudo subdo-resume $USER_NAME" >&2
+  exit 1
+fi
+
 [[ -d "$TEMPLATE" ]] || {
   if [[ -d "$REPO_ROOT/agents/alice" ]]; then
     echo "  ~ template '$TEMPLATE' not found; falling back to agents/alice"
@@ -270,30 +324,46 @@ else
 fi
 
 # --- 2) home dir ----------------------------------------------------------
+# Root sets owner and mode of the home; a link would hand over something else.
+if [[ -L "$HOME_DIR" && "$(stat -f %u "$HOME_DIR")" != 0 ]]; then
+  echo "$PROG: $HOME_DIR is a link that does not belong to root; refusing" >&2
+  exit 1
+fi
 if [[ ! -d "$HOME_DIR" ]]; then
   run mkdir -p "$HOME_DIR"
 fi
-run chown -R "$USER_NAME:staff" "$HOME_DIR"
+# Below the home itself only for a new user: an agent that is there already
+# could have put a second name (hard link) of a file of someone else in it.
+if [[ "$created" == 1 ]]; then
+  run chown -R "$USER_NAME:staff" "$HOME_DIR"
+else
+  run chown "$USER_NAME:staff" "$HOME_DIR"
+fi
 run chmod 750 "$HOME_DIR"
 echo "  + home: $HOME_DIR mode=750 owner=$USER_NAME:staff"
 
 # --- 3) template ----------------------------------------------------------
-copied=0
-( cd "$TEMPLATE" && find . -mindepth 1 -print0 ) | while IFS= read -r -d '' f; do
-  rel="${f#./}"
-  src="$TEMPLATE/$rel"
-  dest="$HOME_DIR/$rel"
+# The agent owns this home and can put a link to any file in it. Root would
+# follow it, so everything in there is read and written as the agent.
+as_agent() { (cd / && exec sudo -H -u "$USER_NAME" -- "$@"); }
+# put FILE MODE < content: replaces the name, also when it is a link.
+put() {
+  as_agent sh -c 't="$(mktemp "$1.XXXXXX")" && { cat > "$t" && chmod "$2" "$t" && rm -f "$1" && mv "$t" "$1"; } || { rm -f "$t"; exit 1; }' sh "$1" "$2"
+}
+
+while IFS= read -r -d '' f; do
+  src="$TEMPLATE/${f#./}"
+  dest="$HOME_DIR/${f#./}"
   if [[ -d "$src" ]]; then
-    run install -m 0755 -d "$dest"
+    run as_agent mkdir -p -m 755 "$dest" </dev/null
+  elif [[ "$DRY_RUN" == 1 ]]; then
+    [[ -e "$dest" ]] || run put "$dest" 0644
   else
-    [[ -e "$dest" ]] && continue
-    run install -m 0644 "$src" "$dest"
-    # `&& cmd` returns nonzero when the test fails; under set -e that
-    # would abort the script. The trailing || true is the canonical fix.
-    [[ -x "$src" ]] && run chmod 0755 "$dest" || true
+    as_agent sh -c '[ -e "$1" ] || [ -L "$1" ]' sh "$dest" </dev/null && continue
+    mode=0644; if [[ -x "$src" ]]; then mode=0755; fi
+    put "$dest" "$mode" < "$src"
   fi
-done
-run chown -R "$USER_NAME:staff" "$HOME_DIR"
+done < <(cd "$TEMPLATE" && find . -mindepth 1 -print0)
 echo "  + template applied from $TEMPLATE"
 
 # --- 4) clean up legacy per-agent think -----------------------------------
@@ -303,16 +373,15 @@ echo "  + template applied from $TEMPLATE"
 # system one, leaving the agent stuck on the old dispatcher and missing
 # fixes (--hidethinking, new backends, ...). Remove it; users who *want*
 # a custom override can re-add their own after.
-if [[ -f "$HOME_DIR/bin/agent-ask" ]]; then
-  run rm -f "$HOME_DIR/bin/agent-ask"
+if [[ "$DRY_RUN" == 0 ]] && as_agent test -f "$HOME_DIR/bin/agent-ask" </dev/null; then
+  as_agent rm -f "$HOME_DIR/bin/agent-ask" </dev/null
   echo "  - removed legacy ~/bin/agent-ask (system-wide /usr/local/bin/agent-ask now in use)"
 fi
 
 # --- 5) patch .profile -----------------------------------------------------
 PROFILE="$HOME_DIR/.profile"
-if [[ "$DRY_RUN" == 0 && ! -f "$PROFILE" ]]; then
-  printf 'export AGENT_NAME="%s"\n' "$BARE" > "$PROFILE"
-  run chown "$USER_NAME:staff" "$PROFILE"
+if [[ "$DRY_RUN" == 0 ]] && ! as_agent test -e "$PROFILE" </dev/null; then
+  put "$PROFILE" 0644 <<<"export AGENT_NAME=\"$BARE\""
 fi
 set_env() {
   local key="$1" val="$2"
@@ -322,11 +391,13 @@ set_env() {
     printf '  would: set %s="%s" in %s\n' "$key" "$val" "$PROFILE"
     return 0
   fi
-  if grep -qE "^export $key=" "$PROFILE"; then
-    sed -i.bak -E "s|^export $key=.*|export $key=\"$val\"|" "$PROFILE" && rm -f "$PROFILE.bak"
-  else
-    printf 'export %s="%s"\n' "$key" "$val" >> "$PROFILE"
-  fi
+  as_agent sh -c '
+    [ -f "$1" ] || { echo "$1 is not a regular file" >&2; exit 1; }
+    if grep -qsE "^export $2=" "$1"; then
+      sed -i.bak -E "s|^export $2=.*|export $2=\"$3\"|" "$1" && rm -f "$1.bak"
+    else
+      printf "export %s=\"%s\"\n" "$2" "$3" >> "$1"
+    fi' sh "$PROFILE" "$key" "$val" </dev/null
 }
 set_env AGENT_NAME       "$BARE"
 set_env AGENT_BACKEND    "$BACKEND"
@@ -340,27 +411,62 @@ esac
 echo "  + .profile: AGENT_BACKEND=$BACKEND AGENT_MODEL=$MODEL"
 
 # --- 6) sudoers -----------------------------------------------------------
-sudoers_path=""
+SUDOERS_OK=1
+others=""   # a file that stays, with rules that can let someone in
+sudoers_path=""; drop_rm="# (remove the rule for $USER_NAME from the sudoers files)"
 if [[ "$WRITE_SUDOERS" == 1 ]]; then
   # Sudoers drop-in: filename is the username itself, matching the
   # "agents are regular users" model. Keep the legacy `agent-<bare>`
   # filename if it already exists so an in-place refresh doesn't leave
   # a stale duplicate.
-  if [[ -f "/etc/sudoers.d/agent-$BARE" ]]; then
-    drop="/etc/sudoers.d/agent-$BARE"
-  else
-    drop="/etc/sudoers.d/$USER_NAME"
+  # It can be for agent_alice or for alice: only if it is this user's.
+  drop="/etc/sudoers.d/$USER_NAME"
+  legacy="/etc/sudoers.d/agent-${USER_NAME#agent_}"
+  if [[ -f "$legacy" ]]; then
+    rules=0; only_for "$legacy" "$USER_NAME" || rules=$?
+    case "$rules" in
+      0) drop="$legacy" ;;
+      1) others="$legacy" ;;
+      *) echo "  ~ $legacy is not for $USER_NAME, leaving it alone" ;;
+    esac
   fi
+  # A file with rules for others is not replaced: it can be the old one of
+  # another user (agent-alice for agent_alice), or an administrator's own.
+  rules=2
+  if [[ -f "$drop" ]]; then rules=0; only_for "$drop" "$USER_NAME" || rules=$?; fi
   tmp="$(mktemp)"
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$OPERATOR" "$USER_NAME" > "$tmp"
-  if visudo -cf "$tmp" >/dev/null 2>&1; then
-    run install -m 0440 -o root -g wheel "$tmp" "$drop"
+  rule="$(cat "$tmp")"
+  if [[ "$rules" == 1 ]] && grep -qxF "$rule" "$drop"; then
     rm -f "$tmp"
     sudoers_path="$drop"
+    others="$drop"
+    echo "  ~ sudoers: $drop has the rule already ($OPERATOR -> $USER_NAME)"
+  elif [[ "$rules" == 1 || "$rules" == 3 ]]; then
+    rm -f "$tmp"; SUDOERS_OK=0
+    echo "  ✗ sudoers: $drop is not only for $USER_NAME; nothing written" >&2
+    echo "    add this line to it: sudo visudo -f $drop" >&2
+    echo "      $rule" >&2
+    if [[ "$rules" == 1 ]]; then others="$drop"; fi
+  elif visudo -cf "$tmp" >/dev/null 2>&1; then
+    if [[ -f "$drop" ]]; then
+      gone="$(grep -vxF "$rule" "$drop" 2>/dev/null | grep -vE '^[[:space:]]*(#[^0-9].*|#)?$' || true)"
+      if [[ -n "$gone" ]]; then
+        echo "  ! sudoers: $drop is written anew; these rules go:"
+        sed 's/^/      /' <<<"$gone"
+      fi
+    fi
+    run install -m 0440 -o root -g wheel "$tmp" "$drop"
+    rm -f "$tmp"
+    sudoers_path="$drop"; drop_rm="sudo rm -f $drop"
     echo "  + sudoers: $drop  ($OPERATOR -> $USER_NAME, NOPASSWD)"
   else
     rm -f "$tmp"
     echo "  ✗ sudoers: visudo rejected the generated drop-in" >&2
+  fi
+  if [[ -n "$others" ]]; then
+    echo "  ! sudoers: $others stays as it is, with rules that are not only for $USER_NAME" >&2
+    echo "    and can let others in. See who: sudo -l -U <user>; change it: sudo visudo -f $others" >&2
   fi
 else
   echo "  ~ sudoers: skipped (--no-sudoers)"
@@ -370,9 +476,19 @@ fi
 echo
 verify_ok=1
 verify_msgs=()
+if [[ "$SUDOERS_OK" == 0 ]]; then
+  verify_ok=0
+  verify_msgs+=("no sudoers drop-in was written, see above")
+fi
+if [[ -n "$others" ]]; then
+  verify_ok=0
+  verify_msgs+=("other rules in $others stay in force, see above")
+fi
 
 if [[ "$DO_VERIFY" == 0 ]]; then
   verify_msgs+=("verification skipped (--no-verify)")
+elif [[ -e "/etc/sudoers.d/zz-subdo-paused-$USER_NAME" ]]; then
+  verify_msgs+=("$USER_NAME is paused and stays paused: sudo subdo-resume $USER_NAME")
 else
   SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
   [[ -z "$SUBDO_BIN" ]] && SUBDO_BIN="$REPO_ROOT/bin/subdo"
@@ -467,7 +583,7 @@ Tear down with:
   sudo dscl . -delete /Users/$USER_NAME
   sudo dscl . -delete /Groups/$SHARED_GROUP GroupMembership $USER_NAME 2>/dev/null || true
   sudo rm -rf $HOME_DIR
-  sudo rm -f /etc/sudoers.d/$USER_NAME /etc/sudoers.d/agent-$BARE
+  $drop_rm
   # Shared workspace ($SHARED_DIR) and the '$SHARED_GROUP' group itself
   # are NOT removed — other agents may still depend on them.
 EOF
