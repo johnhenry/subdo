@@ -284,6 +284,15 @@ run new alice --operator deploy
 is "bootstrap: a pause of agent_alice does not stop alice" 0 "$rc"
 rm -f "$D"/agent-alice* "$D/alice"
 
+# --- a folder in /etc/skel with the name of a file of the template ----------
+mkdir -p /etc/skel/.plan; echo x > /etc/skel/.plan/x; before="$(ls /tmp)"
+run new agent_skel --operator deploy
+is "bootstrap: a folder in /etc/skel does not stop it, the template's file is used" "0 yes" "$rc $([[ -f /home/agent_skel/.plan ]] && echo yes || echo no)"
+is "bootstrap: and /etc/skel stays as it is" x "$(cat /etc/skel/.plan/x)"
+run bash scripts/new-agent.sh agent_bad --operator deploy --shell 'a:b' --no-verify
+is "bootstrap: useradd fails: leaves nothing in /tmp" "yes" "$( ((rc)) && [[ "$(ls /tmp)" == "$before" ]] && echo yes || echo no)"
+rm -r /etc/skel/.plan; userdel -r agent_skel 2>/dev/null; rm -f "$D/agent_skel"
+
 # --- the number of a deleted agent that is still paused --------------------
 run new agent_gone --operator deploy; n="$(id -u agent_gone)"
 run subdo-pause agent_gone; userdel -r agent_gone 2>/dev/null; rm -f "$D"/agent_gone*

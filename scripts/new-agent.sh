@@ -240,14 +240,14 @@ else
   # Without the .bash_profile that Fedora has in /etc/skel: bash would read it
   # instead of the .profile that this script writes. And without what the
   # template has too (Debian: .profile): a file that is there is not replaced.
-  skel="$(mktemp -d)"
+  skel="$(mktemp -d)"; trap 'rm -rf "$skel"' EXIT
   if [[ -d /etc/skel ]]; then cp -a /etc/skel/. "$skel"; fi
   rm -f "$skel"/.bash_{profile,login}
   for f in "$TEMPLATE"/* "$TEMPLATE"/.[!.]*; do
-    if [[ -f "$f" ]]; then rm -f "$skel/${f##*/}"; fi
+    if [[ -f "$f" ]]; then rm -rf "$skel/${f##*/}"; fi   # can be a folder there
   done
   useradd -m -k "$skel" -s "$SHELL_BIN" -G "$SHARED_GROUP" "$USER"
-  rm -rf "$skel"
+  rm -rf "$skel"; trap - EXIT
   echo "  + created user '$USER' (shell=$SHELL_BIN, secondary group=$SHARED_GROUP)"
   created=1
 fi

@@ -498,14 +498,13 @@ for d in /etc/sudoers.d/zz-subdo-paused-*; do
   fi
 done
 
+SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
+[[ -n "$SUBDO_BIN" ]] || SUBDO_BIN="$REPO_ROOT/bin/subdo"
 if paused_by="$(paused)"; then
   verify_msgs+=("$USER_NAME is paused ($paused_by) and stays paused: sudo subdo-resume $USER_NAME")
 elif [[ "$DO_VERIFY" == 0 ]]; then
   verify_msgs+=("verification skipped (--no-verify)")
 else
-  SUBDO_BIN="$(command -v subdo 2>/dev/null || true)"
-  [[ -z "$SUBDO_BIN" ]] && SUBDO_BIN="$REPO_ROOT/bin/subdo"
-
   # 7a. real user exists in passwd db
   if id "$USER_NAME" >/dev/null 2>&1; then
     verify_msgs+=("dscl: $USER_NAME is a real user (uid=$(id -u "$USER_NAME"))")
