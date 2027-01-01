@@ -60,7 +60,7 @@ EOF
   exit 127
 fi
 
-flags=(-p)
+flags=()
 
 # AGENT_SESSION → --kv-disk-dir <path>. The dir IS the session: ds4
 # persists its KV cache there and reloads it on the next invocation.
@@ -80,6 +80,9 @@ if [[ -n "${AGENT_DS4_CTX:-}" ]]; then
   flags+=(--ctx "$AGENT_DS4_CTX")
 fi
 
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
 # Compose prompt — same shape as agent-think-apfel / agent-think-ollama.
 task="$*"
 if [[ -t 0 ]]; then
@@ -97,4 +100,5 @@ if [[ -n "${AGENT_SYSTEM:-}" ]]; then
   prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
 fi
 
-exec ds4 "${flags[@]}" "$prompt"
+# ds4 takes the word after -p as the prompt, whatever it starts with.
+exec ds4 ${flags[@]+"${flags[@]}"} -p "$prompt"

@@ -26,7 +26,7 @@ case "$MODE" in
       --uid="$AGENT" --setenv=HOME="$(getent passwd "$AGENT" | cut -d: -f6)" \
       -p MemoryMax=512M -p CPUQuota=50% -p PrivateTmp=yes -p ProtectHome=read-only \
       -p ProtectSystem=strict -p NoNewPrivileges=yes \
-      -- /bin/bash -lc 'exec "$0" "$@"' agent-ask "$@" ;;
+      -- /bin/bash -lc 'exec "$0" "$@"' agent-ask -- "$@" ;;
 
   nspawn)
     # Full container; the agent's home dir becomes the rootfs overlay.
@@ -36,7 +36,7 @@ case "$MODE" in
     # agent there.
     exec systemd-nspawn -q -M "$AGENT" \
       --bind-ro=/usr/local/bin/subdo \
-      -- /usr/local/bin/subdo "$AGENT" agent-ask "$@" ;;
+      -- /usr/local/bin/subdo "$AGENT" agent-ask -- "$@" ;;
 
   docker|podman)
     # Image must contain the agent's ~/bin/agent-ask + its backend (pu.sh, pi,
@@ -47,7 +47,7 @@ case "$MODE" in
       --read-only --tmpfs /tmp \
       -v "/home/$AGENT:/home/$AGENT:ro" \
       "agent-runtime:latest" \
-      bash -lc 'exec "$0" "$@"' "/home/$AGENT/bin/agent-ask" "$@" ;;
+      bash -lc 'exec "$0" "$@"' "/home/$AGENT/bin/agent-ask" -- "$@" ;;
 
   *) echo "unknown SUBDO_ISO=$MODE" >&2; exit 2 ;;
 esac

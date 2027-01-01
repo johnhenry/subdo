@@ -21,7 +21,7 @@ WORK="${WORK:-./debate-$(date +%s)}"; mkdir -p "$WORK"
 
 # Round 0: each agent answers cold.
 for a in "${AGENTS[@]}"; do
-  subdo "$a" agent-ask "$QUESTION" > "$WORK/r0.$a.txt"
+  subdo "$a" agent-ask -- "$QUESTION" > "$WORK/r0.$a.txt"
 done
 
 # Rounds 1..R-1: each agent sees a transcript of the prior round and revises.

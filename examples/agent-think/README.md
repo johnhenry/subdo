@@ -90,8 +90,13 @@ The ABI is dirt-simple. Minimum viable `agent-think`:
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}" in -h|--help) echo "USAGE: agent-think [task]"; exit 0 ;; esac
+[[ "${1:-}" != -- ]] || shift        # what follows is the task
+[[ $# -eq 0 ]] || set -- -- "$*"     # it is text, not an option of your program
 exec your-favourite-llm-cli "$@"
 ```
+
+If your program does not know `--`, start the text with an empty line, as
+`agent-think-pu` does.
 
 The reference implementations add: `--help`, missing-backend detection
 with hints, env-var translation to backend-native flags (`AGENT_SESSION`,

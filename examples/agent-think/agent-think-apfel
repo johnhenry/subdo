@@ -75,6 +75,9 @@ EOF
   exit 2
 fi
 
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
 # Compose the user-facing prompt: optional task (argv) + optional context (stdin).
 task="$*"
 if [[ -t 0 ]]; then
@@ -130,5 +133,5 @@ EOF
 
   prompt="$user_msg"
   [[ -n "${AGENT_SYSTEM:-}" ]] && prompt="$AGENT_SYSTEM"$'\n\n'"$prompt"
-  exec apfel "$prompt"
+  exec apfel -- "$prompt"
 fi

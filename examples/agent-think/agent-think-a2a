@@ -78,6 +78,9 @@ if [[ -z "$endpoint" ]]; then
   exit 126
 fi
 
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
 # --- gather input --------------------------------------------------------
 task="$*"
 stdin=""

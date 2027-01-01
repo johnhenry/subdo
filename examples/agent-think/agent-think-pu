@@ -19,7 +19,6 @@ $PROG — cognition ABI (Tier 1, filter) backed by pu.sh
 USAGE
   $PROG [task]              # task as argv, or read prompt from stdin
   cat data | $PROG [task]   # data on stdin, optional task description in argv
-  $PROG --json [task]       # forwarded to pu.sh if it supports it
   $PROG -h|--help
 
 ENV (read from agent's .profile via subdo)
@@ -37,4 +36,11 @@ if ! command -v pu.sh >/dev/null 2>&1; then
 fi
 
 # Forward stdin through --pipe, task through argv.
+# `--` ends the options: what follows is text.
+[[ "${1:-}" != -- ]] || shift
+
+# The task can come from outside, and one word is enough for an option with its
+# value. An empty first line keeps text that starts with - or @ from being one.
+plain_start() { case "$prompt" in [-@]*) prompt=$'\n'"$prompt" ;; esac; }
+if [[ $# -gt 0 ]]; then prompt="$*"; plain_start; set -- "$prompt"; fi
 exec pu.sh --pipe "$@"

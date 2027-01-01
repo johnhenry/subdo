@@ -47,9 +47,15 @@ Any executable named `agent-ask` (or its descendants — see § Variants) MUST:
 agent-ask                     # prompt comes from stdin
 agent-ask "task"              # prompt as positional arg
 cat input | agent-ask "task"  # both — task describes what to do with stdin
+agent-ask -- "$task"          # the task is text, even if it starts with a dash
 agent-ask --json              # structured I/O (optional, see § Optional)
 agent-ask --stream            # token streaming (optional)
 ```
+
+`--` ends the options. Use it for text from outside, such as a mail or an entry
+of a queue. An implementation MUST skip it, and MUST NOT let the task become an
+option of the program that it starts: put `--` before the text if the program
+documents that, else send it on stdin or put an empty line in front.
 
 ### Required environment variables
 
