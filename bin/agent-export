@@ -94,6 +94,9 @@ fi
 ts="$(date +%Y%m%d-%H%M%S)"
 [[ -z "$OUT" ]] && OUT="${AGENT}.${ts}.snapshot.tar.gz"
 
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+
 # --- collect files --------------------------------------------------------
 WORK=""; new=""
 trap 'rm -rf ${WORK:+"$WORK"} ${new:+"$new"}' EXIT
@@ -116,10 +119,12 @@ elif [[ ! -x "$home" ]]; then via_sudo
 fi
 as_agent() { if (( ${#VIA[@]} )); then (cd / && exec "${VIA[@]}" "$@") </dev/null; else "$@" </dev/null; fi; }
 
-files=()
-add_if_exists() {
+files=(); missing=()
+add_if_exists() {   # NAME [asked]: asked if the person named it
   local rel="$1"
-  if as_agent test -e "$home/$rel"; then files+=("$rel"); fi
+  if as_agent test -e "$home/$rel"; then files+=("$rel")
+  elif as_agent test -L "$home/$rel"; then missing+=("$rel (a link to nowhere, or to something that $AGENT cannot reach)")
+  elif [[ -n "${2:-}" ]]; then missing+=("$rel (not there)"); fi
 }
 
 add_if_exists ".profile"
@@ -133,16 +138,16 @@ add_if_exists ".project"
 add_if_exists "bin"   # whole dir
 
 if (( INCLUDE_HISTORY )); then
-  add_if_exists ".pu-history.json"
-  add_if_exists ".pu-events.jsonl"
+  add_if_exists ".pu-history.json" asked
+  add_if_exists ".pu-events.jsonl" asked
 fi
 if (( INCLUDE_MEMORY )); then
-  add_if_exists ".memory"
+  add_if_exists ".memory" asked
 fi
 
 for e in "${EXTRAS[@]:-}"; do
   [[ -n "$e" ]] || continue
-  add_if_exists "$e"
+  add_if_exists "$e" asked
 done
 
 [[ ${#files[@]} -gt 0 ]] || { echo "$PROG: nothing to capture in $home" >&2; exit 1; }
@@ -175,10 +180,17 @@ extract_env() {
              -e "s/^'//" -e "s/'$//"
 }
 
-# JSON-escape: backslash, double-quote, and a few control chars.
+# JSON-escape: backslash, double-quote and control characters. A name can hold a
+# line break too, and each file has one line in the manifest.
 json_escape() {
-  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
-                         -e 's/	/\\t/g' -e 's/\r/\\r/g'
+  local LC_ALL=C s="$1" c hex
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+  if [[ "$s" == *[[:cntrl:]]* ]]; then
+    for hex in 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 7f; do
+      printf -v c "\\x$hex"; s="${s//"$c"/\\u00$hex}"
+    done
+  fi
+  printf '%s' "$s"
 }
 
 agent_model="$(extract_env AGENT_MODEL || true)"
@@ -208,15 +220,16 @@ cd "$src"
   first=1
   while IFS= read -r -d '' f; do
     rel="${f#./}"
-    h="$($SHA "$f" | awk '{print $1}')"
+    h="$($SHA < "$f" | awk '{print $1}')"   # with a name, some names change the output
     sz="$(wc -c < "$f" | tr -d ' ')"
     if (( first )); then first=0; else printf ',\n'; fi
-    printf '    {"path": "%s", "sha256": "%s", "size": %s}' "$rel" "$h" "$sz"
+    printf '    {"path": "%s", "sha256": "%s", "size": %s}' "$(json_escape "$rel")" "$h" "$sz"
   done < <(find "${files[@]}" -type f -print0 2>/dev/null)
 
   printf '\n  ]\n'
   printf '}\n'
 } > "$manifest"
+links="$(find "${files[@]}" -type l -exec printf x \; 2>/dev/null | wc -c | tr -d ' ')"
 cd - >/dev/null
 
 # --- pack -----------------------------------------------------------------
@@ -268,6 +281,12 @@ echo "  files     : $n_files"
 echo "  size      : ${size} bytes"
 echo "  output    : $OUT  (can hold keys from .profile: keep it private)"
 echo "  manifest  : $manifest"
+if (( ${#missing[@]} + links )); then
+  echo
+  echo "! not everything is in the snapshot"
+  for m in ${missing[@]+"${missing[@]}"}; do printf '  missing   : %s\n' "$m" | plain; done
+  if (( links )); then echo "  links     : $links, kept as links; agent-import does not restore them"; fi
+fi
 echo
 echo "Inspect:  tar -tzf '$OUT' | head"
 echo "Restore:  agent-import $AGENT '$OUT'"

@@ -85,6 +85,14 @@ SEE ALSO
 EOF
 }
 
+# limit COMMAND: ends it after 5 seconds. Whoever owns a home can put a named pipe in
+# the place of a file, also between a check and the reading; that would wait forever.
+limit() {
+  if command -v timeout >/dev/null 2>&1; then timeout 5 "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm 5; exec @ARGV' "$@"
+  else "$@"; fi
+}
+
 # is_agent USER HOME: by what only the bootstrap makes. An AGENTS.md or a .plan
 # does not count: people have them too, and agent-broadcast talks to who is listed.
 is_agent() {
@@ -99,7 +107,7 @@ is_agent() {
   if [[ "$groups" == *" agents "* ]]; then return 0; fi
   # An agent from before that group: both files are from the bootstrap.
   [[ -f "$2/.pu_prompt" && -f "$2/.profile" && ! -L "$2/.profile" ]] \
-    && grep -qsE '^export AGENT_NAME=' "$2/.profile"
+    && limit grep -qsE '^export AGENT_NAME=' "$2/.profile"
 }
 
 list_agents() {

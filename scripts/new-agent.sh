@@ -429,7 +429,7 @@ else
     verify_msgs+=("subdo not found in PATH or $REPO_ROOT/bin — run install.sh first")
   else
     # 5a) home dir resolves
-    if "$SUBDO_BIN" --list 2>/dev/null | grep -q "^$USER\b"; then
+    if "$SUBDO_BIN" --list 2>/dev/null | cut -f1 | grep -xF -- "$USER" >/dev/null; then
       verify_msgs+=("subdo --list sees the agent")
     else
       verify_ok=0

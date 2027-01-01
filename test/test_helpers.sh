@@ -179,6 +179,101 @@ if [[ "${SUBDO_IN_CHECK:-0}" != 1 ]]; then
   [[ "$rc" == 1 ]] && ok "detects a broken shim (rc=1)" || bad "break detection" "rc=$rc"
 fi
 
+# --------------------------------------------- install.sh and the audit wrapper
+echo
+echo "[install.sh: the audit wrapper stays]"
+is() { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "want [$2] got [$3]"; fi; }
+W="$TMP/wrap"; mkdir -p "$W/bin"
+sed "s|/usr/local/bin/subdo-real|$W/bin/subdo-real|" examples/22_audit_wrap.sh > "$W/bin/subdo"; chmod +x "$W/bin/subdo"
+cp "$W/bin/subdo" "$TMP/wrapper"; echo old > "$W/bin/subdo-real"
+export SUBDO_AUDIT="$TMP/audit.jsonl"
+out="$(PREFIX="$W" bash install.sh 2>&1)"; rc=$?
+is "exits 0, with all verified" "0 yes" "$rc $([[ "$out" == *"verified : 20/20"* ]] && echo yes)"
+same() { [[ "$(<"$1")" == "$(<"$2")" ]] && echo yes; }
+is "the wrapper is as before" yes "$(same "$TMP/wrapper" "$W/bin/subdo")"
+is "the new subdo is subdo-real" yes "$(same bin/subdo "$W/bin/subdo-real")"
+is "says so, and nothing about its version, which is this one" "yes no" "$([[ "$out" == *"audit wrapper kept: $W/bin/subdo; subdo updated as $W/bin/subdo-real"* ]] && echo yes) $([[ "$out" == *"differs"* || "$out" == *WARNING* ]] && echo yes || echo no)"
+is "the installation adds no line to the log" no "$([[ -e "$SUBDO_AUDIT" ]] && echo yes || echo no)"
+"$W/bin/subdo" --version >/dev/null 2>&1; is "a call is still logged" 1 "$(grep -c '"--version"' "$SUBDO_AUDIT")"
+PREFIX="$W" bash uninstall.sh >/dev/null 2>&1; is "uninstall.sh removes both" "" "$(ls "$W/bin")"
+# a wrapper that starts something else: stop before anything changes
+cp examples/22_audit_wrap.sh "$W/bin/subdo"
+out="$(PREFIX="$W" bash install.sh 2>&1)"; rc=$?
+is "a wrapper with another path: refused, nothing changed" "1 subdo yes" "$rc $(ls "$W/bin" | xargs) $([[ "$out" == *"/usr/local/bin/subdo-real"* ]] && echo yes)"
+echo '# someone else' > "$W/bin/subdo-real"; PREFIX="$W" bash uninstall.sh >/dev/null 2>&1
+is "uninstall.sh leaves a foreign subdo-real" subdo-real "$(ls "$W/bin")"
+rm -rf "$W"
+# inst: installs into $W from $FROM; sets out, err (stderr) and rc
+FROM=.; inst() { PREFIX="${1:-$W}" bash "$FROM/install.sh" >"$TMP/o" 2>"$TMP/e"; rc=$?; out="$(<"$TMP/o")"; err="$(<"$TMP/e")"; }
+# command: the command that install.sh shows below its last message, without sudo
+command_shown() { grep -E '^ +(sudo )?(install|mv) ' "$TMP/e" | tail -n1 | sed 's/sudo //g'; }
+put() { rm -rf "$W"; mkdir -p "$W/bin"; cat > "$W/bin/subdo"; chmod +x "$W/bin/subdo"; }
+wrapper() { sed "s|/usr/local/bin/subdo-real|$W/bin/subdo-real|" examples/22_audit_wrap.sh; }
+# The code that wrote the log before the fix of GHSA-vc4p-jwjg-7jcp.
+old_code() { awk '
+  /^# These two go/ || /^agent="\$\{agent/ { next }
+  /^argv_json=/ { print "argv_json=$(printf \047%s\\0\047 \"$@\" \\"; getline
+    print "  | awk \047BEGIN{ORS=\"\"; print \"[\"} {gsub(/\"/,\"\\\\\\\"\");printf \"\\\"%s\\\"\",$0} END{print \"]\"}\047 | tr -d \047\\000\047)"; next }
+  /^printf .%s.n. "\$line"/ { print "printf \047%s\047 \"$line\" >> \"$AUDIT\""; next } { print }'; }
+warned() { [[ "$err" == *"WARNING: the audit wrapper"*"GHSA-vc4p-jwjg-7jcp"* ]] && echo warned || echo no; }
+for W in "$TMP/wrap" "$TMP/a b;#(c)*"; do
+  n=""; [[ "$W" == "$TMP/wrap" ]] || n=", PREFIX with a space"
+  put < /dev/null; inst; is "a file that is not ours: refused, nothing changed$n" "1 subdo" "$rc $(ls "$W/bin")"
+  rm -rf "$W"; inst; mv "$W/bin/subdo" "$W/bin/subdo-real"; inst
+  is "subdo-real without the wrapper: says that logging is off$n" "0 yes" "$rc $([[ "$err" == *"calls are not logged"* ]] && echo yes)"
+  bash -c "$(command_shown)"; inst
+  is "  the command shown puts the wrapper back$n" "0 yes  yes" "$rc $(same bin/subdo "$W/bin/subdo-real") $err $([[ "$out" == *"wrapper kept"* ]] && echo yes)"
+  : > "$SUBDO_AUDIT"; "$W/bin/subdo" --version >/dev/null 2>&1; is "  and it logs$n" 1 "$(grep -c '"--version"' "$SUBDO_AUDIT")"
+  old_code < "$W/bin/subdo" > "$TMP/old"; cp "$TMP/old" "$W/bin/subdo"; inst
+  is "a wrapper from before the fix: kept, with a warning at the end$n" "0 yes warned yes" "$rc $(same "$TMP/old" "$W/bin/subdo") $(warned) $([[ "$(tail -n1 "$TMP/e")" == *install\ -m* || "$(tail -n2 "$TMP/e")" == *install\ -m* ]] && echo yes)"
+  bash -c "$(command_shown)"; inst
+  is "  the command shown replaces it$n" "0  0 subdo subdo-real subdo.*" "$rc $err $(grep -c "printf '%s.0' \"\$@\"" "$W/bin/subdo") $(cd "$W/bin" && echo subdo{,-real,.*})"
+done
+W="$TMP/it's"; put < bin/subdo; cp bin/subdo "$W/bin/subdo-real"; inst
+is "a PREFIX that the wrapper cannot have: installed, no command" "0 yes" "$rc $([[ "$err" == *"(no command: "* ]] && echo yes)"
+W="$TMP/wrap"
+# A failed check at the end, and a refused installation, do not hide the warning.
+mkdir "$TMP/tree"; cp -R install.sh bin examples "$TMP/tree/"; echo 'exit 99' > "$TMP/tree/bin/agent-id"
+wrapper | old_code | put; FROM="$TMP/tree"; inst; FROM=.
+is "the final check fails: warned, and told that the wrapper was kept" "1 warned yes" "$rc $(warned) $([[ "$out" == *"audit wrapper kept"* ]] && echo yes)"
+old_code < examples/22_audit_wrap.sh | put; echo old > "$W/bin/agent-log"; inst
+is "refused: warned, also about agent-log --since" "1 warned yes agent-log subdo" "$rc $(warned) $([[ "$err" == *"Nothing was changed"*"Do not use"*'agent-log --since'*"until install.sh has succeeded"* ]] && echo yes) $(ls "$W/bin" | xargs)"
+bash -c "$(command_shown)"; inst; is "  the command shown makes the next installation succeed" "0 " "$rc $err"
+# Which wrapper is an old one.
+kind() { inst; echo "$rc $(warned) $([[ "$err" == *"note: the audit wrapper"*differs* ]] && echo differs)"; }
+wrapper | old_code | sed -e 's/^caller=.*/caller="${USER}"/' -e 's/^#.*//' -e 's/agent="$a"/agent=$a/' | put; is "an old one with small changes: warned" "0 warned " "$(kind)"
+wrapper | sed '/^agent="${agent/d' | put; is "only the line that cleans the names is missing: warned" "0 warned " "$(kind)"
+wrapper | sed 's/^argv_json=.*/argv_json=$(printf "%s\\0" "$@" \\/' | put; is "only the old way to write the arguments: warned" "0 warned " "$(kind)"
+wrapper | sed 's/^start=/# mine\nstart=/' | put; is "a changed wrapper that is not old: only a note" "0 no differs" "$(kind)"
+printf '#!/bin/sh\nSUBDO_REAL=%s/bin/subdo-real\nlogger "$*"\nexec "$SUBDO_REAL" "$@"\n' "$W" | put; is "a wrapper of one's own, without a default: only a note" "0 no differs" "$(kind)"
+printf '#!/bin/sh\nlogger "$*"\nexec %s/bin/subdo-real "$@"\n' "$W" | put; cp "$W/bin/subdo" "$TMP/own"; inst
+is "one without SUBDO_REAL: refused, as it was, no claim" "1 yes no subdo" "$rc $(same "$TMP/own" "$W/bin/subdo") $(warned) $(ls "$W/bin")"
+mv "$W/bin/subdo" "$TMP/own"; ln -s "$TMP/own" "$W/bin/subdo"; inst; is "the same as a link" "1 subdo" "$rc $(ls "$W/bin")"
+rm "$W/bin/subdo"; ln -s nowhere "$W/bin/subdo"; inst; is "a link to nothing" "1 subdo" "$rc $(ls "$W/bin")"
+rm "$W/bin/subdo"; mkdir "$W/bin/subdo"; inst; is "a folder" "1 0" "$rc $(ls "$W/bin/subdo" | wc -l | tr -d ' ')"
+rm -rf "$W"; mkdir -p "$W/bin"; cp bin/subdo "$TMP/before"; echo '# older' >> "$TMP/before"; ln -s "$TMP/before" "$W/bin/subdo"; inst
+is "an earlier subdo as a link: updated, and not through the link" "0 yes # older" "$rc $(same bin/subdo "$W/bin/subdo") $(tail -n1 "$TMP/before")"
+wrapper | put; inst "$W/"; is "PREFIX with a slash at the end" "0 " "$rc $err"
+mkdir "$TMP/cwd"; (cd "$TMP/cwd" && PREFIX=../wrap bash "$ROOT/install.sh" >/dev/null 2>"$TMP/e"); is "a relative PREFIX" "0 " "$? $(<"$TMP/e")"
+rm -rf "$W"
+is "a normal installation has no subdo-real" no "$([[ -e "$TMP/inst1/bin/subdo-real" ]] && echo yes || echo no)"
+
+# ------------------------------------------------------------------- agent-log
+echo
+echo "[agent-log]"
+now="$(date -Iseconds)"; row() { printf '{"t":"%s","caller":"c","agent":"%s","rc":0,"dur":1,"argv":["%s"]}\n' "$1" "$2" "$3"; }
+long="$(printf 'x%.0s' {1..55})"
+{ row 2020-01-01T00:00:00+00:00 agent_old old; row "$now" agent_bad $'a\xffb'
+  row "$now" agent_c1 $'a\xc2\x9b31mb'; row "$now" agent_utf $'gr\xc3\xbc\xc3\x9f'
+  row "$now" agent_cut "$long"$'\xc3\xbc\xc3\xbcxxxxxxxx'; row "$(date -u +%Y-%m-%dT%H:%M:%SZ)" agent_z z; } > "$SUBDO_AUDIT"
+names() { awk '{print $2}' | xargs; }
+out="$(LC_ALL=en_US.UTF-8 bash bin/agent-log 2>/dev/null)"
+is "a byte that is no UTF-8 does not end it" "agent_old agent_bad agent_c1 agent_utf agent_cut agent_z" "$(LC_ALL=C names <<<"$out")"
+is "--since shows the calls of that time (date of macOS too)" "agent_bad agent_c1 agent_utf agent_cut agent_z" "$(bash bin/agent-log --since 1h 2>&1 | LC_ALL=C names)"
+is "no control characters U+0080 to U+009F" 0 "$(LC_ALL=C grep -c $'\xc2\x9b' <<<"$out")"
+is "letters stay" 1 "$(LC_ALL=C grep -c $'gr\xc3\xbc\xc3\x9f' <<<"$out")"
+is "a long call is not cut inside a letter" 1 "$(LC_ALL=C grep -c "$long"'\.\.\.$' <<<"$out")"
+unset SUBDO_AUDIT
 # ------------------------------------------------------- examples and shells
 # The examples pass text on to other shells: over ssh, in a container, in tmux.
 # That text must arrive as it is and never run. The programs are stand-ins.

@@ -55,8 +55,12 @@ if [[ -n "$SINCE" ]]; then
   cutoff=$(( $(date +%s) - sec ))
 fi
 
+# plain: without control characters, which could change what the terminal shows.
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
+
+# LC_ALL=C: the awk of macOS stops at a byte that is no UTF-8.
 # Filter, format, tail. Use awk to avoid jq dependency; tolerate missing fields.
-awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
+LC_ALL=C awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
   function field(line, key,    re,arr) {
     re = "\"" key "\":\"?[^,\"}]*"
     if (match(line, re)) {
@@ -68,9 +72,12 @@ awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
     return ""
   }
   # Whoever can add a line to the log chooses this text, and it goes to a shell.
-  function epoch(iso,    cmd, secs) {
+  function epoch(iso,    cmd, secs, bsd) {
     if (iso !~ /^[0-9][0-9TZ:.+-]*$/) return 0
-    cmd = "date -d \"" iso "\" +%s 2>/dev/null || date -j -f \"%Y-%m-%dT%H:%M:%S%z\" \"" iso "\" +%s 2>/dev/null"
+    bsd = iso   # the date of macOS reads -0800, but not -08:00 or Z
+    if (bsd ~ /[+-][0-9][0-9]:[0-9][0-9]$/) bsd = substr(bsd, 1, length(bsd) - 3) substr(bsd, length(bsd) - 1)
+    sub(/Z$/, "+0000", bsd)
+    cmd = "date -d \"" iso "\" +%s 2>/dev/null || date -j -f \"%Y-%m-%dT%H:%M:%S%z\" \"" bsd "\" +%s 2>/dev/null"
     cmd | getline secs
     close(cmd)
     return secs+0
@@ -88,7 +95,7 @@ awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
   }
 ' "$AUDIT" \
   | tail -n "$N" \
-  | awk '
+  | LC_ALL=C awk '
       function field(line, key,    re,v) {
         re = "\"" key "\":\"?[^,\"}]*"
         if (match(line, re)) {
@@ -108,7 +115,8 @@ awk -v agent="$AGENT" -v cutoff="$cutoff" -v failed="$FAILED" '
         # extract first 60 chars of argv array
         argv = $0
         sub(/.*"argv":\[/, "", argv); sub(/\].*/, "", argv); gsub(/","/, " ", argv); gsub(/"/, "", argv)
-        if (length(argv) > 60) argv = substr(argv,1,57) "..."
-        line = sprintf("%-25s %-14s %-12s rc=%-3s %3ss  %s", t, agent, caller, rc, dur, argv)
-        gsub(/[\001-\037\177]/, "", line); print line   # nothing that changes the terminal
-      }'
+        # LC_ALL=C counts bytes: do not leave half a character at the end
+        if (length(argv) > 60) { argv = substr(argv,1,57); sub(/[\200-\377]+$/, "", argv); argv = argv "..." }
+        printf "%-25s %-14s %-12s rc=%-3s %3ss  %s\n", t, agent, caller, rc, dur, argv
+      }' \
+  | plain

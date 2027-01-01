@@ -114,8 +114,11 @@ may_read() {
 home_file() { as_user "$1" sh -c '[ -f "$1" ] && cat "$1"' sh "$2" | plain; }
 
 parse_iso() {
+  local bsd="$1"   # the date of macOS reads -0800, but not -08:00 or Z
+  [[ "$bsd" =~ ^(.*[+-][0-9][0-9]):([0-9][0-9])$ ]] && bsd="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  bsd="${bsd/%Z/+0000}"
   date -d "$1" +%s 2>/dev/null \
-    || date -j -f "%Y-%m-%dT%H:%M:%S%z" "$1" +%s 2>/dev/null \
+    || date -j -f "%Y-%m-%dT%H:%M:%S%z" "$bsd" +%s 2>/dev/null \
     || echo 0
 }
 
@@ -133,7 +136,7 @@ for a in ${agents[@]+"${agents[@]}"}; do   # bash 3.2 (macOS): an empty array is
   if (( denied && since_secs > 0 )); then echo "$PROG: $a: $WHY" >&2; continue
   elif (( denied )); then :
   elif text="$(home_file "$a" "$home/.agent_last_run")"; then
-    last_iso="$text"
+    last_iso="${text%%$'\n'*}"; last_iso="${last_iso//$'\t'/ }"   # one field of one line
     last_secs="$(parse_iso "$last_iso")"
     if [[ "$last_secs" -gt 0 ]]; then
       age=$((NOW - last_secs))

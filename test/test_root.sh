@@ -146,12 +146,21 @@ hides "agent-import, a link as the manifest" "$out $(as "$A" cat "$H/.subdo-snap
 
 is "agent-import, a link as the manifest: refused" "yes" "$( ((rc)) && echo yes || echo no)"
 rm /tmp/forged/.subdo-snapshot.manifest.json
-printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
 cp /bin/true /tmp/forged/tool; chmod 4755 /tmp/forged/tool
+printf '{"path": "tool", "sha256": "%s", "size": 1}\n' "$(sha256sum < /tmp/forged/tool | cut -d' ' -f1)" > /tmp/forged/.subdo-snapshot.manifest.json
 tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
 run agent-import "$A" /tmp/forged.tar.gz --force
 is "agent-import: no setuid file" "0 $A 755" "$rc $(stat -c '%U %a' "$H/tool" 2>&1)"
 as "$A" rm -f "$H/tool"
+cp /bin/true /tmp/forged/more; mkdir /tmp/forged/bin; cp /bin/true /tmp/forged/bin/more
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool more bin
+run agent-import "$A" /tmp/forged.tar.gz --force
+is "agent-import: a file that is not in the manifest is named, not restored" "0 2 yes no" "$rc $(grep -c 'NOT IN THE MANIFEST.*more' <<<"$out") $([[ -e "$H/tool" ]] && echo yes) $([[ -e "$H/more" || -e "$H/bin/more" ]] && echo yes || echo no)"
+as "$A" rm -f "$H/tool"
+printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
+run agent-import "$A" /tmp/forged.tar.gz --force
+is "agent-import: a manifest that names no file is refused" "1 no" "$rc $([[ -e "$H/tool" ]] && echo yes || echo no)"
 
 # The agent swaps the files of its snapshot for links while they are restored.
 # It made the snapshot, so "./" in it has its owner and is open to all.
@@ -270,7 +279,7 @@ chmod 700 "$H"
 # An output file from before, open to others.
 as deploy sh -c 'echo old > /tmp/by-deploy.tar.gz; chmod 644 /tmp/by-deploy.tar.gz'; exec 7< /tmp/by-deploy.tar.gz
 run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
-is "agent-export, the file exists: closed now, and who had it open sees nothing new" "0 600 old yes" "$rc $(stat -c %a /tmp/by-deploy.tar.gz) $(head -c 3 <&7) $(tar -tzf /tmp/by-deploy.tar.gz | grep -qx .plan && echo yes || echo no)"
+is "agent-export, the file exists: closed now, and who had it open sees nothing new" "0 600 old yes" "$rc $(stat -c %a /tmp/by-deploy.tar.gz) $(head -c 3 <&7) $(tar -tzf /tmp/by-deploy.tar.gz | grep -x .plan >/dev/null && echo yes || echo no)"
 exec 7<&-
 run agent-export "$A" /dev/null
 is "agent-export to /dev/null: does not put a file in its place" "0 yes" "$rc $([[ -c /dev/null ]] && echo yes || echo no)"
@@ -409,6 +418,50 @@ chmod 750 $M; run env PATH="/tmp/mac:$PWD/bin:$PATH" agent-doctor --no-color age
 has "agent-doctor: a home open to staff is not" "[WARN]   mode=750 (expected 700): others can read this home (group staff)" "$out"
 has "agent-doctor: says how to close it" "sudo -H -u agent_mac chmod 700 $M" "$out"
 rm -rf /Users /tmp/mac "$D/agent_mac"; userdel agent_mac
+
+# --- subdo --list, agent-list, agent-doctor: odd homes ----------------------
+useradd -m slow; install -m 644 /tmp/profile /home/slow/.profile; touch /home/slow/.pu_prompt; chmod 755 /home/slow
+mkdir -p /tmp/stub; mkfifo /tmp/stub/pipe
+# As if the file became a named pipe just before grep opened it.
+printf '#!/bin/sh\ncase "$*" in *slow/.profile*) exec cat /tmp/stub/pipe ;; esac\nexec /usr/bin/grep "$@"\n' > /tmp/stub/grep; chmod +x /tmp/stub/grep
+PATH="/tmp/stub:$PATH" run timeout 20 subdo --list
+is "subdo --list: a named pipe in place of .profile does not stop it" "0 $A" "$rc $(cut -f1 <<<"$out" | grep -x "$A")"
+rm -r /tmp/stub; userdel -r slow 2>/dev/null
+useradd -m old; useradd -m -G agents old-ie
+run agent-doctor --no-color old
+has "agent-doctor: the whole name counts" "subdo --list does not see 'old'" "$out"
+userdel -r old 2>/dev/null; userdel -r old-ie 2>/dev/null
+printf '2026-01-01T00:00:00+00:00\t9\nagent_forged\tnow\t0s\n' > "$H/.agent_last_run"
+run agent-list --quiet --only "$A"
+is "agent-list --quiet: one row with three fields" "1 3" "$(wc -l <<<"$out") $(head -n1 <<<"$out" | awk -F'\t' '{print NF}')"
+
+# --- a snapshot: every name, and what is not in it --------------------------
+odd=$'odd\nna\tme "q" \\n back\\slash \x01\x7f \xc3\xbc'
+as "$A" sh -c 'echo odd > "$1"' sh "$H/bin/$odd"; as "$A" ln -s /etc/hostname "$H/bin/link"
+as "$A" ln -sfn /root/closed "$H/.pi_prompt"
+run agent-export "$A" /tmp/odd.tar.gz --extra not-here
+is "agent-export: exits 0" 0 "$rc"
+has "agent-export: says what is missing" ".pi_prompt (a link" "$out"
+has "agent-export: also what was asked for" "not-here (not there)" "$out"
+has "agent-export: and the links" "links     : 1," "$out"
+as "$A" rm -f "$H/.pi_prompt" "$H/bin/link" "$H/bin/$odd"
+n="$(tar -xzOf /tmp/odd.tar.gz .subdo-snapshot.manifest.json | grep -c '"path"')"
+run agent-import "$A" /tmp/odd.tar.gz --verify-only
+is "agent-import: checks every file, also with an odd name" "0 yes" "$rc $(grep -q "  $n ok / 0 mismatched" <<<"$out" && echo yes || echo "$out")"
+run agent-import "$A" /tmp/odd.tar.gz
+is "agent-import: restores that file" odd "$(cat "$H/bin/$odd" 2>&1)"
+rm -f "$H/bin/$odd"
+run agent-export "$A" /tmp/full.tar.gz; hides_missing="$(grep -c 'not everything' <<<"$out")"
+is "agent-export: no such message if all is there" 0 "$hides_missing"
+# A file that was changed in the snapshot, and one with an unescaped name as before.
+rm -rf /tmp/un; mkdir /tmp/un; tar -C /tmp/un -xzf /tmp/full.tar.gz; echo changed >> /tmp/un/.plan
+tar -C /tmp/un -czf /tmp/changed.tar.gz .; run agent-import "$A" /tmp/changed.tar.gz --verify-only
+is "agent-import: a changed file is refused" "1 yes" "$rc $(grep -q 'HASH     .plan' <<<"$out" && echo yes || echo "$out")"
+rm -rf /tmp/un; mkdir /tmp/un; echo x > '/tmp/un/a "b\t'; h="$(sha256sum < '/tmp/un/a "b\t' | cut -d' ' -f1)"
+printf '{\n  "files": [\n    {"path": "%s", "sha256": "%s", "size": 2}\n  ]\n}\n' 'a "b\t' "$h" > /tmp/un/.subdo-snapshot.manifest.json
+tar -C /tmp/un -czf /tmp/before.tar.gz .; run agent-import "$A" /tmp/before.tar.gz --verify-only
+is "agent-import: a snapshot of an earlier version" "0 yes" "$rc $(grep -q '1 ok / 0' <<<"$out" && echo yes || echo "$out")"
+rm -rf /tmp/un
 
 # --- the audit log: a line in it is text, not a command --------------------
 install -d -m 755 /tmp/log; install -m 666 /dev/null /tmp/log/audit.jsonl

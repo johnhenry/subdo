@@ -1329,6 +1329,43 @@ Now every call lands as a JSONL line in `/var/log/agents/audit.jsonl`
 (`{caller, agent, rc, dur, argv}`) and as a `subdo`-tagged syslog message,
 and the user-facing CLI is unchanged.
 
+`install.sh` keeps the wrapper: it puts the new `subdo` at
+`/usr/local/bin/subdo-real` and says so. What needs your attention comes last in its
+output, with the command to run:
+
+- **A warning that the wrapper has old code:** before the fix of
+  GHSA-vc4p-jwjg-7jcp it wrote text of the caller into the log without escaping it.
+  Replace it with the command shown. Changes of your own in it get lost.
+- **A note that it differs** from the wrapper of this version: replace it, unless
+  the differences are yours.
+- **A note that calls are not logged:** `subdo` is the plain program, but
+  `subdo-real` is still there. Versions before this one replaced the wrapper without
+  a message. The command shown puts it back.
+
+It stops and changes nothing if `subdo` is something that it does not know, or a
+wrapper that starts another program than `subdo-real` in the same folder. A wrapper of
+your own is kept if it starts the program through the line
+`SUBDO_REAL="${SUBDO_REAL:-/usr/local/bin/subdo-real}"`. After a stop, the earlier
+`agent-log` is still there: do not use `agent-log --since` until `install.sh` has
+succeeded.
+
+Do not repeat the `mv` above while the wrapper is in place: it would put the wrapper
+where the program is. After an update, make one call and look for it with `agent-log`.
+
+The wrapper writes with the rights of the person who calls `subdo`. So everybody
+whose calls are to be logged needs write access to the log, for example through a
+group of the operators, and nobody else does: whoever can write to it can also add
+false lines or remove lines. Do not give it to the agents. A call by somebody
+without that access is only in syslog.
+
+```bash
+sudo mkdir -p /var/log/agents; sudo touch /var/log/agents/audit.jsonl
+sudo chown root:operators /var/log/agents/audit.jsonl    # your group of operators
+sudo chmod 0660 /var/log/agents/audit.jsonl
+```
+
+They also need to be able to enter `/var/log/agents` (`x` for them).
+
 ### Heartbeat / stale-agent detection  ([`25_heartbeat.sh`](../examples/25_heartbeat.sh))
 
 Each agent's `.profile` writes `~/.agent_last_run`. That gives you a free
