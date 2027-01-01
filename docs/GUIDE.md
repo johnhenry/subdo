@@ -739,7 +739,7 @@ Three agents, same question, judge picks. Ensemble reasoning with no library:
 
 ```bash
 for a in alice bob carla; do
-  ( subdo "agent_$a" agent-ask "$Q" > "$TMP/$a.txt" ) &
+  ( subdo "agent_$a" agent-ask -- "$Q" > "$TMP/$a.txt" ) &
 done; wait
 cat "$TMP"/*.txt | subdo agent_judge agent-ask "pick the best"
 ```
@@ -752,7 +752,7 @@ Yes `--pipe` on the judge because it's reading a stream.)
 `xargs -P` is the simplest parallelism you'll ever wire up:
 
 ```bash
-cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice agent-ask "{}"
+cat tasks.txt | xargs -I{} -P 4 -- subdo agent_alice agent-ask -- "{}"
 ```
 
 When you need a `--joblog` (durable accounting), `--resume-failed`, or
@@ -760,7 +760,7 @@ When you need a `--joblog` (durable accounting), `--resume-failed`, or
 
 ```bash
 parallel --jobs 4 --joblog j.log --resume-failed --delay 0.5 \
-  -- "subdo agent_alice agent-ask {}" :::: tasks.txt
+  -- "subdo agent_alice agent-ask -- {}" :::: tasks.txt
 ```
 
 For *request-rate* throttling (vs `--delay`'s start-rate), see § 4.11.
@@ -802,7 +802,7 @@ half, capable CLI for the synthesis.
 ### 4.7 Diff two agents  ([`12_diff_agents.sh`](../examples/12_diff_agents.sh))
 
 ```bash
-diff <(subdo agent_a agent-ask "$P") <(subdo agent_b agent-ask "$P")
+diff <(subdo agent_a agent-ask -- "$P") <(subdo agent_b agent-ask -- "$P")
 ```
 
 Killer move when iterating on `.pu_prompt`. `process substitution` is
@@ -854,7 +854,7 @@ Cheapest possible API budget: a `sleep` between calls.
 
 ```bash
 while IFS= read -r task; do
-  subdo agent_alice agent-ask "$task" </dev/null   # or it reads the other tasks
+  subdo agent_alice agent-ask -- "$task" </dev/null   # or it reads the other tasks
   sleep 1
 done < tasks.txt
 ```
@@ -907,7 +907,7 @@ When you need durability across worker restarts, push a queue in front:
 redis-cli LPUSH agent_alice_queue "summarise yesterday's syslog"
 # worker (one per agent, run under systemd — see 15_systemd_unit.service)
 while task=$(redis-cli BRPOP agent_alice_queue 0 | tail -n1); do
-  subdo agent_alice agent-ask "$task"
+  subdo agent_alice agent-ask -- "$task"
 done
 ```
 
@@ -1039,7 +1039,7 @@ metaphor stays in `agent-chat` (synchronous) + `mail` (async).
 ```bash
 mkfifo -m 0600 /tmp/agent_alice_in
 # reader (long-running)
-while IFS= read -r line; do subdo agent_alice agent-ask "$line" </dev/null; done < /tmp/agent_alice_in
+while IFS= read -r line; do subdo agent_alice agent-ask -- "$line" </dev/null; done < /tmp/agent_alice_in
 # writer (any process)
 echo "what's wrong with /var/log/foo?" > /tmp/agent_alice_in
 ```
@@ -1223,7 +1223,7 @@ classes above; pick the cheapest one that handles your access pattern.
 #### Tier 1 — flat files, append-only
 
 ```bash
-subdo agent_alice agent-ask "$task" \
+subdo agent_alice agent-ask -- "$task" \
   | tee -a ~agent_alice/.memory/episodic/$(date +%F).log
 ```
 

@@ -242,13 +242,13 @@ for sh in sh dash bash zsh ksh fish; do
   for t in "${texts[@]}"; do
     n=$((n+1))
     REMOTE_SHELL="$sh" REMOTE=ops@host AGENT=agent_x ex 26_federated.sh "$t"
-    came "26_federated: text $n arrives unchanged ($sh)" "subdo <agent_x> <agent-ask> <$t>"
+    came "26_federated: text $n arrives unchanged ($sh)" "subdo <agent_x> <agent-ask> <--> <$t>"
   done
 done
 REMOTE_SHELL=sh REMOTE=ops@host AGENT="x\$(touch $RAN)" ex 26_federated.sh hello
-came "26_federated: the agent's name is not run" "subdo <x\$(touch $RAN)> <agent-ask> <hello>"
+came "26_federated: the agent's name is not run" "subdo <x\$(touch $RAN)> <agent-ask> <--> <hello>"
 REMOTE_SHELL=sh REMOTE="-oProxyCommand=touch" ex 26_federated.sh hello
-came "26_federated: a host that starts with - is not an option" "subdo <agent_alice> <agent-ask> <hello>"
+came "26_federated: a host that starts with - is not an option" "subdo <agent_alice> <agent-ask> <--> <hello>"
 
 # The container has the agent's program under /home; let bash find ours there.
 sed "s|/home/\$AGENT/bin|$EX/bin|" examples/23_container_isolation.sh > "$EX/23.sh"
@@ -256,7 +256,7 @@ n=0
 for t in "${texts[@]}"; do
   n=$((n+1)); rm -f "$EX/out" "$RAN"
   PATH="$EX/bin:$PATH" SUBDO_ISO=docker bash "$EX/23.sh" agent_x -- "$t" two </dev/null >/dev/null 2>&1
-  came "23_container_isolation: text $n arrives unchanged" "agent-ask <$t> <two>"
+  came "23_container_isolation: text $n arrives unchanged" "agent-ask <--> <$t> <two>"
 done
 
 ex 17_tmux_panes.sh agent_x "x;touch\${IFS}$RAN"
@@ -265,13 +265,13 @@ subdo <x;touch\${IFS}$RAN> <bash> <-lc> <exec \"\${PI_CLI:-pu.sh}\">"
 
 rm -f "$EX/out" "$RAN"
 printf '%s\n' "\$(touch $RAN)" | PATH="$EX/bin:$PATH" HOME="$EX/home" bash examples/11_rlwrap_repl.sh "x\$(touch $RAN)" >/dev/null 2>&1
-came "11_rlwrap_repl: neither the name nor the line is run" "subdo <x\$(touch $RAN)> <agent-ask> <\$(touch $RAN)>"
+came "11_rlwrap_repl: neither the name nor the line is run" "subdo <x\$(touch $RAN)> <agent-ask> <--> <\$(touch $RAN)>"
 
 # With the real GNU parallel, where it is installed.
 if parallel --version 2>/dev/null | grep -q GNU; then
   printf '%s\n' "\$(touch $RAN)" > "$EX/tasks"
   JOBLOG="$EX/log" ex 20_gnu_parallel.sh "$EX/tasks" "x\$(touch $RAN)" 1
-  came "20_gnu_parallel: neither the name nor the task is run" "subdo <x\$(touch $RAN)> <agent-ask> <\$(touch $RAN)>"
+  came "20_gnu_parallel: neither the name nor the task is run" "subdo <x\$(touch $RAN)> <agent-ask> <--> <\$(touch $RAN)>"
 fi
 
 # script(1) of Linux gives the command to a shell, that of macOS does not.
@@ -280,7 +280,7 @@ if command -v script >/dev/null 2>&1; then
   for t in "${texts[@]}"; do
     n=$((n+1))
     OUT="$EX/rec" ex 19_script_replay.sh agent_x "$t"
-    came "19_script_replay: text $n arrives unchanged" "subdo <agent_x> <agent-ask> <$t>"
+    came "19_script_replay: text $n arrives unchanged" "subdo <agent_x> <agent-ask> <--> <$t>"
   done
 fi
 
@@ -289,21 +289,42 @@ fi
 echo
 echo "[examples: subdo changes to the agent]"
 WORK="$EX/w" ex 24_debate.sh q 1 agent_x agent_y
-came "24_debate" "subdo <agent_x> <agent-ask> <q>
-subdo <agent_y> <agent-ask> <q>
+came "24_debate" "subdo <agent_x> <agent-ask> <--> <q>
+subdo <agent_y> <agent-ask> <--> <q>
 subdo <agent_judge> <agent-ask> <Synthesise the debate into a single answer. Note any genuine disagreement that warrants human review.>"
 SUBDO_CACHE="$EX/cache" ex 10_cache.sh agent_x q
-came "10_cache" "subdo <agent_x> <agent-ask> <q>"
+came "10_cache" "subdo <agent_x> <agent-ask> <--> <q>"
 ex 13_agentic_task.sh agent_x q
-came "13_agentic_task" "subdo <agent_x> <agent-ask> <q>"
+came "13_agentic_task" "subdo <agent_x> <agent-ask> <--> <q>"
 printf 'one\ntwo\n' > "$EX/tasks"
 ex 14_rate_limit.sh agent_x "$EX/tasks" 0
-came "14_rate_limit: each task is one call" "subdo <agent_x> <agent-ask> <one>
-subdo <agent_x> <agent-ask> <two>"
+came "14_rate_limit: each task is one call" "subdo <agent_x> <agent-ask> <--> <one>
+subdo <agent_x> <agent-ask> <--> <two>"
 # These run without an end or at the same time, so look at the text of all.
 # What follows agent-ask must not be the name of an agent.
 direct="$(grep -nE "agent-(ask|think) +(-- +)?[\"']?(agent_|[$][{]?(AGENT|A|B|a|1)\\b)" -r examples docs README.md agents scripts bin)"
 [[ -z "$direct" ]] && ok "no example or document gives agent-ask the name of an agent" || bad "agent-ask gets the name of an agent" "$direct"
+
+# ------------------------------------------------- text that starts with a dash
+echo
+echo "[a task is text, not an option]"
+chat() { rm -f "$EX/out"; PATH="$EX/bin:$PATH" bash bin/agent-chat "$@" </dev/null >/dev/null 2>&1; }
+chat agent_x -- "--session=y"
+came "agent-chat: text after --" "subdo <agent_x> <agent-think> <--> <--session=y>"
+chat agent_x --session s1 -- "-c"
+came "agent-chat: text after --, with a session" "subdo <agent_x> <agent-think> <--session> <s1> <--> <-c>"
+chat -- agent_x hello
+came "agent-chat: the agent after --" "subdo <agent_x> <agent-think> <hello>"
+chat -- agent_x -- hi
+came "agent-chat: -- before and after the agent" "subdo <agent_x> <agent-think> <hi>"
+chat agent_x hello you
+came "agent-chat: other text as before" "subdo <agent_x> <agent-think> <hello> <you>"
+cp bin/agent-broadcast "$EX/bin/"   # it calls the subdo next to it
+bc() { rm -f "$EX/out"; PATH="$EX/bin:$PATH" bash "$EX/bin/agent-broadcast" --only agent_x "$@" </dev/null >/dev/null 2>&1; }
+bc -- "--settings={}"
+came "agent-broadcast: text that starts with a dash" "subdo <agent_x> <agent-ask> <--> <--settings={}>"
+bc hello
+came "agent-broadcast: other text as before" "subdo <agent_x> <agent-ask> <hello>"
 
 # ------------------------------------------------------------------ summary
 echo

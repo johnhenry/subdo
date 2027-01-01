@@ -88,12 +88,19 @@ fi
 # `claude --list-sessions` sees them, and you can pick the same session
 # back up from Claude Code's own UI. Don't clobber an explicit --resume
 # the user passed in argv.
+forward=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --continue|-c) forward+=("$1"); shift ;;
+    --resume|-r)   forward+=("$1"); shift
+                   if [[ "${1:--}" != -* ]]; then forward+=("$1"); shift; fi ;;
+    --) shift; break ;;
+    *)  break ;;
+  esac
+done
 if [[ -n "${AGENT_SESSION:-}" ]]; then
-  has_resume=0
-  for arg in "$@"; do
-    [[ "$arg" == "--resume" || "$arg" == "-r" || "$arg" == "--continue" || "$arg" == "-c" ]] && has_resume=1
-  done
-  (( has_resume )) || flags+=(--resume "$AGENT_SESSION")
+  [[ "$AGENT_SESSION" != -* ]] || { echo "$PROG: invalid session id '$AGENT_SESSION' (no - at the start)" >&2; exit 2; }
+  (( ${#forward[@]} )) || forward=(--resume "$AGENT_SESSION")
 fi
 
 # Permission mode. Valid values: default, acceptEdits, plan, auto, dontAsk,
@@ -107,4 +114,7 @@ elif [[ "${AGENT_BARE:-0}" == 1 ]]; then
   flags+=(--permission-mode dontAsk)
 fi
 
-exec claude "${flags[@]}" "$@"
+# Everything after `--` is the prompt. Without it, --settings=... as the task would
+# be an option, and --allowedTools takes all words that follow.
+[[ $# -eq 0 ]] || set -- -- "$*"
+exec claude "${flags[@]}" ${forward[@]+"${forward[@]}"} "$@"

@@ -33,6 +33,7 @@ USAGE
   $PROG <agent_user> [task...]                       # one-shot
   $PROG <agent_user> --session <id> [task...]        # REPL or stateful one-shot
   echo "msg" | $PROG <agent_user> [--session <id>]   # piped one-shot
+  $PROG <agent_user> [--session <id>] -- <text>      # text that may start with a dash
   $PROG -h | --help
 
 OPTIONS
@@ -61,7 +62,15 @@ while [[ $# -gt 0 ]]; do
     -h|--help)    usage; exit 0 ;;
     --session)    SESSION="${2:?--session requires an id}"; shift 2 ;;
     --session=*)  SESSION="${1#--session=}"; shift ;;
-    --)           shift; ARGS+=("$@"); break ;;
+    --)           # Everything after it is text: pass the -- on if it starts with
+                  # a dash. The agent can still come first here.
+                  shift
+                  if [[ ${#ARGS[@]} -eq 0 && $# -gt 0 ]]; then
+                    ARGS=("$1"); shift
+                    [[ "${1:-}" != -- ]] || shift
+                  fi
+                  case "${1:-}" in -*) ARGS+=(--) ;; esac
+                  ARGS+=("$@"); break ;;
     *)            ARGS+=("$1"); shift ;;
   esac
 done

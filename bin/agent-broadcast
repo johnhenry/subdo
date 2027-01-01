@@ -75,10 +75,13 @@ fi
 # tagged temp files (so we don't interleave two agents' answers).
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
-printf '%s\n' "${agents[@]}" \
-  | xargs -P "$JOBS" -I{} -- bash -c '
-      "'"$DIR"'/subdo" "$1" agent-ask "$2" > "'"$TMP"'/$1.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$1.out"
-    ' _ {} "$PROMPT"
+# xargs adds the name at the end. With -I it would also replace {} in the prompt.
+printf '%s\0' "${agents[@]}" \
+  | xargs -0 -n 1 -P "$JOBS" bash -c '
+      a="$2"
+      case "$1" in -*) set -- -- "$1" ;; *) set -- "$1" ;; esac   # text, not an option
+      "'"$DIR"'/subdo" "$a" agent-ask "$@" > "'"$TMP"'/$a.out" 2>&1 || echo "[failed: $?]" > "'"$TMP"'/$a.out"
+    ' _ "$PROMPT"
 
 for a in "${agents[@]}"; do
   (( QUIET )) || printf '\n=== %s ===\n' "$a"
