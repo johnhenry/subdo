@@ -279,7 +279,7 @@ chmod 700 "$H"
 # An output file from before, open to others.
 as deploy sh -c 'echo old > /tmp/by-deploy.tar.gz; chmod 644 /tmp/by-deploy.tar.gz'; exec 7< /tmp/by-deploy.tar.gz
 run as deploy "$tools/agent-export" "$A" /tmp/by-deploy.tar.gz
-is "agent-export, the file exists: closed now, and who had it open sees nothing new" "0 600 old yes" "$rc $(stat -c %a /tmp/by-deploy.tar.gz) $(head -c 3 <&7) $(tar -tzf /tmp/by-deploy.tar.gz | grep -qx .plan && echo yes || echo no)"
+is "agent-export, the file exists: closed now, and who had it open sees nothing new" "0 600 old yes" "$rc $(stat -c %a /tmp/by-deploy.tar.gz) $(head -c 3 <&7) $(tar -tzf /tmp/by-deploy.tar.gz | grep -x .plan >/dev/null && echo yes || echo no)"
 exec 7<&-
 run agent-export "$A" /dev/null
 is "agent-export to /dev/null: does not put a file in its place" "0 yes" "$rc $([[ -c /dev/null ]] && echo yes || echo no)"
