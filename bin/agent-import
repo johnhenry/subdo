@@ -25,6 +25,7 @@ USAGE
 
 Verifies sha256 of every file against the snapshot manifest. Refuses to
 restore if the snapshot is corrupted or the agent's home is missing.
+Files that the manifest does not name are reported and not restored.
 EOF
 }
 
@@ -67,7 +68,8 @@ fi
 OUTER="$(mktemp -d)"
 trap 'rm -rf "$OUTER"' EXIT
 STAGE="$OUTER/files"
-mkdir "$STAGE"
+CHECKED="$OUTER/checked"   # an empty file for each one that the manifest names
+mkdir "$STAGE" "$CHECKED"
 
 tar -C "$STAGE" --no-same-owner -xzf "$SNAP"
 chmod 700 "$STAGE"
@@ -136,6 +138,7 @@ while IFS=$'\t' read -r expected path; do
     mismatched=$((mismatched+1))
   else
     verified=$((verified+1))
+    mark="$CHECKED/$path"; [[ -d "${mark%/*}" ]] || mkdir -p "${mark%/*}"; : > "$mark"
   fi
 done < <(
   # agent-export writes one file on each line: {"path": "NAME", "sha256": "HASH", "size": N}
@@ -161,6 +164,16 @@ if [[ $mismatched -gt 0 ]]; then
   echo "$PROG: snapshot integrity check FAILED" >&2
   exit 1
 fi
+
+# Nobody has checked these, so they are not restored.
+extra=0
+while IFS= read -r -d '' src; do
+  rel="${src#"$STAGE/"}"
+  [[ "$rel" == ".subdo-snapshot.manifest.json" || -f "$CHECKED/$rel" ]] && continue
+  show "  ! NOT IN THE MANIFEST, not restored: $rel" >&2
+  extra=$((extra+1))
+done < <(find "$STAGE" -type f -print0)
+if (( extra )); then echo "$PROG: $extra files in $SNAP are not in its manifest; they are left out" >&2; fi
 
 if (( VERIFY_ONLY )); then
   echo "✓ snapshot verifies; --verify-only specified, not restoring"
@@ -192,7 +205,7 @@ restored=0
 skipped=0
 while IFS= read -r -d '' src; do
   rel="${src#"$STAGE/"}"
-  [[ "$rel" == ".subdo-snapshot.manifest.json" ]] && continue
+  [[ "$rel" != ".subdo-snapshot.manifest.json" && -f "$CHECKED/$rel" ]] || continue
   dst="$home/$rel"
 
   if (( DRY_RUN )); then

@@ -152,6 +152,11 @@ tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
 run agent-import "$A" /tmp/forged.tar.gz --force
 is "agent-import: no setuid file" "0 $A 755" "$rc $(stat -c '%U %a' "$H/tool" 2>&1)"
 as "$A" rm -f "$H/tool"
+cp /bin/true /tmp/forged/more; mkdir /tmp/forged/bin; cp /bin/true /tmp/forged/bin/more
+tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool more bin
+run agent-import "$A" /tmp/forged.tar.gz --force
+is "agent-import: a file that is not in the manifest is named, not restored" "0 2 yes no" "$rc $(grep -c 'NOT IN THE MANIFEST.*more' <<<"$out") $([[ -e "$H/tool" ]] && echo yes) $([[ -e "$H/more" || -e "$H/bin/more" ]] && echo yes || echo no)"
+as "$A" rm -f "$H/tool"
 printf '{"files": []}\n' > /tmp/forged/.subdo-snapshot.manifest.json
 tar -czf /tmp/forged.tar.gz -C /tmp/forged .subdo-snapshot.manifest.json tool
 run agent-import "$A" /tmp/forged.tar.gz --force
